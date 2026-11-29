@@ -18,6 +18,7 @@ HOSTS = {
     "redir.test": (7, 9447, "redir"),
     "plain.test": (8, 9448, None),
     "merecete.org": (9, 9449, "upd"),  # update test: needs pki/upd.crt and FAKEWEB_UPDATE=folder
+    "musicbrainz.org": (10, 9450, "mb"),  # CD names: needs pki/mb.crt and FAKEWEB_MB=answer.json
 }
 LAST = b""
 PAGE = b"<html><head><title>Violyx Test</title></head><body>Hallo vom Testserver</body></html>\n"
@@ -143,6 +144,18 @@ def app(req, host):
         if os.path.exists(f):
             return resp(open(f, "rb").read(), "application/octet-stream")
         return b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+    if path.startswith("/ws/2/discid/"):  # answered in chunks, like the real server
+        import os
+
+        f = os.environ.get("FAKEWEB_MB", "")
+        if not os.path.exists(f):
+            return b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n{\"error\": \"Not Found\"}"
+        b = open(f, "rb").read()
+        out = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+        for i in range(0, len(b), 1000):
+            c = b[i : i + 1000]
+            out += b"%X\r\n" % len(c) + c + b"\r\n"
+        return out + b"0\r\n\r\n"
     if host == "redir":
         return (
             b"HTTP/1.1 302 Found\r\nLocation: https://good.test/ziel\r\nContent-Length: 0\r\n\r\n"

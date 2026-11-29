@@ -70,7 +70,35 @@ unsigned char vx_rgb(int r, int g, int b) {
 }
 void vx_pixcell(int x, int y, int a, int b) {
 }
+/* HTTPS and SHA-1 for the MusicBrainz lookup: the answer from the file in $MB_JSON */
+#include <openssl/sha.h>
+typedef struct {
+    int status;
+    char err[80];
+} vxh_res;
+long vxh_get(const char *host, const char *path, const char *hd, char *buf, long max, vxh_res *r) {
+    fprintf(stderr, "GET https://%s%s\n%s", host, path, hd);
+    const char *f = getenv("MB_JSON");
+    FILE *x = f ? fopen(f, "rb") : 0;
+    r->err[0] = 0;
+    if (!x) {
+        r->status = 404;
+        strcpy(buf, "{\"error\": \"Not Found\"}");
+        return (long)strlen(buf);
+    }
+    long n = (long)fread(buf, 1, (size_t)max - 1, x);
+    fclose(x);
+    buf[n] = 0;
+    r->status = 200;
+    return n;
+}
+void vxh_sha1(const void *b, size_t n, unsigned char *o) {
+    SHA1(b, n, o);
+}
+long xt_mb(const char *toc, int tracks);
 int main(int ac, char **av) {
+    if (ac == 4 && !strcmp(av[1], "--mb"))
+        return (int)xt_mb(av[2], atoi(av[3]));
     for (int i = 1; i < ac; i++) {
         long s = 0, n = xt_run(av[i], &s);
         printf("%s %ld %lx\n", av[i], n, s);

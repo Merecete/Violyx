@@ -82,26 +82,11 @@ void qsort(void *b, size_t n, size_t s,
 #define DR_FLAC_NO_WCHAR
 #define DRFLAC_ASSERT(x) ((void)0)
 #include "dr_flac.h"
-#define STBI_NO_STDIO
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#define STBI_NO_PSD
-#define STBI_NO_TGA
-#define STBI_NO_PIC
-#define STBI_NO_PNM
-#define STBI_NO_GIF
-#define STBI_NO_BMP
-#define STBI_NO_FAILURE_STRINGS
-#define STBI_NO_THREAD_LOCALS
-#define STBI_MAX_DIMENSIONS 4096
-#define STBI_ASSERT(x)      ((void)0)
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
 #include "xzncodec.h" /* AIFF, CAF/ALAC, True Audio, WavPack, DSD, Matroska, AC3 */
 #include "xznlogo.h"
 #include "xznflac.h" /* CD rips */
 #include "xznogg.h"
+#include "vxhttps.h" /* MusicBrainz lookups for CDs without CD-Text */
 
 __asm__(
     ".section .rodata\n.globl intro_mp3\n.globl intro_end\nintro_mp3:\n.incbin \"assets/xzn-intro.mp3\"\nintro_end:\n.text\n");
@@ -411,13 +396,7 @@ static void seek_src(long fr) {
     dec_pos = fr;
 }
 
-/* ---------- tags and cover ---------- */
-#define COVER 64
-static uint8_t cover[COVER * COVER];
-static int has_cover;
-static uint8_t rgb256(int r, int g, int b) {
-    return vx_rgb(r, g, b);
-}
+/* ---------- tags ---------- */
 static void to_ascii(const unsigned char *s, int n, char *o, int max) {
     int enc = n ? s[0] : 0, k = 0;
     s++;
@@ -464,20 +443,6 @@ static void to_ascii(const unsigned char *s, int n, char *o, int max) {
     while (k && o[k - 1] == ' ')
         o[--k] = 0;
 }
-static void make_cover(const unsigned char *p, int n) {
-    int w, h, c;
-    if (!stbi_info_from_memory(p, n, &w, &h, &c) || w < 8 || h < 8 || (long)w * h > 9000000L)
-        return;
-    uint8_t *im = stbi_load_from_memory(p, n, &w, &h, &c, 3);
-    if (!im)
-        return;
-    for (int y = 0; y < COVER; y++)
-        for (int x = 0; x < COVER; x++) {
-            long sx = (long)x * w / COVER, sy = (long)y * h / COVER, e = (sy * w + sx) * 3;
-            cover[y * COVER + x] = rgb256(im[e], im[e + 1], im[e + 2]);
-        }
-    has_cover = 1;
-}
 static void read_id3(void) {
     if (flen < 10 || memcmp(file, "ID3", 3))
         return;
@@ -504,24 +469,6 @@ static void read_id3(void) {
             to_ascii(d, (int)l, song, 70);
         if (!memcmp(file + o, "TPE1", 4))
             to_ascii(d, (int)l, artist, 70);
-        if (!memcmp(file + o, "APIC", 4) && !has_cover) {
-            long i = 1;
-            int enc = d[0];
-            while (i < l && d[i])
-                i++;
-            i += 2; /* mime end, picture type */
-            if (enc == 1 || enc == 2) {
-                while (i + 1 < l && (d[i] || d[i + 1]))
-                    i += 2;
-                i += 2;
-            } else {
-                while (i < l && d[i])
-                    i++;
-                i++;
-            }
-            if (i < l)
-                make_cover(d + i, (int)(l - i));
-        }
         o += 10 + l;
     }
 }
@@ -730,7 +677,6 @@ static int load_track(int i) {
     total = 0;
     dec_pos = 0;
     kbps = 0;
-    has_cover = 0;
     artist[0] = song[0] = 0;
     errmsg = 0;
     memset(&gd, 0, sizeof gd);
@@ -1262,13 +1208,6 @@ static void banner(int y, int h, long t) {
                                    : near_rgb(r + (255 - r) * a / 255, gg + (255 - gg) * a / 255,
                                               b + (255 - b) * a / 255);
         }
-    if (has_cover) {
-        int side = ph;
-        for (int j = 0; j < side; j++)
-            for (int i = 0; i < side; i++)
-                bimg[j * pw + pw - side - 8 + i] =
-                    cover[(j * COVER / side) * COVER + i * COVER / side];
-    }
     if (overlay == O_ABOUT) { /* the logo for the Info window sits below the banner */
         for (int j = 0; j < 32; j++) {
             memset(bimg + (ph + j) * pw, 0, (size_t)pw);
@@ -1606,6 +1545,8 @@ static int rp_flush(void) {
     rp_on = 0;
     return 1;
 }
+static int mb_have; /* the names of the CD come from MusicBrainz (below, at the CD window) */
+static char cd_tt[RIPN][70], cd_ta[RIPN][70];
 /* the next track: its header and the tags */
 static int rp_begin(void) {
     char f[PATHN], title[70] = "", art[70] = "", alb[70] = "";
@@ -1638,6 +1579,14 @@ static int rp_begin(void) {
     int l = (int)strlen(nm);
     if (l > 4)
         nm[l - 4] = 0;
+    if (!title[0] && mb_have && cd_tt[rp_i][0]) { /* the names from MusicBrainz */
+        xc_cpy(title, cd_tt[rp_i], 70);
+        xc_cpy(art, cd_ta[rp_i], 70);
+        nm[0] = (char)('0' + (rp_i + 1) / 10 % 10);
+        nm[1] = (char)('0' + (rp_i + 1) % 10);
+        nm[2] = ' ';
+        xc_cpy(nm + 3, title, NAMEN - 3);
+    }
     char cl[NAMEN + 8];
     rp_clean(cl, nm, NAMEN);
     l = (int)strlen(cl);
@@ -1746,10 +1695,407 @@ static void rp_step(void) {
     }
 }
 /* ---------- the CD window (D or the CD button): play and rip an audio CD ---------- */
-static char cd_dir[24], cd_tt[RIPN][70], cd_ta[RIPN][70], cd_sig[80], cd_drv[512];
+static char cd_dir[24], cd_tt[RIPN][70], cd_ta[RIPN][70], cd_sig[80], cd_drv[512], cd_toc[1200];
 static int cd_has, cd_sel, cd_top, cd_mark[RIPN], cd_secs[RIPN];
 static long cd_chk;
 static const char *cd_msg;
+/* ---------- names of CD tracks from MusicBrainz (musicbrainz.org, data under CC0) ----------
+ * A CD without CD-Text has only "Track 01" and so on. Its table of contents (the kernel offers it
+ * as cdtoc.txt: first and last track, end of the audio, the start of each track) gives the disc
+ * ID of MusicBrainz; with it and the table itself as a second chance (similar CDs) XZN asks
+ * musicbrainz.org and takes album, artist and the titles of the tracks. The answer is kept in
+ * the program's folder, so the CD is known at once the next time, also offline. */
+enum { MB_NONE, MB_WAIT, MB_FOUND, MB_NOTFOUND, MB_ERR };
+static int mb_state, mb_shown, mb_have; /* mb_have: the names in cd_tt come from MusicBrainz */
+static char mb_id[32], mb_toc[400], mb_err[80];
+static int mb_first, mb_last, mb_ntoc;
+static long mb_off[100];
+/* the disc ID: SHA-1 of first and last track and 100 offsets in hex, in a Base64 for URLs */
+static int mb_discid(const char *toc) {
+    long v[103];
+    int n = 0;
+    for (const char *p = toc; *p && n < 103;) {
+        while (*p == ' ')
+            p++;
+        if (*p < '0' || *p > '9')
+            break;
+        long x = 0;
+        while (*p >= '0' && *p <= '9')
+            x = x * 10 + (*p++ - '0');
+        v[n++] = x;
+    }
+    if (n < 4 || v[0] < 1 || v[1] < v[0] || v[1] > 99 || n != 3 + (int)(v[1] - v[0] + 1))
+        return 0;
+    mb_first = (int)v[0];
+    mb_last = (int)v[1];
+    memset(mb_off, 0, sizeof mb_off);
+    mb_off[0] = v[2];
+    for (int i = 3; i < n; i++)
+        mb_off[mb_first + i - 3] = v[i];
+    static char h[2 + 2 + 800 + 1];
+    const char *hx = "0123456789ABCDEF";
+    int k = 0;
+    h[k++] = hx[mb_first >> 4 & 15];
+    h[k++] = hx[mb_first & 15];
+    h[k++] = hx[mb_last >> 4 & 15];
+    h[k++] = hx[mb_last & 15];
+    for (int i = 0; i < 100; i++)
+        for (int b = 28; b >= 0; b -= 4)
+            h[k++] = hx[mb_off[i] >> b & 15];
+    unsigned char d[21];
+    vxh_sha1(h, (size_t)k, d);
+    d[20] = 0;
+    const char *al = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._";
+    k = 0;
+    for (int i = 0; i < 21; i += 3) { /* 20 bytes: 27 characters and one "-" */
+        unsigned x = (unsigned)d[i] << 16 | (unsigned)(i + 1 < 21 ? d[i + 1] : 0) << 8 |
+                     (i + 2 < 21 ? d[i + 2] : 0);
+        mb_id[k++] = al[x >> 18 & 63];
+        mb_id[k++] = al[x >> 12 & 63];
+        mb_id[k++] = i + 1 < 20 ? al[x >> 6 & 63] : '-';
+        mb_id[k++] = i + 2 < 20 ? al[x & 63] : '-';
+    }
+    mb_id[28] = 0;
+    /* the table for the second chance: numbers joined by "+" */
+    k = 0;
+    for (int i = 0; i < n && k < (int)sizeof mb_toc - 12; i++) {
+        char t[16];
+        numtxt(t, v[i]);
+        if (i)
+            mb_toc[k++] = '+';
+        for (const char *a = t; *a; a++)
+            mb_toc[k++] = *a;
+    }
+    mb_toc[k] = 0;
+    mb_ntoc = n - 3;
+    return 1;
+}
+/* A small JSON reader: the answer becomes a tree of nodes in one table */
+enum { J_OBJ, J_ARR, J_STR, J_NUM, J_LIT };
+typedef struct {
+    int type, child, next, kl, vl;
+    const char *k, *v;
+} jnode;
+#define JMAX 30000
+static jnode *jn;
+static int jcount;
+static const char *jp;
+static void jws(void) {
+    while (*jp == ' ' || *jp == '\n' || *jp == '\r' || *jp == '\t')
+        jp++;
+}
+static int jstr(const char **o, int *l) { /* at '"': the raw text up to the closing '"' */
+    jp++;
+    *o = jp;
+    while (*jp && *jp != '"') {
+        if (*jp == '\\' && jp[1])
+            jp++;
+        jp++;
+    }
+    if (*jp != '"')
+        return 0;
+    *l = (int)(jp - *o);
+    jp++;
+    return 1;
+}
+static int jval(int depth) {
+    jws();
+    if (jcount >= JMAX || depth > 40)
+        return -1;
+    int me = jcount++;
+    jnode *n = &jn[me];
+    n->child = n->next = -1;
+    n->k = 0;
+    n->kl = 0;
+    if (*jp == '{' || *jp == '[') {
+        int obj = *jp == '{';
+        n->type = obj ? J_OBJ : J_ARR;
+        jp++;
+        int last = -1;
+        for (;;) {
+            jws();
+            if (*jp == (obj ? '}' : ']')) {
+                jp++;
+                return me;
+            }
+            const char *k = 0;
+            int kl = 0;
+            if (obj) {
+                if (*jp != '"' || !jstr(&k, &kl))
+                    return -1;
+                jws();
+                if (*jp++ != ':')
+                    return -1;
+            }
+            int c = jval(depth + 1);
+            if (c < 0)
+                return -1;
+            jn[c].k = k;
+            jn[c].kl = kl;
+            if (last < 0)
+                jn[me].child = c;
+            else
+                jn[last].next = c;
+            last = c;
+            jws();
+            if (*jp == ',')
+                jp++;
+        }
+    }
+    if (*jp == '"') {
+        n->type = J_STR;
+        return jstr(&n->v, &n->vl) ? me : -1;
+    }
+    n->type = (*jp == '-' || (*jp >= '0' && *jp <= '9')) ? J_NUM : J_LIT;
+    n->v = jp;
+    while (*jp && *jp != ',' && *jp != '}' && *jp != ']' && *jp != ' ' && *jp != '\n')
+        jp++;
+    n->vl = (int)(jp - n->v);
+    return n->vl ? me : -1;
+}
+static int jget(int o, const char *k) { /* the member k of object o, or -1 */
+    if (o < 0)
+        return -1;
+    int l = (int)strlen(k);
+    for (int c = jn[o].child; c >= 0; c = jn[c].next)
+        if (jn[c].kl == l && !memcmp(jn[c].k, k, (size_t)l))
+            return c;
+    return -1;
+}
+static long jnum(int o) {
+    long v = 0;
+    if (o < 0)
+        return -1;
+    for (int i = 0; i < jn[o].vl && jn[o].v[i] >= '0' && jn[o].v[i] <= '9'; i++)
+        v = v * 10 + (jn[o].v[i] - '0');
+    return v;
+}
+static int jlen(int o) {
+    int n = 0;
+    for (int c = o >= 0 ? jn[o].child : -1; c >= 0; c = jn[c].next)
+        n++;
+    return n;
+}
+/* the text of a JSON string in the characters of the screen (code page 437) */
+static char cp437(unsigned u) {
+    static const unsigned short m[][2] = {
+        {0xC7, 0x80}, {0xFC, 0x81}, {0xE9, 0x82}, {0xE2, 0x83}, {0xE4, 0x84}, {0xE0, 0x85},
+        {0xE5, 0x86}, {0xE7, 0x87}, {0xEA, 0x88}, {0xEB, 0x89}, {0xE8, 0x8A}, {0xEF, 0x8B},
+        {0xEE, 0x8C}, {0xEC, 0x8D}, {0xC4, 0x8E}, {0xC5, 0x8F}, {0xC9, 0x90}, {0xE6, 0x91},
+        {0xC6, 0x92}, {0xF4, 0x93}, {0xF6, 0x94}, {0xF2, 0x95}, {0xFB, 0x96}, {0xF9, 0x97},
+        {0xFF, 0x98}, {0xD6, 0x99}, {0xDC, 0x9A}, {0xA2, 0x9B}, {0xA3, 0x9C}, {0xA5, 0x9D},
+        {0xE1, 0xA0}, {0xED, 0xA1}, {0xF3, 0xA2}, {0xFA, 0xA3}, {0xF1, 0xA4}, {0xD1, 0xA5},
+        {0xAA, 0xA6}, {0xBA, 0xA7}, {0xBF, 0xA8}, {0xA1, 0xAD}, {0xAB, 0xAE}, {0xBB, 0xAF},
+        {0xDF, 0xE1}, {0xB0, 0xF8}, {0xB7, 0xFA}};
+    if (u >= 32 && u < 127)
+        return (char)u;
+    for (unsigned i = 0; i < sizeof m / sizeof m[0]; i++)
+        if (m[i][0] == u)
+            return (char)m[i][1];
+    if (u == 0x2018 || u == 0x2019 || u == 0xB4 || u == 0x2032)
+        return '\'';
+    if (u == 0x201C || u == 0x201D || u == 0x201E)
+        return '"';
+    if (u == 0x2010 || u == 0x2011 || u == 0x2012 || u == 0x2013 || u == 0x2014)
+        return '-';
+    /* letters with marks the font does not have: the letter alone */
+    static const char *lat = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    if (u >= 0xC0 && u <= 0xFF)
+        return lat[u - 0xC0];
+    return '?';
+}
+static void jtext(int o, char *out, int max) {
+    int k = 0;
+    if (o >= 0 && jn[o].type == J_STR)
+        for (int i = 0; i < jn[o].vl && k < max - 3;) {
+            const unsigned char *p = (const unsigned char *)jn[o].v + i;
+            unsigned u;
+            if (p[0] == '\\') {
+                i += 2;
+                switch (p[1]) {
+                    case 'n':
+                    case 't':
+                    case 'r':
+                        u = ' ';
+                        break;
+                    case 'u': {
+                        u = 0;
+                        for (int q = 0; q < 4 && i < jn[o].vl; q++, i++) {
+                            char c = jn[o].v[i];
+                            u = u * 16 + (unsigned)(c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
+                        }
+                        if (u >= 0xD800 && u < 0xE000) /* half of a pair: outside the font */
+                            u = '?';
+                        break;
+                    }
+                    default:
+                        u = p[1];
+                }
+            } else if (p[0] < 0x80) {
+                u = p[0];
+                i++;
+            } else { /* UTF-8 */
+                int n = p[0] >= 0xF0 ? 4 : p[0] >= 0xE0 ? 3 : 2;
+                u = p[0] & (0x3F >> (n - 1));
+                for (int q = 1; q < n; q++)
+                    u = u << 6 | (p[q] & 0x3F);
+                i += n;
+            }
+            if (u == 0x2026) { /* the three dots */
+                out[k++] = '.';
+                out[k++] = '.';
+                out[k++] = '.';
+                continue;
+            }
+            if (u == '?' && k && out[k - 1] == '?')
+                continue;
+            out[k++] = cp437(u);
+        }
+    out[k] = 0;
+}
+/* "Artist feat. Other": the names and the joining words of an artist-credit */
+static void jcredit(int o, char *out, int max) {
+    int k = 0;
+    out[0] = 0;
+    for (int c = o >= 0 ? jn[o].child : -1; c >= 0 && k < max - 1; c = jn[c].next) {
+        char t[80];
+        jtext(jget(c, "name"), t, 80);
+        for (const char *a = t; *a && k < max - 1; a++)
+            out[k++] = *a;
+        jtext(jget(c, "joinphrase"), t, 80);
+        for (const char *a = t; *a && k < max - 1; a++)
+            out[k++] = *a;
+    }
+    out[k] = 0;
+}
+/* the medium of a release that is this CD: the one with our disc ID, else one with as many
+ * tracks */
+static int mb_medium(int rel, int exact) {
+    int media = jget(rel, "media");
+    for (int m = media >= 0 ? jn[media].child : -1; m >= 0; m = jn[m].next) {
+        int discs = jget(m, "discs"), tr = jget(m, "tracks");
+        if (exact) {
+            for (int d = discs >= 0 ? jn[discs].child : -1; d >= 0; d = jn[d].next) {
+                int id = jget(d, "id");
+                if (id >= 0 && jn[id].vl == 28 && !memcmp(jn[id].v, mb_id, 28))
+                    return m;
+            }
+        } else if (jlen(tr) == mb_ntoc)
+            return m;
+    }
+    return -1;
+}
+static void mb_save(void) { /* album, artist, then per track title and artist */
+    static char b[RIPN * 150 + 300];
+    int k = 0;
+    const char *l[2] = {rp_album, rp_artist};
+    for (int i = 0; i < 2; i++) {
+        for (const char *a = l[i]; *a; a++)
+            b[k++] = *a;
+        b[k++] = '\n';
+    }
+    for (int i = 0; i < rp_n; i++) {
+        for (const char *a = cd_tt[i]; *a; a++)
+            b[k++] = *a;
+        b[k++] = '\t';
+        for (const char *a = cd_ta[i]; *a; a++)
+            b[k++] = *a;
+        b[k++] = '\n';
+    }
+    char f[48] = "mb-";
+    xc_cpy(f + 3, mb_id, 40);
+    vx_write(f, b, (size_t)k);
+}
+static int mb_load(void) {
+    static char b[RIPN * 150 + 300];
+    char f[48] = "mb-";
+    xc_cpy(f + 3, mb_id, 40);
+    long n = vx_read(f, b, sizeof b - 1);
+    if (n <= 0)
+        return 0;
+    b[n] = 0;
+    char *p = b;
+    for (int line = 0; *p; line++) {
+        char *e = p;
+        while (*e && *e != '\n')
+            e++;
+        char c = *e;
+        *e = 0;
+        if (line == 0)
+            xc_cpy(rp_album, p, 70);
+        else if (line == 1)
+            xc_cpy(rp_artist, p, 70);
+        else if (line - 2 < rp_n) {
+            char *t = p;
+            while (*t && *t != '\t')
+                t++;
+            if (*t)
+                *t++ = 0;
+            else
+                t = p + strlen(p);
+            xc_cpy(cd_tt[line - 2], p, 70);
+            xc_cpy(cd_ta[line - 2], t, 70);
+        }
+        if (!c)
+            break;
+        p = e + 1;
+    }
+    mb_have = 1;
+    return 1;
+}
+static void mb_lookup(void) {
+    static char ans[1 << 20];
+    vxh_res r;
+    char path[600];
+    int k = 0;
+    const char *parts[] = {"/ws/2/discid/", mb_id, "?toc=", mb_toc,
+                           "&cdstubs=no&inc=recordings+artist-credits&fmt=json"};
+    for (unsigned i = 0; i < 5; i++)
+        for (const char *a = parts[i]; *a && k < (int)sizeof path - 1; a++)
+            path[k++] = *a;
+    path[k] = 0;
+    long n = vxh_get("musicbrainz.org", path,
+                     "User-Agent: XZN-Violyx/1.4 ( https://merecete.org/violyx/ )\r\n"
+                     "Accept: application/json\r\n",
+                     ans, sizeof ans, &r);
+    if (n < 0 || (r.status != 200 && r.status != 404)) {
+        mb_state = MB_ERR;
+        if (n < 0)
+            xc_cpy(mb_err, r.err, 80);
+        else {
+            xc_cpy(mb_err, "MusicBrainz: HTTP ", 80);
+            numtxt(mb_err + 18, r.status);
+        }
+        return;
+    }
+    if (!jn)
+        jn = vx_alloc(sizeof(jnode) * JMAX);
+    jcount = 0;
+    jp = ans;
+    int root = r.status == 200 && jn ? jval(0) : -1, rel = -1, med = -1;
+    int rels = jget(root, "releases");
+    for (int pass = 1; pass >= 0 && med < 0; pass--) /* first the disc ID, then similar CDs */
+        for (int c = rels >= 0 ? jn[rels].child : -1; c >= 0 && med < 0; c = jn[c].next)
+            if ((med = mb_medium(c, pass)) >= 0)
+                rel = c;
+    int tr = jget(med, "tracks");
+    if (rel < 0 || jlen(tr) != rp_n) {
+        mb_state = MB_NOTFOUND;
+        return;
+    }
+    jtext(jget(rel, "title"), rp_album, 70);
+    jcredit(jget(rel, "artist-credit"), rp_artist, 70);
+    int i = 0;
+    for (int t = jn[tr].child; t >= 0 && i < rp_n; t = jn[t].next, i++) {
+        jtext(jget(t, "title"), cd_tt[i], 70);
+        if (!cd_tt[i][0]) /* the title of the recording */
+            jtext(jget(jget(t, "recording"), "title"), cd_tt[i], 70);
+        jcredit(jget(t, "artist-credit"), cd_ta[i], 70);
+    }
+    mb_have = 1;
+    mb_state = MB_FOUND;
+    mb_save();
+}
 static long cd_sig_read(char *o) { /* the table of contents: changes with the disc */
     char f[PATHN];
     join(f, cd_dir, "cdtoc.txt");
@@ -1803,12 +2149,23 @@ static void cd_scan(void) {
         }
     }
     cd_sig_read(cd_sig);
+    char f[PATHN]; /* the whole table of contents (the signature above is only its start) */
+    join(f, cd_dir, "cdtoc.txt");
+    long tn = vx_read(f, cd_toc, sizeof cd_toc - 1);
+    cd_toc[tn > 0 ? tn : 0] = 0;
     cd_has = rp_n > 0;
+    /* without CD-Text: the names from MusicBrainz, kept from before or looked up now */
+    mb_state = MB_NONE;
+    mb_have = 0;
+    if (cd_has && !rp_album[0] && mb_discid(cd_toc) && mb_ntoc == rp_n && !mb_load()) {
+        mb_state = MB_WAIT;
+        mb_shown = 0;
+    }
 }
 static void cd_set(int i) {
     track *t = &list[MAXT];
     join(t->path, cd_dir, rp_name[i]);
-    xc_cpy(t->name, rp_name[i], NAMEN);
+    xc_cpy(t->name, mb_have && cd_tt[i][0] ? cd_tt[i] : rp_name[i], NAMEN);
     t->secs = cd_secs[i];
     cd_play = i;
 }
@@ -1850,6 +2207,13 @@ static void cd_eject_now(void) {
 }
 /* every three seconds while the window is open: a new disc, or the disc gone */
 static void cd_tick(void) {
+    if (overlay == O_CD && mb_state == MB_WAIT && rp_state != R_RUN) {
+        if (!mb_shown++) /* first the message on the screen, then the wait */
+            return;
+        mb_lookup();
+        cd_chk = vx_ms();
+        return;
+    }
     if (overlay != O_CD || rp_state == R_RUN || vx_ms() - cd_chk < 3000)
         return;
     cd_chk = vx_ms();
@@ -1963,6 +2327,12 @@ static void cd_key(int k) {
             if (cdmode)
                 stop_();
             return;
+        case 'n': /* the names from MusicBrainz, (again) now */
+            if (cd_has && !run && mb_discid(cd_toc) && mb_ntoc == rp_n) {
+                mb_state = MB_WAIT;
+                mb_shown = 0;
+            }
+            return;
         case 'l':
             if (!run) {
                 cd_scan();
@@ -2000,8 +2370,9 @@ static void draw_cd(void) {
         }
         for (const char *a = al; *a && k < 120; a++)
             b[k++] = *a;
-        if (!rp_album[0])
-            for (const char *a = en ? "  (no CD-Text)" : "  (kein CD-Text)"; *a; a++)
+        if (!rp_album[0] || mb_have)
+            for (const char *a = mb_have ? "  (MusicBrainz)" : en ? "  (no CD-Text)" : "  (kein CD-Text)";
+                 *a; a++)
                 b[k++] = *a;
         b[k] = 0;
         tx(3, 1, b, S->hi, S->panel, W - 6);
@@ -2114,6 +2485,20 @@ static void draw_cd(void) {
     } else {
         fillr(3, y, W - 6, 1, S->panel);
         const char *m = cd_msg;
+        if (!m && mb_state == MB_WAIT)
+            m = en ? "Looking up the names at musicbrainz.org ..." : "Suche die Namen bei musicbrainz.org ...";
+        else if (!m && mb_state == MB_NOTFOUND)
+            m = en ? "MusicBrainz does not know this CD (N tries again)"
+                   : "MusicBrainz kennt diese CD nicht (N sucht noch einmal)";
+        else if (!m && mb_state == MB_ERR) {
+            int k = 0;
+            for (const char *a = mb_err; *a && k < 70; a++)
+                b[k++] = *a;
+            for (const char *a = en ? " (N tries again)" : " (N nochmal)"; *a; a++)
+                b[k++] = *a;
+            b[k] = 0;
+            m = b;
+        }
         if (rp_state == R_ERR)
             m = rp_msg;
         else if (!m && cdmode && playing) {
@@ -3161,6 +3546,20 @@ int main(void) {
     }
 }
 #ifdef HOSTTEST
+/* MusicBrainz: the answer comes from the test's vxh_get; prints what XZN took */
+int printf(const char *, ...);
+long xt_mb(const char *toc, int tracks) {
+    rp_n = tracks;
+    rp_album[0] = rp_artist[0] = 0;
+    if (!mb_discid(toc))
+        return -1;
+    mb_lookup();
+    printf("id %s toc %s state %d\nalbum [%s] artist [%s]\n", mb_id, mb_toc, mb_state, rp_album,
+           rp_artist);
+    for (int i = 0; i < rp_n; i++)
+        printf("%2d [%s] [%s]\n", i + 1, cd_tt[i], cd_ta[i]);
+    return mb_state;
+}
 long xt_run(const char *path, long *sum) {
     static short o[BLOCK * 2];
     nt = 0;

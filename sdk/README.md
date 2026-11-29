@@ -78,8 +78,10 @@ The program can use the dialogs of Violyx. They wait for the user, the program s
 ## Network
 
 The kernel offers name lookups and TCP connections. Everything above is up to the program: plain
-HTTP is a few lines (see `examples/fetch.c`), for HTTPS a program brings a TLS library such as
-Mbed TLS, just like the Violyx browser does.
+HTTP is a few lines (see `examples/fetch.c`). For HTTPS there is `helpers/vxhttps.c`: one call,
+`vxh_get(host, path, headers, buf, max, &res)`, fetches a page over TLS (Mbed TLS, the
+certificate checked against the root certificates of Violyx). Build with `HTTPS=1` and link
+`helpers/vxogg.c` for its memory, like XZN does for its CD lookups (see `apps` in the Makefile).
 
 - The first time a program goes online, Violyx asks the user once whether it may.
 - `vx_resolve(name, &ip)` and `vx_connect(ip, port)` wait until they are done (at most 6 and 15

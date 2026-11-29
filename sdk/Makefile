@@ -3,16 +3,37 @@ APP ?= examples/hello
 NAME ?= $(notdir $(APP))
 TITLE ?= $(NAME)
 OUT ?= build
-CFLAGS = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -I. -fno-tree-loop-distribute-patterns $(EXTRA)
+BASE = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -I. -fno-tree-loop-distribute-patterns
+CFLAGS = $(BASE) $(EXTRA)
 # LIBSRC: more C files (a library) built with LIBFLAGS and linked in, LIBOBJ their objects
 LIBSRC ?=
 LIBOBJ = $(foreach f,$(LIBSRC),$(OUT)/lib-$(NAME)/$(notdir $(f:.c=.o)))
-$(OUT)/$(NAME).vpk: $(APP).c $(wildcard examples/*.h) violyx.c violyx.h link.ld mkvpk.py $(LIBSRC)
+.DEFAULT_GOAL := $(OUT)/$(NAME).vpk
+# HTTPS=1: helpers/vxhttps.c with Mbed TLS and the root certificates (see helpers/vxhttps.h)
+MB = ../third_party/mbedtls
+MBSRC = $(wildcard $(MB)/library/*.c)
+MBINC = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -I../kernel/libc -I$(MB)/include -I../kernel/mbed_port -DMBEDTLS_CONFIG_FILE='"violyx_tls_config.h"'
+ifeq ($(HTTPS),1)
+override LIBSRC += helpers/vxhttps.c
+override LIBFLAGS += $(MBINC) -I$(OUT)
+LIBA = $(OUT)/mbed/libmbed.a
+LIBDEP = $(LIBA) $(OUT)/ca_der.h
+endif
+$(OUT)/mbed/libmbed.a: $(MBSRC) ../kernel/mbed_port/violyx_tls_config.h
+	@mkdir -p $(OUT)/mbed
+	$(foreach f,$(MBSRC),gcc $(BASE) -w $(MBINC) -c $(f) -o $(OUT)/mbed/$(notdir $(f:.c=.o)) &&) true
+	rm -f $@
+	ar rcs $@ $(OUT)/mbed/*.o
+CACERTS ?= ../third_party/cacert/cacert.pem
+$(OUT)/ca_der.h: ../tools/mkca.py $(CACERTS)
+	@mkdir -p $(OUT)
+	python3 ../tools/mkca.py $@ $(CACERTS)
+$(OUT)/$(NAME).vpk: $(APP).c $(wildcard examples/*.h) violyx.c violyx.h link.ld mkvpk.py $(LIBSRC) $(LIBDEP)
 	@mkdir -p $(OUT) $(if $(LIBSRC),$(OUT)/lib-$(NAME))
 	gcc $(CFLAGS) -c $(APP).c -o $(OUT)/$(NAME).o
 	gcc $(CFLAGS) -c violyx.c -o $(OUT)/violyx.o
 	$(foreach f,$(LIBSRC),gcc $(CFLAGS) $(LIBFLAGS) -c $(f) -o $(OUT)/lib-$(NAME)/$(notdir $(f:.c=.o)) &&) true
-	ld -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 -z noexecstack -T link.ld -o $(OUT)/$(NAME).elf $(OUT)/$(NAME).o $(OUT)/violyx.o $(LIBOBJ)
+	ld -m elf_x86_64 -static -nostdlib --no-relax -z max-page-size=0x1000 -z noexecstack -T link.ld -o $(OUT)/$(NAME).elf $(OUT)/$(NAME).o $(OUT)/violyx.o $(LIBOBJ) $(LIBA)
 	python3 mkvpk.py $(OUT)/$(NAME).elf $@ --name $(NAME) --title "$(TITLE)" $(VPKFLAGS)
 
 # The Vorbis encoder of Xiph.org for XZN's OGG rips (decoding stays with stb_vorbis)
@@ -28,5 +49,5 @@ apps:
 	$(MAKE) APP=examples/vioisland NAME=vioisland TITLE=Vio-Island EXTRA='-Ihelpers/inc' VPKFLAGS='--cols 76 --rows 20 --author Merecete --icon " \\|/  |  |~~~|~~|~~~" --icon-png icons/vioisland.png'
 	$(MAKE) APP=examples/fetch NAME=fetch TITLE=Fetch VPKFLAGS='--cols 70 --rows 18 --author Merecete --icon " .--. |( () )| '"'"'--'"'"' " --icon-png icons/fetch.png'
 	$(MAKE) APP=helpers/vxdec NAME=vxdec TITLE=vxdec EXTRA='-Ihelpers/inc -I../third_party/stb'
-	$(MAKE) APP=examples/xzn NAME=xzn TITLE=XZN EXTRA='-Ihelpers/inc -I../third_party/stb -I../third_party/minimp3 -I../third_party/dr_flac -I../third_party/ogg/include -I../third_party/vorbis/include' LIBSRC='$(VORBIS)' LIBFLAGS='-w -I../third_party/vorbis/lib -include helpers/vxogg.h' VPKFLAGS='--cols 76 --rows 20 --author Merecete --version 1.3 --icon "\\\\/ ~~ |/\\\\ ~~~|  ~~  " --icon-png icons/xzn.png'
+	$(MAKE) APP=examples/xzn NAME=xzn TITLE=XZN HTTPS=1 EXTRA='-Ihelpers/inc -Ihelpers -I../third_party/stb -I../third_party/minimp3 -I../third_party/dr_flac -I../third_party/ogg/include -I../third_party/vorbis/include' LIBSRC='$(VORBIS)' LIBFLAGS='-w -I../third_party/vorbis/lib -include helpers/vxogg.h' VPKFLAGS='--cols 76 --rows 20 --author Merecete --version 1.4 --icon "\\\\/ ~~ |/\\\\ ~~~|  ~~  " --icon-png icons/xzn.png'
 	$(MAKE) APP=examples/vioaudio NAME=vioaudio TITLE=Vio-Audio EXTRA='-Ihelpers/inc -I../third_party/stb -I../third_party/minimp3 -I../third_party/dr_flac -I../third_party/ogg/include -I../third_party/vorbis/include' LIBSRC='$(VORBIS)' LIBFLAGS='-w -I../third_party/vorbis/lib -include helpers/vxogg.h' VPKFLAGS='--cols 76 --rows 20 --author Merecete --icon " ▐▀▀▀▌| ▐   ▌|██ ██▌" --icon-png icons/vioaudio.png'
