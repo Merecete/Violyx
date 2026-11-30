@@ -85,7 +85,7 @@ Volume and output (Automatic, Speakers or HDMI) are in **System → Settings**. 
 
 ## XZN
 
-XZN is the Violyx edition of the [Xenon-Zones](https://github.com/Merecete/XZN) music player.
+XZN is the Violyx edition of the [Xenon-Zones (XZN)](https://github.com/Merecete/XZN) music player.
 It plays MP3, OGG, FLAC and WAV files up to 200 MB from your disk or a USB stick, with a
 10-band equalizer, spectrum, playlist, mini player and five colour schemes. Music keeps
 playing behind other windows, even while you play a game.
