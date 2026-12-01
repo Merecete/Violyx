@@ -1425,7 +1425,7 @@ static int load(const u8 *b, u64 n, const char *base) {
     static const char *const tt[][2] = {
         {"Rechner", "Calculator"},   {"Kalender", "Calendar"},    {"Uhr", "Clock"},
         {"Sprachnotizen", "Voice notes"}, {"Schreiben", "Write"}, {"Bildbetrachter", "Image viewer"},
-        {"Malprogramm", "Paint"},    {"Dateien", "Files"},        {"Befehle", "Commands"},
+        {"Malprogramm", "Paint"},    {"Dateien", "Files"},        {"Konsole", "Console"},
         {"Aktualisieren", "Update"}};
     const char *title = h->title;
     if (cfg_lang)

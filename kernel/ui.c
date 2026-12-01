@@ -83,6 +83,7 @@ void fill(int x, int y, int w, int h, u8 c, u8 a) {
 }
 /* Graphics output: character grid on the framebuffer, only changed cells are drawn */
 #include "font.h"
+#include "datefmt.h"
 static u8 *fb;
 static u32 fbw, fbh, fbp, fbb, fbr, fbg, fbl;
 static int sc = 1, ox, oy, force = 1, pcx = -1, pcy = -1;
@@ -107,6 +108,8 @@ static inline void px(u8 *d, u32 c) {
  * Ids 1-223 go to programs (gfx_newid), 224-239 to the icons of the program overview, 250 is the
  * background picture. */
 #define GN 32
+#define HALF_CH 0x04000000u /* upper half in the shadow colour, see shadow() */
+#define HALF_PX 0x00000002u
 static struct {
     u8 id;
     const u8 *px;
@@ -157,7 +160,7 @@ static void gcell(int x, int y, u32 v) {
         const u8 *row = p ? p + (u64)iy * 8 * st + (u64)(r / bs) * st + ix * 4 : 0;
         for (int k = 0; k < cw_; k++) {
             u8 i = row ? row[k / bs] : 2;
-            u32 c = i < 16 ? lo[i] : col[i];
+            u32 c = (v & HALF_PX) && r < ch_ / 2 ? col[A_SHD >> 4] : i < 16 ? lo[i] : col[i];
             px(q, c);
             q += fbb;
         }
@@ -195,8 +198,15 @@ static void cell(int x, int y, u32 v, int ul) {
     const u32 *lo = (v >> 25) & 1 ? coll : (v >> 24) & 1 ? colv : col;
     u8 fi = (v >> 8) & 255, bi = (v >> 16) & 255;
     u32 fg = fi < 16 ? lo[fi] : col[fi], bg = bi < 16 ? lo[bi] : col[bi];
+    u32 sfg = col[A_SHD & 15], sbg = col[A_SHD >> 4];
     for (int r = 0; r < 16; r++) {
         u8 bits = (ul && r >= 14) ? 0xFF : g[r];
+        if ((v & HALF_CH) && r == 0) {
+            fg = sfg, bg = sbg;
+        } else if ((v & HALF_CH) && r == 8) {
+            fg = fi < 16 ? lo[fi] : col[fi];
+            bg = bi < 16 ? lo[bi] : col[bi];
+        }
         for (int s = 0; s < sc; s++) {
             u8 *d = fb + (oy + (y * 16 + r) * sc + s) * fbp + (ox + x * 8 * sc) * fbb;
             for (int c = 0; c < 8; c++) {
@@ -257,33 +267,37 @@ void fb_init(void *a, u32 w, u32 h, u32 p, u32 bpp, u32 rs, u32 gs, u32 bs) {
     oy = (h - H * 16 * sc) / 2;
     memset(a, 0, (u64)p * h);
 }
+/* Every frame is one thin line in the middle of the cells; active and inactive windows only
+ * differ in colour. (dbl is left from the double frames of earlier versions.) */
 static void frame(int x, int y, int w, int h, int dbl, u8 a) {
-    u8 tl = dbl ? 0xC9 : 0xDA, tr = dbl ? 0xBB : 0xBF, bl = dbl ? 0xC8 : 0xC0,
-       br = dbl ? 0xBC : 0xD9, hz = dbl ? 0xCD : 0xC4, vt = dbl ? 0xBA : 0xB3;
-    put(x, y, tl, a);
-    put(x + w - 1, y, tr, a);
-    put(x, y + h - 1, bl, a);
-    put(x + w - 1, y + h - 1, br, a);
+    (void)dbl;
+    put(x, y, 0xDA, a);
+    put(x + w - 1, y, 0xBF, a);
+    put(x, y + h - 1, 0xC0, a);
+    put(x + w - 1, y + h - 1, 0xD9, a);
     for (int i = 1; i < w - 1; i++) {
-        put(x + i, y, hz, a);
-        put(x + i, y + h - 1, hz, a);
+        put(x + i, y, 0xC4, a);
+        put(x + i, y + h - 1, 0xC4, a);
     }
     for (int i = 1; i < h - 1; i++) {
-        put(x, y + i, vt, a);
-        put(x + w - 1, y + i, vt, a);
+        put(x, y + i, 0xB3, a);
+        put(x + w - 1, y + i, 0xB3, a);
     }
 }
+/* The shadow: one column right of the box and half a row under it (8 pixels each way). The
+ * half row keeps what is there and only marks the cell: bit 26 for characters, bit 1 for
+ * picture cells; the upper half of such a cell is drawn in the shadow colour. */
 static void shadow(int x, int y, int w, int h) {
-    for (int i = 0; i < h; i++)
-        for (int k = 0; k < 2; k++) {
-            int X = x + w + k, Y = y + 1 + i;
-            if (X < W && Y < H)
-                sb[Y][X] = (sb[Y][X] & 0xFF) | (u32)(A_SHD & 15) << 8 | (u32)(A_SHD >> 4) << 16;
-        }
-    for (int i = 2; i < w + 2; i++) {
-        int X = x + i, Y = y + h;
+    for (int i = 0; i < h - 1; i++) {
+        int X = x + w, Y = y + 1 + i;
         if (X < W && Y < H)
-            sb[Y][X] = (sb[Y][X] & 0xFF) | (u32)(A_SHD & 15) << 8 | (u32)(A_SHD >> 4) << 16;
+            sb[Y][X] = (sb[Y][X] >> 31 ? ' ' : sb[Y][X] & 0xFF) | (u32)(A_SHD & 15) << 8 |
+                       (u32)(A_SHD >> 4) << 16;
+    }
+    for (int i = 1; i < w + 1; i++) {
+        int X = x + i, Y = y + h;
+        if (X < W && Y < H - 1) /* not on the bar at the bottom */
+            sb[Y][X] |= sb[Y][X] >> 31 ? HALF_PX : HALF_CH;
     }
 }
 
@@ -463,8 +477,9 @@ void win_place(win_t *w, int x, int y, int cols, int rows) {
         rows = 1;
     w->w = cols + 2;
     w->h = rows + 2;
-    w->x = x < 0 ? (W - w->w) / 2 : x;
-    w->y = y < 0 ? H - 2 - w->h : y;
+    /* no position given: bottom right, like Windows > bottom right */
+    w->x = x < 0 ? W - w->w : x;
+    w->y = y < 0 ? H - 1 - w->h : y;
 }
 void win_resize(win_t *w, int cols, int rows) {
     if (cols + 2 > W)
@@ -515,7 +530,8 @@ static void a_off(void) {
 static void a_update(void) {
     app_update(0);
 }
-static const mi m_sys[] = {{"Über Violyx", "About Violyx", dlg_about, 0, 0},
+static const mi m_sys[] = {{"Hilfe", "Help", app_help, "F1", "F1"},
+                           {"Über Violyx", "About Violyx", dlg_about, 0, 0},
                            {"Einstellungen", "Settings", app_settings, 0, 0},
                            {"Systeminfo", "System info", app_info, 0, 0},
                            {"Aktualisieren", "Update", a_update, 0, 0},
@@ -557,7 +573,7 @@ static void place(int c) {
     if (w->zoomed)
         win_zoom(w);
     int l = 0, r = W - w->w, t = 1,
-        b = H - 2 - w->h; /* one row stays free for the shadow, otherwise it covers the bar */
+        b = H - 1 - w->h; /* right above the bar; the bar covers the thin shadow */
     if (r < 0)
         r = 0;
     if (b < 1)
@@ -591,23 +607,20 @@ static const mi m_win[] = {{"Zoomen", "Zoom", a_zoom, "F5", "F5"},
                            {"Nächstes", "Next", win_next, "F6", "F6"},
                            {"Schließen", "Close", a_close, "Strg+W", "Ctrl+W"},
                            {0, 0, 0, 0, 0}};
-static const mi m_hlp[] = {{"Tastenübersicht", "Keyboard help", app_help, "F1", "F1"},
-                           {0, 0, 0, 0, 0}};
 static const struct {
     const char *de, *en;
     const mi *it;
 } menus[] = {{"System", "System", m_sys},
              {"Programme", "Programs", m_app},
-             {"Fenster", "Windows", m_win},
-             {"Hilfe", "Help", m_hlp}};
-/* The fifth menu belongs to the active program: its name, and the items it set in amenu */
+             {"Fenster", "Windows", m_win}};
+/* Help is in the System menu (and on F1). The fourth menu belongs to the active program: its name, and the items it set in amenu */
 static int has_amenu(void) {
     win_t *w = win_top();
     return w && w->amenu[0];
 }
-#define NM (4 + has_amenu())
+#define NM (3 + has_amenu())
 static const char *mname(int i) {
-    if (i < 4)
+    if (i < 3)
         return MT(menus[i]);
     static char t[20];
     win_t *w = win_top();
@@ -880,17 +893,15 @@ static void bar(int open) {
     }
     rtc_t r;
     rtc_read(&r);
-    char c[24];
-    if (cfg_lang)
-        ksnprintf(c, 24, "%d-%02d-%02d  %02d:%02d", r.year, r.mon, r.day, r.h, r.m);
-    else
-        ksnprintf(c, 24, "%02d.%02d.%d  %02d:%02d", r.day, r.mon, r.year, r.h, r.m);
-    text(W - 19, 0, A_BAR, c);
+    char d[24], c[32];
+    date_fmt(d, 24, r.year, r.mon, r.day, cfg_lang);
+    ksnprintf(c, 32, "%s  %02d:%02d", d, r.h, r.m);
+    text(W - 2 - date_width(c), 0, A_BAR, c);
 }
 static void status(void) {
     fill(0, H - 1, W, 1, ' ', A_BAR);
     static const char *k[][3] = {{"F1", "Hilfe", "Help"},    {"F2", "Programme", "Programs"},
-                                 {"F3", "Dateien", "Files"}, {"F4", "Befehle", "Commands"},
+                                 {"F3", "Dateien", "Files"}, {"F4", "Konsole", "Console"},
                                  {"F10", "Menü", "Menu"},    {"Esc", "Zu", "Close"}};
     int x = 1;
     for (unsigned i = 0; i < 6; i++) {
@@ -994,7 +1005,7 @@ static void menu(int m) {
         bar(m);
         if (m >= NM)
             m = 0;
-        const mi *it = m == 4 ? prog_items() : m == 1 ? app_items() : menus[m].it;
+        const mi *it = m == 3 ? prog_items() : m == 1 ? app_items() : menus[m].it;
         int n = 0, wd = 0;
         for (; it[n].de; n++) {
             int l = 0;
@@ -1044,7 +1055,7 @@ static void menu(int m) {
                 break;
             case K_ENTER:
                 outb(0xE9, 'm');
-                if (m == 4)
+                if (m == 3)
                     prog_pick(s);
                 else
                     menu_run(it, s);
@@ -1066,7 +1077,7 @@ static void menu(int m) {
                     }
                     if (hits == 1) {
                         outb(0xE9, 'h');
-                        if (m == 4)
+                        if (m == 3)
                             prog_pick(first);
                         else
                             menu_run(it, first);

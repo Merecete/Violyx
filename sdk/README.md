@@ -3,7 +3,7 @@
 Write your own Violyx programs in C. A program is a single `.vpk` package that you can copy to a
 FAT32 stick, share with others and install in Violyx: open it in Files and confirm.
 
-On Violyx itself the built-in C compiler does it: `cc snake.c -s 60x19` in Commands (see the
+On Violyx itself the built-in C compiler does it: `cc snake.c -s 60x19` in the Console (see the
 guide, "Writing C programs in Violyx"). On a PC you need Linux or WSL with `gcc`, `binutils`,
 `make` and `python3`:
 
@@ -58,7 +58,7 @@ current size, so read them once per frame as Bricks and Novastrike do.
 The whole API is in `violyx.h`. Installed programs are not sandboxed from your personal files in
 `/home`, so only install programs you trust.
 
-The programs that come with Violyx run the same way: Write, Files, Commands, the browser, the
+The programs that come with Violyx run the same way: Write, Files, Console, the browser, the
 calculator, calendar, clock, image viewer, Paint and the games are all ring 3 programs inside the
 kernel image (their source is in `system/` next to the kernel). They use the same system calls,
 plus a few system services that only they get.

@@ -1,7 +1,8 @@
-/* Commands: the command line of Violyx, a program in ring 3 */
+/* Console: the command line of Violyx, a program in ring 3 */
 #include "common.h"
+#include "datefmt.h"
 #include "web/web.h"
-/* ---------- Commands ---------- */
+/* ---------- Console ---------- */
 #define SL 400 /* lines kept in the output */
 #define SW 78
 #define SH 32 /* earlier inputs, reached with the Up arrow */
@@ -371,10 +372,9 @@ static void sh_exec(sh_t *s) {
     } else if ((!strcmp(c, "zeit") || !strcmp(c, "time"))) {
         rtc_t r;
         rtc_read(&r);
-        if (cfg_lang)
-            ksnprintf(b, 80, "%d-%02d-%02d %02d:%02d:%02d", r.year, r.mon, r.day, r.h, r.m, r.s);
-        else
-            ksnprintf(b, 80, "%02d.%02d.%d %02d:%02d:%02d", r.day, r.mon, r.year, r.h, r.m, r.s);
+        char d[24];
+        date_fmt(d, 24, r.year, r.mon, r.day, cfg_lang);
+        ksnprintf(b, 80, "%s  %02d:%02d:%02d", d, r.h, r.m, r.s);
         sh_put(s, b);
     } else if (!strcmp(c, "usb"))
         sh_report(s, REP_USB);
@@ -738,15 +738,19 @@ static void sh_complete(sh_t *s) {
     s->il = st + nl + after;
     s->ic = st + nl;
 }
+/* Same background as Clock and Calendar, so the Console follows the colour scheme */
+#define CO_T AT(C_PANEL, C_LAV)  /* output */
+#define CO_P AT(C_PANEL, C_NEON) /* prompt */
+#define CO_I AT(C_PANEL, C_GLOW) /* what is typed */
 static void sh_draw(win_t *w) {
-    win_title(w, TR("Befehle", "Commands"));
+    win_title(w, TR("Konsole", "Console"));
     sh_t *s = w->st;
-    cfill(w, ST);
+    cfill(w, CO_T);
     int h = ch(w) - 1, st = s->n - h - s->top;
     if (st < 0)
         st = 0;
     for (int i = 0; i < h && st + i < s->n; i++)
-        ctext(w, 0, i, ST, s->l[st + i]);
+        ctext(w, 0, i, CO_T, s->l[st + i]);
     int y = s->n - st;
     if (y > h)
         y = h;
@@ -754,10 +758,10 @@ static void sh_draw(win_t *w) {
     int cl = strlen(s->cwd);
     ksnprintf(pr, 40, "%s> ", cl > 24 ? s->cwd + cl - 24 : s->cwd);
     int pl = strlen(pr);
-    ctext(w, 0, y, SI, pr);
+    ctext(w, 0, y, CO_P, pr);
     int o = s->ic > cw(w) - pl - 1 ? s->ic - cw(w) + pl + 1 : 0;
     for (int i = o; i < s->il; i++)
-        cput(w, pl + i - o, y, s->in[i], AT(C_VOID, C_GLOW));
+        cput(w, pl + i - o, y, s->in[i], CO_I);
     w->cx = pl + s->ic - o;
     w->cy = y;
     w->cur = 1;
@@ -820,10 +824,10 @@ void app_shell(void) {
     strlcpy_(s->cwd, fsx_home(), VFS_PATH);
     if (!fsx_quiet(s->cwd))
         strlcpy_(s->cwd, "/drives", VFS_PATH);
-    sh_put(s, TR("Violyx Befehle. Tippe: hilfe   (Tab ergänzt, Pfeil hoch holt Früheres)",
-                 "Violyx commands. Type: help   (Tab completes, Up arrow recalls)"));
-    win_t *mw = win_open(TR("Befehle", "Commands"), 8, 4, 64, 15, &sh_app, s);
-    win_menu(mw, TR("Befehle", "Commands"), "*Info");
+    sh_put(s, TR("Violyx Konsole. Tippe: hilfe   (Tab ergänzt, Pfeil hoch holt Früheres)",
+                 "Violyx console. Type: help   (Tab completes, Up arrow recalls)"));
+    win_t *mw = win_open(TR("Konsole", "Console"), 8, 4, 64, 15, &sh_app, s);
+    win_menu(mw, TR("Konsole", "Console"), "*Info");
     if (!mw)
         kfree(s);
 }

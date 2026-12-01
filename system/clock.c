@@ -3,6 +3,7 @@
  * colours follow the colour scheme. A and D switch, the choice stays in /system/clock. */
 #include "os.h"
 #include "clockface.h"
+#include "datefmt.h"
 #include "sevenseg.h"
 #define ID0   1 /* picture slots 1 and 2, shown alternately */
 #define CKFILE "/system/clock"
@@ -71,14 +72,10 @@ static void ck_draw(win_t *w) {
     static const u8 k[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
     int yy = t->year - (t->mon < 3);
     int d = (yy + yy / 4 - yy / 100 + yy / 400 + k[(t->mon + 11) % 12] + t->day) % 7;
-    char b[40];
-    if (cfg_lang)
-        ksnprintf(b, 40, "%s %d-%02d-%02d  %02d:%02d:%02d", we[d], t->year, t->mon, t->day, t->h,
-                  t->m, t->s);
-    else
-        ksnprintf(b, 40, "%s %02d.%02d.%d  %02d:%02d:%02d", wd[d], t->day, t->mon, t->year, t->h,
-                  t->m, t->s);
-    int l = strlen(b);
+    char b[48], dt[24];
+    date_fmt(dt, 24, t->year, t->mon, t->day, cfg_lang);
+    ksnprintf(b, 48, "%s %s  %02d:%02d:%02d", cfg_lang ? we[d] : wd[d], dt, t->h, t->m, t->s);
+    int l = date_width(b);
     ctext(w, (cols - l) / 2, rows, AT(C_PANEL, C_LAV), b);
 }
 static void ck_key(win_t *w, key_t k) {

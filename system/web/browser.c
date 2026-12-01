@@ -1576,7 +1576,7 @@ void prog_main(void) {
     static char a[UL];
     web_open(sys_arg(a, UL) ? a : 0);
 }
-/* Started again with an address (for example from Commands): it opens in a new tab */
+/* Started again with an address (for example from the Console): it opens in a new tab */
 void prog_reopen(void) {
     static char a[UL];
     if (web_w && sys_arg(a, UL))

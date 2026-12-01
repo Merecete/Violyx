@@ -62,6 +62,25 @@ static void fm_draw(win_t *w) {
             ksnprintf(l, 300, "[%s]", e->name);
         else
             ksnprintf(l, 300, "%s", e->name);
+        /* long names end with ".." before the size column instead of running into it */
+        int room = e->dir ? cw(w) - 2 : cw(w) - 12, nc = 0, k = 0;
+        for (; l[k]; k++)
+            if (((unsigned char)l[k] & 0xC0) != 0x80 && ++nc > room)
+                break;
+        if (l[k] && room > 3) {
+            int keep = room - 2; /* characters before the ".." */
+            nc = 0;
+            for (k = 0; l[k]; k++)
+                if (((unsigned char)l[k] & 0xC0) != 0x80 && ++nc > keep)
+                    break;
+            if (e->dir) /* the ] takes one more place */
+                for (k--; k > 0 && ((unsigned char)l[k] & 0xC0) == 0x80; k--)
+                    ;
+            l[k++] = '.', l[k++] = '.';
+            if (e->dir)
+                l[k++] = ']';
+            l[k] = 0;
+        }
         int sel = f->top + i == f->s;
         if (sel)
             for (int x = 0; x < cw(w); x++)

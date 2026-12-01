@@ -234,7 +234,7 @@ long __os_ms(void) {
 }
 void __os_init(void) {
 }
-/* argc and argv from the text the program was started with (Commands: "run prog.vpk words") */
+/* argc and argv from the text the program was started with (Console: "run prog.vpk words") */
 static char argbuf[512];
 static char *argvv[32];
 int __os_args(char ***argv) {

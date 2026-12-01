@@ -165,8 +165,8 @@ void fs_grow_offer(int asked) {
               fs_device()->usb ? TR("USB-Stick", "USB stick") : TR("Laufwerk", "drive"), a, b);
     if (!dlg_confirm(T_, t)) {
         if (!asked)
-            dlg_msg(T_, TR("Später geht es mit dem Befehl grow in den Befehlen.",
-                           "You can do it later with the command grow in Commands."));
+            dlg_msg(T_, TR("Später geht es mit dem Befehl grow in der Konsole.",
+                           "You can do it later with the command grow in the Console."));
         return;
     }
     grow_prog(0, 1);
@@ -367,8 +367,8 @@ static const struct {
      app_files,
      {"\xDC\xDC\xDC   ", "\xDB\xDB\xDB\xDB\xDB\xDB", "\xDB\xDB\xDB\xDB\xDB\xDB"},
      C_VIOLET, icon_files},
-    {"Befehle",
-     "Commands",
+    {"Konsole",
+     "Console",
      app_shell,
      {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3>_  \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"},
      C_ORCH, icon_commands},
@@ -593,9 +593,9 @@ void app_info(void) {
 /* ---------- Help ---------- */
 static const char *help_de[] = {"Willkommen bei Violyx!",
                                 "",
-                                "F1 Hilfe    F2 Programme   F3 Dateien   F4 Befehle",
+                                "F1 Hilfe    F2 Programme   F3 Dateien   F4 Konsole",
                                 "F5 Zoom     F6 Fenster wechseln   F7 Internet   F9 Rechner",
-                                "F10 Menü    Alt+S/P/F/H öffnet Menüs direkt",
+                                "F10 Menü    Alt+S/P/F öffnet Menüs direkt",
                                 "Esc schließt das Fenster (auch Strg+W oder Alt+F3)",
                                 "USB-Sticks (FAT32, exFAT): Ordner /drives unter F3",
                                 "Strg+Pfeile verschiebt, Umschalt+Pfeile ändert die Größe",
@@ -609,9 +609,9 @@ static const char *help_de[] = {"Willkommen bei Violyx!",
                                 0};
 static const char *help_en[] = {"Welcome to Violyx!",
                                 "",
-                                "F1 Help     F2 Programs    F3 Files     F4 Commands",
+                                "F1 Help     F2 Programs    F3 Files     F4 Console",
                                 "F5 Zoom     F6 Switch   F7 Internet   F9 Calculator",
-                                "F10 Menu    Alt+S/P/W/H opens menus directly",
+                                "F10 Menu    Alt+S/P/W opens menus directly",
                                 "Esc closes the window (also Ctrl+W or Alt+F3)",
                                 "USB sticks (FAT32, exFAT): folder /drives in F3",
                                 "Ctrl+Arrows moves, Shift+Arrows resizes",

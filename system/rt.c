@@ -540,24 +540,24 @@ int dlg_savechoice(void) {
     long r = dlg(4, 0, 0, 0, 0);
     return r < 0 ? 0 : (int)r;
 }
-/* A box with a double frame inside the program's own window */
+/* A box with a thin frame (one line, like the windows) inside the program's own window */
 void dlg_box(const char *t, int w, int h, int *x, int *y) {
     *x = (CW - w) / 2;
     *y = (CH - h) / 2;
     u8 a = AT(C_RAISE, C_NEON);
     fill(*x, *y, w, h, ' ', AT(C_RAISE, C_LAV));
     for (int i = 1; i < w - 1; i++) {
-        put(*x + i, *y, 0xCD, a);
-        put(*x + i, *y + h - 1, 0xCD, a);
+        put(*x + i, *y, 0xC4, a);
+        put(*x + i, *y + h - 1, 0xC4, a);
     }
     for (int i = 1; i < h - 1; i++) {
-        put(*x, *y + i, 0xBA, a);
-        put(*x + w - 1, *y + i, 0xBA, a);
+        put(*x, *y + i, 0xB3, a);
+        put(*x + w - 1, *y + i, 0xB3, a);
     }
-    put(*x, *y, 0xC9, a);
-    put(*x + w - 1, *y, 0xBB, a);
-    put(*x, *y + h - 1, 0xC8, a);
-    put(*x + w - 1, *y + h - 1, 0xBC, a);
+    put(*x, *y, 0xDA, a);
+    put(*x + w - 1, *y, 0xBF, a);
+    put(*x, *y + h - 1, 0xC0, a);
+    put(*x + w - 1, *y + h - 1, 0xD9, a);
     char b[44];
     ksnprintf(b, 44, " %s ", t);
     text(*x + (w - (int)strlen(b)) / 2, *y, AT(C_RAISE, C_GLOW), b);

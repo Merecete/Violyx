@@ -46,9 +46,9 @@ bool file_exists(char *path) {
 
 static void usage(void) {
     printf(TR("Aufruf: cc DATEI.c [-o PROGRAMM.vpk] [-t Titel] [-s 60x18] [-D NAME] [-I Ordner] [-S]\n"
-              "In Befehle: cc spiel.c   danach: run spiel.vpk\n",
+              "In der Konsole: cc spiel.c   danach: run spiel.vpk\n",
               "Usage: cc FILE.c [-o PROGRAM.vpk] [-t Title] [-s 60x18] [-D NAME] [-I folder] [-S]\n"
-              "In Commands: cc game.c   then: run game.vpk\n"));
+              "In the Console: cc game.c   then: run game.vpk\n"));
     exit(1);
 }
 /* the 256-byte header of a .vpk, see sdk/mkvpk.py */

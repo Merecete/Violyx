@@ -7,6 +7,7 @@ typedef uint8_t u8;
 typedef uint32_t u32;
 #else
 #include "os.h"
+#include "datefmt.h"
 #endif
 #define CN_MAX 1000
 #define CN_LEN 60
@@ -258,15 +259,14 @@ static void cal_draw(win_t *w) {
     }
     if (row == 1)
         ctext(w, 38, 1, AT(C_PANEL, C_MID), TR("Keine", "None"));
-    ksnprintf(s, 64, cfg_lang ? "%d-%02d-%02d" : "%02d.%02d.%d", cfg_lang ? c->y : c->d, c->m,
-              cfg_lang ? c->d : c->y);
+    date_fmt(s, 64, c->y, c->m, c->d, cfg_lang);
     int yy = ch(w) - 2;
     ctext(w, 1, yy, AT(C_PANEL, C_NEON), s);
     int i = cal_find(&c->s, cdate(c));
     if (i >= 0)
-        rawtext(w, 12, yy, T_, c->s.a[i].t, cw(w) - 13);
+        rawtext(w, 17, yy, T_, c->s.a[i].t, cw(w) - 18); /* the longest date: 30th Sep. 2026 */
     else
-        ctext(w, 12, yy, AT(C_PANEL, C_MID), TR("Keine Notiz", "No note"));
+        ctext(w, 17, yy, AT(C_PANEL, C_MID), TR("Keine Notiz", "No note"));
     ctext(w, 1, ch(w) - 1, AT(C_PANEL, C_MID),
           TR("Pfeile Tag  Bild Monat  H Heute  Enter Notiz  Entf Löschen",
              "Arrows Day  PgUp/PgDn Month  T Today  Enter Note  Del Delete"));
