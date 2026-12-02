@@ -18,7 +18,7 @@ used for the build tools.
 
 | | | |
 |---|---|---|
-| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![yellow](docs/violyx-yellow.png) |
+| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Green](docs/violyx-green.png) |
 
 > Experimental hobby project, version 0.3.9. Please do not enter passwords or use it for anything
 > sensitive.
