@@ -1,4 +1,5 @@
-/* Calculator: a program in ring 3 */
+/* Calculator: a program in ring 3. Type a sum and press Enter, or press the buttons with the
+ * arrow keys and Enter. The buttons take the colours of the colour scheme. */
 #include "common.h"
 /* ---------- Calculator ---------- */
 /* Fixed point: 4 decimal places, 64 bit, up to about 900 trillion */
@@ -10,7 +11,18 @@ typedef struct {
     int n;
     char hist[8][72];
     int hn;
+    int sel;   /* the chosen button */
+    int fresh; /* the input is a result: a digit starts anew, an operator goes on with it */
 } calc_t;
+/* the buttons, row by row: \x08 is Backspace, C clears */
+#define BC 4
+#define BR 5
+static const char BTN[BR][BC] = {{'C', '(', ')', '/'},
+                                 {'7', '8', '9', '*'},
+                                 {'4', '5', '6', '-'},
+                                 {'1', '2', '3', '+'},
+                                 {'0', ',', 8, '='}};
+#define SEL_EQ (4 * BC + 3)
 static const char *cp;
 static int cerr;
 static u64 udm(u64 n, u64 d, u64 *r) {
@@ -185,35 +197,77 @@ static void cfmt(i64 v, char *o) {
     }
     o[p] = 0;
 }
+static u8 blabel(char b) {
+    switch (b) {
+        case '/': return 0xF6; /* the division sign of the font */
+        case '*': return 'x';
+        case 8: return 0x1B; /* an arrow to the left: delete one */
+        case ',': return cfg_lang ? '.' : ',';
+    }
+    return (u8)b;
+}
 static void ca_draw(win_t *w) {
     win_title(w, TR("Rechner", "Calculator"));
     calc_t *c = w->st;
     cfill(w, T);
-    for (int i = 0; i < c->hn; i++)
-        ctext(w, 1, i, DIM, c->hist[i]);
-    int y = ch(w) - 1;
-    ctext(w, 1, y, HI, "= ");
-    ctext(w, 3, y, T, c->in);
-    w->cx = 3 + c->n;
-    w->cy = y;
-    w->cur = 1;
+    int W_ = cw(w), bw = 5, gap = 2, gw = BC * bw + (BC - 1) * gap, x0 = (W_ - gw) / 2;
+    int by = ch(w) - BR * 2 + 1; /* buttons at the bottom, one empty row between them */
+    if (by < 3)
+        by = ch(w) - BR;
+    int step = by == ch(w) - BR ? 1 : 2;
+    /* the sums before, the last ones on top of the input */
+    int dy = by - 2, room = dy;
+    for (int i = 0; i < c->hn && i < room; i++)
+        ctext(w, 1, dy - 1 - i, DIM, c->hist[c->hn - 1 - i]);
+    /* the input, on the right like on a calculator */
+    for (int x = 0; x < W_; x++)
+        cput(w, x, dy, ' ', AT(C_PANEL, C_GLOW));
+    int n = c->n ? c->n : 1, ix = x0 + gw - n;
+    if (ix < 1)
+        ix = 1;
+    ctext(w, x0, dy, HI, "=");
+    ctext(w, ix, dy, AT(C_PANEL, C_GLOW), c->n ? c->in : "0");
+    for (int x = x0; x < x0 + gw; x++)
+        cput(w, x, dy + 1, 0xC4, DIM);
+    w->cx = ix + c->n;
+    w->cy = dy;
+    w->cur = !c->fresh;
+    for (int r = 0; r < BR; r++)
+        for (int k = 0; k < BC; k++) {
+            char b = BTN[r][k];
+            int x = x0 + k * (bw + gap), y = by + r * step, on = c->sel == r * BC + k;
+            int op = !(b >= '0' && b <= '9') && b != ',';
+            u8 a = on ? SEL : AT(C_PANEL, C_DIM), l = on ? SEL : op ? AT(C_PANEL, C_HOT) : T;
+            cput(w, x, y, '[', a);
+            for (int i = 1; i < bw - 1; i++)
+                cput(w, x + i, y, ' ', on ? SEL : T);
+            cput(w, x + bw - 1, y, ']', a);
+            cput(w, x + 2, y, blabel(b), l);
+        }
 }
-static void ca_key(win_t *w, key_t k) {
-    calc_t *c = w->st;
-    if (k.key == K_BS) {
-        if (c->n)
+/* one key or button */
+static void press(win_t *w, calc_t *c, int key) {
+    if (key == 'C' || key == K_DEL) {
+        c->in[0] = 0, c->n = 0, c->fresh = 0;
+        return;
+    }
+    if (key == K_BS || key == 8) {
+        if (c->fresh)
+            c->in[0] = 0, c->n = 0, c->fresh = 0;
+        else if (c->n)
             c->in[--c->n] = 0;
-    } else if (k.key == K_ENTER && c->n) {
+        return;
+    }
+    if (key == '=' || key == K_ENTER) {
+        if (!c->n || c->fresh)
+            return;
         cp = c->in;
         cerr = 0;
         i64 v = cexpr();
         ws();
         if (*cp && !cerr)
             cerr = 1;
-        int max = ch(w) - 1;
-        if (max > 8)
-            max = 8;
-        while (c->hn >= max) {
+        while (c->hn >= 8) {
             memmove(c->hist[0], c->hist[1], (c->hn - 1) * 72);
             c->hn--;
         }
@@ -226,11 +280,46 @@ static void ca_key(win_t *w, key_t k) {
                   : cerr      ? TR("Eingabefehler", "Input error")
                               : r);
         c->hn++;
-        c->in[0] = 0;
-        c->n = 0;
-    } else if (k.key >= 32 && k.key < 127 && c->n < 31 && !(k.mods & (M_CTRL | M_ALT))) {
-        c->in[c->n++] = k.key;
-        c->in[c->n] = 0;
+        if (cerr) {
+            c->in[0] = 0, c->n = 0, c->fresh = 0;
+        } else { /* the result stays, to go on with it */
+            strlcpy_(c->in, r, sizeof c->in);
+            c->n = (int)strlen(c->in);
+            c->fresh = 1;
+        }
+        return;
+    }
+    if (key < 32 || key >= 127 || c->n >= 31)
+        return;
+    if (c->fresh) { /* after a result: a number starts a new sum, an operator goes on */
+        if ((key >= '0' && key <= '9') || key == ',' || key == '.' || key == '(')
+            c->in[0] = 0, c->n = 0;
+        c->fresh = 0;
+    }
+    c->in[c->n++] = (char)key;
+    c->in[c->n] = 0;
+    (void)w;
+}
+static void ca_key(win_t *w, key_t k) {
+    calc_t *c = w->st;
+    int r = c->sel / BC, q = c->sel % BC;
+    if (k.key == K_UP || k.key == K_DOWN || k.key == K_LEFT || k.key == K_RIGHT) {
+        if (k.key == K_UP)
+            r = (r + BR - 1) % BR;
+        else if (k.key == K_DOWN)
+            r = (r + 1) % BR;
+        else if (k.key == K_LEFT)
+            q = (q + BC - 1) % BC;
+        else
+            q = (q + 1) % BC;
+        c->sel = r * BC + q;
+    } else if (k.key == K_ENTER) /* Enter presses the chosen button (at first "=") */
+        press(w, c, BTN[r][q] == ',' ? (cfg_lang ? '.' : ',') : BTN[r][q]);
+    else if (k.key == K_BS || k.key == K_DEL)
+        press(w, c, k.key);
+    else if (k.key >= 32 && k.key < 127 && !(k.mods & (M_CTRL | M_ALT))) {
+        press(w, c, k.key == 'c' ? 'C' : k.key);
+        c->sel = SEL_EQ; /* after typing, Enter means "=" again */
     }
 }
 static const app_t ca_app = {ca_draw, ca_key, 0, 0, simple_free};
@@ -239,7 +328,8 @@ void app_calc(void) {
     if (!c)
         return;
     memset(c, 0, sizeof *c);
-    win_t *mw = win_open(TR("Rechner", "Calculator"), 36, 3, 42, 12, &ca_app, c);
+    c->sel = SEL_EQ;
+    win_t *mw = win_open(TR("Rechner", "Calculator"), 36, 3, 32, 16, &ca_app, c);
     win_menu(mw, TR("Rechner", "Calculator"), "*Info");
     if (!mw)
         kfree(c);

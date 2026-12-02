@@ -3,8 +3,6 @@
 #define MAXWIN 12
 enum {
     A_DESK = AT(C_WALL, C_DESK),
-    A_BAR = AT(C_RAISE, C_LAV),
-    A_BARK = AT(C_RAISE, C_HOT),
     A_SEL = AT(C_SEL, C_GLOW),
     A_SELK = AT(C_SEL, C_HOT),
     A_FR = AT(C_PANEL, C_NEON),
@@ -16,6 +14,12 @@ enum {
     A_IN = AT(C_VOID, C_GLOW),
     A_SHD = AT(C_SHADOW, C_VOID)
 };
+/* The bars at the top and bottom. The schemes Dark and Light draw them in C_SOFT with the text in
+ * C_PANEL (black on white, or white on black), every other scheme in C_RAISE. */
+static int bw_scheme;
+#define A_BAR  (bw_scheme ? AT(C_SOFT, C_PANEL) : AT(C_RAISE, C_LAV))
+#define A_BARK (bw_scheme ? AT(C_SOFT, C_HOT) : AT(C_RAISE, C_HOT))
+#define A_BARV (bw_scheme ? AT(C_SOFT, C_VIOLET) : AT(C_RAISE, C_NEON))
 #define MAXW 240
 #define MAXH 100
 int scr_w = 80, scr_h = 25;
@@ -198,7 +202,7 @@ static void cell(int x, int y, u32 v, int ul) {
     const u32 *lo = (v >> 25) & 1 ? coll : (v >> 24) & 1 ? colv : col;
     u8 fi = (v >> 8) & 255, bi = (v >> 16) & 255;
     u32 fg = fi < 16 ? lo[fi] : col[fi], bg = bi < 16 ? lo[bi] : col[bi];
-    u32 sfg = col[A_SHD & 15], sbg = col[A_SHD >> 4];
+    u32 sfg = col[cfg_scheme ? C_SHADOW : A_SHD & 15], sbg = col[A_SHD >> 4];
     for (int r = 0; r < 16; r++) {
         u8 bits = (ul && r >= 14) ? 0xFF : g[r];
         if ((v & HALF_CH) && r == 0) {
@@ -293,6 +297,8 @@ static void shadow(int x, int y, int w, int h) {
         if (X < W && Y < H)
             sb[Y][X] = (sb[Y][X] >> 31 ? ' ' : sb[Y][X] & 0xFF) | (u32)(A_SHD & 15) << 8 |
                        (u32)(A_SHD >> 4) << 16;
+        if (cfg_scheme && X < W && Y < H) /* every scheme but Default: a solid shadow */
+            sb[Y][X] = ' ' | (u32)C_SHADOW << 8 | (u32)C_SHADOW << 16;
     }
     for (int i = 1; i < w + 1; i++) {
         int X = x + i, Y = y + h;
@@ -843,12 +849,12 @@ static int mkey(int i) {
 }
 /* Builds menu items from the program's "a|b|c" string */
 static const mi *prog_items(void) {
-    static mi it[9];
+    static mi it[13];
     static char buf[sizeof((win_t *)0)->amenu];
     strlcpy_(buf, win_top()->amenu, sizeof buf);
     int n = 0;
     char *p = buf;
-    while (*p && n < 8) {
+    while (*p && n < 12) {
         if (*p == '*')
             p++;
         it[n].de = it[n].en = p;
@@ -917,7 +923,11 @@ static void status(void) {
     }
     char v[24];
     ksnprintf(v, 24, "VIOLYX %s", VERSION);
-    text(W - (int)strlen(v) - 1, H - 1, AT(C_RAISE, C_NEON), v);
+    if (cfg_scheme >= 3) /* Yellow, Blue, Red, Green: the same violet as in Default */
+        for (int i = 0; v[i]; i++)
+            put8(W - (int)strlen(v) - 1 + i, H - 1, (u8)v[i], 171, C_RAISE);
+    else
+        text(W - (int)strlen(v) - 1, H - 1, A_BARV, v);
     if (rec_active()) /* a program records: always to be seen */
         text(W - (int)strlen(v) - 7, H - 1, AT(C_HOT, C_VOID), " REC ");
     if (ticks < shot_until) { /* a screenshot was saved */
@@ -1378,9 +1388,9 @@ int dlg_pick(const char *t, char *o, int max) {
 static const struct {
     const char *n, *en;
     u8 c[16][3];
-} schemes[6] = {
-    {"Violett",
-     "Violet",
+} schemes[SCHEMES] = {
+    {"Standard",
+     "Default",
      {{0x08, 0x06, 0x0F},
       {0x1C, 0x12, 0x30},
       {0x16, 0x0F, 0x28},
@@ -1397,97 +1407,124 @@ static const struct {
       {0x08, 0x06, 0x0F},
       {0xC9, 0xA0, 0xFF},
       {0xF4, 0xEC, 0xFF}}},
-    {"Ozean",
-     "Ocean",
-     {{0x06, 0x0C, 0x0F},
-      {0x12, 0x23, 0x30},
-      {0x0F, 0x1F, 0x28},
-      {0x1C, 0x38, 0x4A},
-      {0x2C, 0x64, 0x8A},
-      {0x5B, 0x80, 0x95},
-      {0x7A, 0xB7, 0xE0},
-      {0xA2, 0xD3, 0xF0},
-      {0x03, 0x07, 0x08},
-      {0x70, 0xBA, 0xFF},
-      {0x40, 0x4F, 0xFF},
-      {0xCC, 0xEB, 0xFF},
-      {0xFF, 0xAE, 0x5C},
-      {0x06, 0x0C, 0x0F},
-      {0xA0, 0xCE, 0xFF},
-      {0xEC, 0xF5, 0xFF}}},
-    {"Smaragd",
-     "Emerald",
-     {{0x07, 0x0E, 0x08},
-      {0x14, 0x2E, 0x1D},
-      {0x11, 0x26, 0x17},
-      {0x1F, 0x47, 0x2B},
-      {0x33, 0x83, 0x4D},
-      {0x5F, 0x91, 0x6D},
-      {0x82, 0xD8, 0x9D},
-      {0xA8, 0xEA, 0xBB},
-      {0x03, 0x08, 0x04},
-      {0x7B, 0xF4, 0xAB},
-      {0x4E, 0xF1, 0xD6},
-      {0xD0, 0xFB, 0xDD},
-      {0xF3, 0xC5, 0x68},
-      {0x07, 0x0E, 0x08},
-      {0xA7, 0xF8, 0xCA},
-      {0xED, 0xFE, 0xF4}}},
-    {"Bernstein",
-     "Amber",
-     {{0x0F, 0x0A, 0x06},
-      {0x2E, 0x21, 0x13},
-      {0x27, 0x1A, 0x10},
-      {0x48, 0x32, 0x1E},
-      {0x85, 0x5A, 0x31},
-      {0x92, 0x75, 0x5E},
-      {0xDB, 0xAB, 0x7F},
-      {0xEC, 0xC5, 0xA6},
-      {0x08, 0x05, 0x03},
-      {0xF8, 0xC0, 0x77},
-      {0xF5, 0xF5, 0x4A},
-      {0xFC, 0xE5, 0xCF},
-      {0x64, 0xD2, 0xF7},
-      {0x0F, 0x0A, 0x06},
-      {0xFA, 0xD8, 0xA5},
-      {0xFE, 0xF7, 0xED}}},
-    {"Rubin",
-     "Ruby",
-     {{0x0E, 0x07, 0x09},
-      {0x2E, 0x14, 0x1B},
-      {0x26, 0x11, 0x17},
-      {0x47, 0x1F, 0x2A},
-      {0x83, 0x33, 0x48},
-      {0x91, 0x5F, 0x6F},
-      {0xD8, 0x82, 0x99},
-      {0xEA, 0xA8, 0xBC},
-      {0x08, 0x03, 0x05},
-      {0xF4, 0x7B, 0x91},
-      {0xF1, 0x78, 0x4E},
-      {0xFB, 0xD0, 0xDC},
-      {0xF3, 0xC5, 0x68},
-      {0x0E, 0x07, 0x09},
-      {0xF8, 0xA7, 0xB3},
-      {0xFE, 0xED, 0xF0}}},
-    {"Graphit",
-     "Graphite",
-     {{0x0A, 0x0A, 0x0B},
-      {0x21, 0x20, 0x22},
-      {0x1B, 0x1A, 0x1C},
-      {0x32, 0x31, 0x35},
-      {0x5A, 0x57, 0x5F},
-      {0x77, 0x76, 0x7A},
-      {0xAB, 0xA9, 0xB1},
-      {0xC8, 0xC6, 0xCC},
-      {0x05, 0x05, 0x06},
-      {0xB6, 0xB2, 0xBD},
-      {0xA5, 0x98, 0xA7},
-      {0xE5, 0xE3, 0xE8},
-      {0x64, 0xC6, 0xF7},
-      {0x0A, 0x0A, 0x0B},
-      {0xCF, 0xCC, 0xD3},
-      {0xF5, 0xF5, 0xF6}}},
+    {"Dunkel",
+     "Dark",
+     {{0x00, 0x00, 0x00},  /* VOID */
+      {0x24, 0x24, 0x24},  /* DESK: pattern of the desktop */
+      {0x00, 0x00, 0x00},  /* PANEL: windows */
+      {0x00, 0x00, 0x00},  /* RAISE: menus, dialogs */
+      {0x7A, 0x3C, 0xD8},  /* SEL: the selection, violet */
+      {0x80, 0x80, 0x80},  /* DIM: frame of inactive windows */
+      {0xB0, 0xB0, 0xB0},  /* MID */
+      {0xFF, 0xFF, 0xFF},  /* SOFT: the bars */
+      {0xFF, 0xFF, 0xFF},  /* SHADOW: white */
+      {0xA9, 0x70, 0xFF},  /* VIOLET */
+      {0xFF, 0xFF, 0xFF},  /* NEON: frames */
+      {0xFF, 0xFF, 0xFF},  /* LAV: text */
+      {0xFF, 0x3C, 0xB4},  /* HOT: key letters, pink */
+      {0x10, 0x10, 0x10},  /* WALL */
+      {0xFF, 0xFF, 0xFF},  /* ORCH: text */
+      {0xFF, 0xFF, 0xFF}}}, /* GLOW */
+    {"Hell",
+     "Light",
+     {{0xFF, 0xFF, 0xFF},
+      {0xC8, 0xC8, 0xC8},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0xFF, 0xFF},
+      {0xD2, 0xB4, 0xFF},
+      {0x90, 0x90, 0x90},
+      {0x50, 0x50, 0x50},
+      {0x00, 0x00, 0x00},
+      {0x00, 0x00, 0x00},
+      {0x7A, 0x3C, 0xD8},
+      {0x00, 0x00, 0x00},
+      {0x00, 0x00, 0x00},
+      {0xE0, 0x10, 0x90},
+      {0xE8, 0xE8, 0xE8},
+      {0x00, 0x00, 0x00},
+      {0x00, 0x00, 0x00}}},
+    /* Yellow, Blue and Red: windows and bars in one colour */
+    {"Gelb",
+     "Yellow",
+     {{0xFF, 0xF4, 0xB0},  /* VOID: input fields */
+      {0x30, 0x30, 0x30},  /* DESK */
+      {0xFF, 0xD7, 0x00},  /* PANEL: windows, yellow */
+      {0xFF, 0xD7, 0x00},  /* RAISE: bars, menus, dialogs */
+      {0xE0, 0xA0, 0x00},  /* SEL */
+      {0x8A, 0x74, 0x00},  /* DIM: frame of inactive windows */
+      {0x5A, 0x4A, 0x00},  /* MID */
+      {0xFF, 0xD7, 0x00},  /* SOFT */
+      {0x00, 0x00, 0x00},  /* SHADOW */
+      {0x00, 0x40, 0xE0},  /* VIOLET */
+      {0x00, 0x00, 0x00},  /* NEON: frames, black */
+      {0x00, 0x00, 0x00},  /* LAV: text, black */
+      {0x00, 0x40, 0xE0},  /* HOT: key letters, blue */
+      {0x18, 0x18, 0x18},  /* WALL */
+      {0x00, 0x00, 0x00},  /* ORCH */
+      {0x00, 0x00, 0x00}}}, /* GLOW */
+    {"Blau",
+     "Blue",
+     {{0x00, 0x1E, 0x5A},
+      {0x30, 0x30, 0x30},
+      {0x00, 0x50, 0xC8},
+      {0x00, 0x50, 0xC8},
+      {0x00, 0x2F, 0x86},
+      {0x6F, 0x8F, 0xD0},
+      {0xB4, 0xC8, 0xF0},
+      {0x00, 0x50, 0xC8},
+      {0x00, 0x00, 0x00},
+      {0xFF, 0x6E, 0xC7},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0x6E, 0xC7},
+      {0x18, 0x18, 0x18},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0xFF, 0xFF}}},
+    {"Rot",
+     "Red",
+     {{0x5A, 0x00, 0x00},
+      {0x30, 0x30, 0x30},
+      {0xC4, 0x00, 0x00},
+      {0xC4, 0x00, 0x00},
+      {0x7A, 0x00, 0x00},
+      {0xE0, 0x80, 0x80},
+      {0xFF, 0xC8, 0xC8},
+      {0xC4, 0x00, 0x00},
+      {0x00, 0x00, 0x00},
+      {0xB4, 0x8C, 0xFF},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0xFF, 0xFF},
+      {0xB4, 0x8C, 0xFF},
+      {0x18, 0x18, 0x18},
+      {0xFF, 0xFF, 0xFF},
+      {0xFF, 0xFF, 0xFF}}},
+    {"Grün",
+     "Green",
+     {{0x00, 0x3A, 0x1A},  /* VOID */
+      {0x30, 0x30, 0x30},  /* DESK */
+      {0x00, 0x87, 0x3A},  /* PANEL: windows, green */
+      {0x00, 0x87, 0x3A},  /* RAISE: bars, menus, dialogs */
+      {0x00, 0x5A, 0x26},  /* SEL */
+      {0x80, 0xC8, 0xA0},  /* DIM */
+      {0xC8, 0xF0, 0xD8},  /* MID */
+      {0x00, 0x87, 0x3A},  /* SOFT */
+      {0x00, 0x00, 0x00},  /* SHADOW */
+      {0x7F, 0xD4, 0xFF},  /* VIOLET */
+      {0xFF, 0xFF, 0xFF},  /* NEON: frames, white */
+      {0xFF, 0xFF, 0xFF},  /* LAV: text, white */
+      {0x7F, 0xD4, 0xFF},  /* HOT: key letters, light blue */
+      {0x18, 0x18, 0x18},  /* WALL */
+      {0xFF, 0xFF, 0xFF},  /* ORCH */
+      {0xFF, 0xFF, 0xFF}}}, /* GLOW */
 };
+/* The settings file keeps the numbers of 0.3.x: 0 was Violet, 1-5 the schemes that are gone
+ * (they become Default), Dark and Light were 6 and 7; Yellow, Blue, Red and Green follow. */
+int scheme_id(int i) {
+    return i ? i + 5 : 0;
+}
+int scheme_from_id(int id) {
+    return id >= 6 && id < 6 + SCHEMES - 1 ? id - 5 : 0;
+}
 #define pal0 schemes[cfg_scheme < SCHEMES ? cfg_scheme : 0].c
 int cfg_scheme;
 const char *scheme_name(int i) {
@@ -1495,6 +1532,7 @@ const char *scheme_name(int i) {
 }
 void scheme_set(int i) {
     cfg_scheme = i;
+    bw_scheme = i == 1 || i == 2;
     memcpy(pal, pal0, sizeof pal);
     wall_set(cfg_wall);
 }
@@ -1541,11 +1579,19 @@ static const struct {
               {"Beere", "Berry", {0x2A, 0x08, 0x24}, {0x44, 0x12, 0x3A}},
               {"Petrol", "Petrol", {0x04, 0x20, 0x28}, {0x0A, 0x34, 0x3E}},
               {"Graphit", "Graphite", {0x16, 0x16, 0x1A}, {0x28, 0x28, 0x2E}}};
+/* plain backgrounds without a pattern; their numbers follow the logo (6) and the old own
+ * picture (7) */
+static const struct {
+    const char *n, *en;
+    u8 c[3];
+} plain[2] = {{"Weiß", "White", {0xFF, 0xFF, 0xFF}}, {"Schwarz", "Black", {0x00, 0x00, 0x00}}};
 const char *wall_name(int i) {
     if (i == 6)
         return "Logo";
     if (i == 7)
         return TR("Eigenes Bild", "Own image");
+    if (i >= 8 && i < WALLS)
+        return TR(plain[i - 8].n, plain[i - 8].en);
     return TR(walls[i].n, walls[i].en);
 }
 void wall_set(int i) {
@@ -1553,8 +1599,12 @@ void wall_set(int i) {
     int k = i < 6 ? i : 0;
     memcpy(pal[C_WALL], k ? walls[k].bg : pal0[C_WALL], 3);
     memcpy(pal[C_DESK], k ? walls[k].ha : pal0[C_DESK], 3);
+    if (i >= 8 && i < WALLS) { /* white or black: the pattern in one colour */
+        memcpy(pal[C_WALL], plain[i - 8].c, 3);
+        memcpy(pal[C_DESK], plain[i - 8].c, 3);
+    }
     pal_set(16);
-    if (i >= 6)
+    if (i == 6 || i == 7)
         wall_image(i);
 }
 /* Characters on the screen: UTF-8 continuation bytes take no cell */
@@ -1574,10 +1624,9 @@ void dlg_about(void) {
         const char *l[] = {"Violyx",
                            v,
                            "",
-                           TR("Ein 64-Bit-Betriebssystem für x86-PCs, nur per Tastatur,",
-                              "A keyboard-only 64-bit operating system for x86 PCs,"),
-                           TR("mit einem Retro-Textdesktop in leuchtendem Violett.",
-                              "with a retro text desktop in glowing violet."),
+                           TR("Tastaturoptimiertes 64-Bit-Betriebssystem.",
+                              "Keyboard-optimised 64-bit operating system."),
+                           TR("Aufgebaut auf einem 256-Farben-Raster.", "Built on a 256-colour grid."),
                            "",
                            "(c) 2026 Merecete",
                            TR("Lizenz: BSD-3-Clause", "Licence: BSD-3-Clause")};
@@ -1619,6 +1668,7 @@ int dlg_savechoice(void) {
     }
 }
 void ui_init(void) {
+    bw_scheme = cfg_scheme == 1 || cfg_scheme == 2;
     memcpy(pal, pal0, sizeof pal);
     wall_set(cfg_wall);
     wall_photo_load();

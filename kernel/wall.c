@@ -186,7 +186,7 @@ void wall_paint(void) {
             return;
         }
     }
-    if (cfg_wall < 6) { /* the background of the settings */
+    if (cfg_wall < 6 || cfg_wall >= 8) { /* a pattern or a plain colour from the settings */
         fill(0, 1, W, H - 2, 0xB1, AT(C_WALL, C_DESK));
         return;
     }

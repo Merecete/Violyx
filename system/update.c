@@ -262,10 +262,11 @@ static void install(win_t *w, up_t *u) {
     long r = upd_call(20, (long)u->buf, (long)u->n);
     if (r) {
         u->st = S_ERR;
-        ksnprintf(u->msg, sizeof u->msg, "%s (%ld)",
+        /* the reason in words; the number was shown without its sign before */
+        ksnprintf(u->msg, sizeof u->msg, "%s (%s)",
                   TR("Das Einspielen ist fehlgeschlagen, die bisherige Version bleibt.",
                      "Installing failed, the current version stays."),
-                  r);
+                  vfs_errstr((int)r, cfg_lang));
         return;
     }
     char t[200];
@@ -460,8 +461,8 @@ static void up_key(win_t *w, key_t k) {
         show(w);
         long r = upd_call(21, 0, 0);
         if (r) {
-            ksnprintf(u->msg, sizeof u->msg, "%s (%ld)",
-                      TR("Das ging nicht.", "That did not work."), r);
+            ksnprintf(u->msg, sizeof u->msg, "%s (%s)", TR("Das ging nicht.", "That did not work."),
+                      vfs_errstr((int)r, cfg_lang));
             return;
         }
         upd_call(22, (long)u->alt, 0);

@@ -1,5 +1,7 @@
-/* Novastrike - a vertically scrolling shooter for Violyx.
+/* Laser-Defence - a vertically scrolling shooter for Violyx (formerly Novastrike).
    SPDX-License-Identifier: BSD-3-Clause
+   The game runs on the text grid (one cell = one place), but everything is drawn as a
+   picture: each cell shows 4x8 pixels, ship, enemies, lasers and bosses are pixel art.
    Arrows or WASD fly, Space fires, X raises the shield, C fires a nova that clears the
    screen, P pauses, M switches the music. Destroy a whole wave for a coin and a chance
    of a crystal. Crystals: W weapon, S shield, N nova.
@@ -45,6 +47,19 @@ static int beam_x, beam_t;   /* Lance: warning line, then a laser */
 static int track_x, track_t; /* Sentinel and Overlord: a wide laser that follows the ship */
 static int spin, won;
 static long frame, best;
+#define BOOMS 12
+static struct {
+    int x, y, t, big;
+    uint8_t c;
+} booms[BOOMS]; /* explosions, only for the picture */
+static void boom(int x, int y, uint8_t c, int big) {
+    for (int i = 0; i < BOOMS; i++)
+        if (!booms[i].t) {
+            booms[i].x = x, booms[i].y = y, booms[i].t = big ? 16 : 9, booms[i].big = big;
+            booms[i].c = c;
+            return;
+        }
+}
 
 static const chip_song song_nebula = {
     "a4 - c5 - e5 - c5 a4 f4 - a4 - c5 - a4 f4 e5 - g5 - e5 - c5 e5 d5 - b4 - g4 - - -",
@@ -404,6 +419,7 @@ static void fire(void) {
 
 static void kill_foe(foe *f) {
     f->on = 0;
+    boom(f->x, f->y, (f->kind & 1) ? W_->foe_b : W_->foe_a, 0);
     if (boss_on) {
         score += 10 * level;
         vx_tone(180, 90, 40, VX_NOISE, 0);
@@ -424,6 +440,7 @@ static void lose_life(void) {
     if (shield_time || hurt_time)
         return;
     lives--;
+    boom(ship_x, ship_y, 214, 1);
     vx_tone(90, 500, 70, VX_NOISE, 0);
     vx_tone(70, 500, 45, VX_SAW, 0);
     hurt_time = 90;
@@ -434,6 +451,8 @@ static void lose_life(void) {
 }
 
 static void beat_boss(void) {
+    for (int i = 0; i < 4; i++)
+        boom(boss_x + W_->aw * (i + 1) / 5, boss_y + 1 + (i & 1), i & 1 ? 231 : W_->boss, 1);
     for (int i = 0; i < 6; i++)
         vx_tone(120 + i * 60, 160, 60, VX_NOISE, i * 90);
     boss_on = 0;
@@ -823,10 +842,123 @@ static void centre(int y, const char *s, uint8_t fg) {
         vx_paint(x++, y, *s, fg, VC_BLACK);
 }
 
+/* ---------- The picture ----------
+   The field is FW x FH cells, the picture FW*4 x FH*8 pixels. A thing in cell (x, y) has its
+   middle at pixel (x*4+2, y*8+4); sprites are bigger than one cell, like in arcade games. */
+static uint8_t PX[960 * 800];
+static int PW, PH;
+static void ps(int x, int y, uint8_t c) {
+    if (x >= 0 && y >= 0 && x < PW && y < PH)
+        PX[y * PW + x] = c;
+}
+static void prect(int x, int y, int w, int h, uint8_t c) {
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+            ps(x + i, y + j, c);
+}
+/* a colour of the 6x6x6 cube made darker (for outlines and shading) */
+static uint8_t dark(uint8_t c) {
+    if (c < 16 || c > 231)
+        return c > 235 ? (uint8_t)(c - 8) : 233;
+    int v = c - 16, R = v / 36, G = v / 6 % 6, B = v % 6;
+    return (uint8_t)(16 + 36 * (R / 2) + 6 * (G / 2) + B / 2);
+}
+static uint8_t light(uint8_t c) {
+    if (c < 16 || c > 231)
+        return 255;
+    int v = c - 16, R = v / 36, G = v / 6 % 6, B = v % 6;
+    R += (5 - R + 1) / 2, G += (5 - G + 1) / 2, B += (5 - B + 1) / 2;
+    return (uint8_t)(16 + 36 * R + 6 * G + B);
+}
+/* draws a sprite from text: each letter is a colour from map ("letter, colour" pairs) */
+static void sprite(int cx, int cy, const char *const *rows, int h, const char *keys,
+                   const uint8_t *cols) {
+    int w = (int)strlen(rows[0]);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            char ch = rows[y][x];
+            if (ch == '.')
+                continue;
+            for (int k = 0; keys[k]; k++)
+                if (keys[k] == ch) {
+                    ps(cx - w / 2 + x, cy - h / 2 + y, cols[k]);
+                    break;
+                }
+        }
+}
+/* the defence ship: white hull, cyan cockpit, pink wings, a flickering engine */
+static const char *const SHIP[] = {"......a......", ".....aCa.....", ".....aCa.....",
+                                   "....aWCWa....", "....aWWWa....", "...aWWpWWa...",
+                                   "..aWWpppWWa..", ".aWWWpWpWWWa.", "aWWpa.W.apWWa",
+                                   "aaa..aWa..aaa", "......f......", "......F......"};
+static const char *const FOE_A[] = {"..aaaaa..", ".aAAAAAa.", "aAAeAeAAa",
+                                    "aALAAALAa", ".aBaBaBa.", "..a...a.."};
+static const char *const FOE_B[] = {"a.......a", "aa.aaa.aa", ".aALAAAa.", "aAAeAeAAa",
+                                    ".aAAAAAa.", "..aB.Ba..", "...a.a..."};
+/* tiny letters for the crystals */
+static const char *glyph3(char c) {
+    switch (c) {
+        case 'W': return "1.11.11.11111.1";
+        case 'S': return "1111..111..1111";
+        case 'N': return "11.1.11.11.11.1";
+        default: return ".1.111.1.111.1."; /* $ */
+    }
+}
+static void crystal(int cx, int cy, char k) {
+    uint8_t c = k == 'W' ? 226 : k == 'S' ? 51 : k == 'N' ? 201 : 220, d = dark(c);
+    /* a gem: pointed top and bottom */
+    for (int y = -5; y <= 5; y++) {
+        int w = y < -2 ? 5 + y : y > 2 ? 5 - y : 3;
+        for (int x = -w; x <= w; x++)
+            ps(cx + x, cy + y,
+               (x == -w || x == w || y == -5 || y == 5) ? d
+               : (x + y < -2)                           ? light(c)
+                                                        : c);
+    }
+    const char *g = glyph3(k);
+    if ((frame / 6) & 1 || k == '$')
+        for (int i = 0; i < 15; i++)
+            if (g[i] == '1')
+                ps(cx - 1 + i % 3, cy - 2 + i / 3, 16);
+}
+/* a part of the boss: every letter of the boss drawing becomes a 4x8 block of that shape */
+static void boss_block(int X, int Y, char ch, uint8_t c) {
+    uint8_t d = dark(c), l = light(c);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 4; x++) {
+            int on = 1;
+            uint8_t col = y < 2 ? l : y > 5 ? d : c;
+            switch (ch) {
+                case '/': on = x >= 3 - y / 2; break;
+                case '\\': on = x <= y / 2; break;
+                case '<': on = x >= (y < 4 ? 3 - y : y - 4); break;
+                case '>': on = x <= (y < 4 ? y : 7 - y); break;
+                case '=': on = y >= 2 && y <= 5; col = y == 2 ? l : y == 5 ? d : c; break;
+                case '-': case '_': on = ch == '-' ? (y == 3 || y == 4) : (y >= 6); break;
+                case '|': on = x == 1 || x == 2; break;
+                case 'V': case 'v': case 'W': case 'Y': on = y < 6 && (x == 1 || x == 2 || y < 3); break;
+                case '^': on = y > 2 && (x == 1 || x == 2 || y > 5); break;
+                case '(': on = x >= (y == 0 || y == 7 ? 2 : y == 1 || y == 6 ? 1 : 0); break;
+                case ')': on = x <= (y == 0 || y == 7 ? 1 : y == 1 || y == 6 ? 2 : 3); break;
+                case '.': case '\'': case ':': on = (y == 3 || y == 4) && (x == 1 || x == 2); break;
+                case 'o': case 'O': case '0': /* an eye: glowing */
+                    on = !((x == 0 || x == 3) && (y < 2 || y > 5));
+                    col = (y >= 3 && y <= 4 && (x == 1 || x == 2)) ? 231 : ch == 'o' ? l : 196;
+                    break;
+                case '[': on = x == 0 || y < 2 || y > 5; break;
+                case ']': on = x == 3 || y < 2 || y > 5; break;
+                case 'X': on = x == y / 2 || x == 3 - y / 2; break;
+                case '@': col = (x + y) & 1 ? c : l; break;
+                case '#': col = (x == 0 || y == 0) ? l : (x == 3 || y == 7) ? d : c; break;
+            }
+            if (on)
+                ps(X + x, Y + y, col);
+        }
+}
+
 static void draw(int state) {
     uint8_t text = VX_ATTR(VC_BLACK, VC_GLOW), dim = VX_ATTR(VC_BLACK, VC_MID);
-    uint8_t ship = VX_ATTR(VC_BLACK, shield_time ? VC_GLOW : VC_NEON);
-    vx_clear(flash ? VX_ATTR(VC_SEL, VC_GLOW) : dim);
+    vx_clear(dim);
 
     vx_text(0, 0, vx_english() ? "Score" : "Punkte", dim);
     vx_number(7, 0, score, text);
@@ -844,66 +976,131 @@ static void draw(int state) {
     vx_number(51, 0, level, text);
     vx_text(level >= 10 ? 53 : 52, 0, "/10", dim);
 
-    for (int i = 0; i < STARS; i++)
-        vx_paint(stars[i].x, stars[i].y + 1, stars[i].on == 2 ? '.' : (char)0xFA,
-                 stars[i].on == 2 ? W_->star : W_->star2, VC_BLACK);
+    PW = FW * 4;
+    PH = FH * 8;
+    if (PW > 960)
+        PW = 960;
+    if (PH > 800)
+        PH = 800;
+    memset(PX, flash ? 53 : 16, (size_t)PW * PH);
+    /* stars: near ones bright and two pixels long, far ones a dim dot */
+    for (int i = 0; i < STARS; i++) {
+        int x = stars[i].x * 4 + (i * 7) % 4, y = stars[i].y * 8 + (i * 5) % 8;
+        if (stars[i].on == 2) {
+            ps(x, y, W_->star);
+            ps(x, y + 1, (frame + i) & 8 ? W_->star : dark(W_->star));
+        } else
+            ps(x, y, W_->star2);
+    }
     for (int i = 0; i < ITEMS; i++)
         if (items[i].on)
-            vx_put(items[i].x, items[i].y + 1, items[i].kind, VX_ATTR(VC_RAISE, VC_GLOW));
+            crystal(items[i].x * 4 + 2, items[i].y * 8 + 4, items[i].kind);
     for (int i = 0; i < FOES; i++)
         if (foes[i].on && foes[i].y >= 0) {
             int b = foes[i].kind & 1;
-            vx_paint(foes[i].x, foes[i].y + 1, b ? W_->glyph_b : W_->glyph_a,
-                     b ? W_->foe_b : W_->foe_a, VC_BLACK);
+            uint8_t c = b ? W_->foe_b : W_->foe_a;
+            const char keys[] = "aABeL";
+            uint8_t cols[] = {dark(dark(c)), c, dark(c), (frame / 4 + i) & 1 ? 231 : 226, light(c)};
+            if (b)
+                sprite(foes[i].x * 4 + 2, foes[i].y * 8 + 4, FOE_B, 7, keys, cols);
+            else
+                sprite(foes[i].x * 4 + 2, foes[i].y * 8 + 4, FOE_A, 6, keys, cols);
         }
-    if (boss_on && beam_t)
-        for (int y = boss_y + W_->ah; y < FH; y++) {
+    if (boss_on && beam_t) { /* Lance: first a thin warning line, then the laser */
+        int x = beam_x * 4 + 2;
+        for (int y = (boss_y + W_->ah) * 8; y < PH; y++) {
             if (beam_t < 20) {
-                for (int d = -1; d <= 1; d++)
-                    vx_paint(beam_x + d, y + 1, (char)0xDB, d ? 159 : 231, VC_BLACK);
-            } else if (y % 2)
-                vx_paint(beam_x, y + 1, (char)0xB3, 24, VC_BLACK);
+                prect(x - 3, y, 7, 1, 23);
+                prect(x - 2, y, 5, 1, 159);
+                prect(x - 1, y, 3, 1, 231);
+            } else if ((y / 3) & 1)
+                ps(x, y, 24);
         }
-    if (boss_on && track_t)
-        for (int y = boss_y + W_->ah; y < FH; y++)
-            for (int d = -2; d <= 2; d++) {
-                if (track_t >= 80) {
-                    if (d == 0 && y % 2)
-                        vx_paint(track_x, y + 1, (char)0xB3, 88, VC_BLACK);
-                } else
-                    vx_paint(track_x + d, y + 1, (char)(d == -2 || d == 2 ? 0xB1 : 0xDB),
-                             d == 0              ? 231
-                             : d == -2 || d == 2 ? 160
-                                                 : 203,
-                             VC_BLACK);
+    }
+    if (boss_on && track_t) { /* the wide laser that follows the ship */
+        int x = track_x * 4 + 2;
+        for (int y = (boss_y + W_->ah) * 8; y < PH; y++) {
+            if (track_t >= 80) {
+                if ((y / 3) & 1)
+                    ps(x, y, 88);
+            } else {
+                prect(x - 9, y, 19, 1, 52);
+                prect(x - 7, y, 15, 1, 160);
+                prect(x - 4, y, 9, 1, 203);
+                prect(x - 1, y, 3, 1, 231);
             }
+        }
+    }
     for (int i = 0; i < BULLETS; i++)
-        if (bullets[i].on)
-            vx_paint(bullets[i].x, bullets[i].y + 1,
-                     bullets[i].k == 1   ? (char)0x04
-                     : bullets[i].k == 2 ? '~'
-                                         : '*',
-                     W_->bullet, VC_BLACK);
+        if (bullets[i].on) {
+            int x = bullets[i].x * 4 + 2, y = bullets[i].y * 8 + 4;
+            uint8_t c = W_->bullet;
+            if (bullets[i].k == 1) { /* bounces: a diamond */
+                ps(x, y - 2, c), ps(x - 1, y - 1, c), ps(x + 1, y - 1, c), ps(x - 2, y, c);
+                ps(x + 2, y, c), ps(x - 1, y + 1, c), ps(x + 1, y + 1, c), ps(x, y + 2, c);
+                ps(x, y, 231);
+            } else if (bullets[i].k == 2) { /* snakes: a wave */
+                for (int j = -3; j <= 3; j++)
+                    ps(x + ((j + (int)frame) & 2 ? 1 : -1), y + j, c);
+            } else { /* an orb with a white core */
+                prect(x - 1, y - 2, 3, 5, c);
+                prect(x - 2, y - 1, 5, 3, c);
+                ps(x, y, 231), ps(x, y - 1, 231);
+            }
+        }
     for (int i = 0; i < SHOTS; i++)
-        if (shots[i].on)
-            vx_put(shots[i].x, shots[i].y + 1, (char)0xB3, text);
+        if (shots[i].on) { /* the lasers of the ship */
+            int x = shots[i].x * 4 + 2, y = shots[i].y * 8;
+            prect(x - 1, y, 3, 7, 30);
+            prect(x, y - 1, 1, 9, 51);
+            prect(x, y + 1, 1, 5, 231);
+        }
     if (boss_on) {
         for (int y = 0; y < W_->ah; y++)
             for (int x = 0; W_->art[y][x]; x++)
                 if (W_->art[y][x] != ' ')
-                    vx_paint(boss_x + x, boss_y + y + 1, W_->art[y][x], flash ? 231 : W_->boss,
-                             VC_BLACK);
+                    boss_block((boss_x + x) * 4, (boss_y + y) * 8, W_->art[y][x],
+                               flash ? 231 : W_->boss);
         for (int i = 0; i < 20; i++)
             vx_paint(FW / 2 - 10 + i, 1, (char)(i * boss_max < boss_hp * 20 ? 0xDB : 0xB0),
                      W_->boss, VC_BLACK);
     }
-    if (!hurt_time || (frame & 4)) {
-        vx_text(ship_x - 1, ship_y + 1, "/A\\", ship);
-        if (shield_time) {
-            vx_put(ship_x - 2, ship_y + 1, '(', text);
-            vx_put(ship_x + 2, ship_y + 1, ')', text);
-        }
+    if (lives > 0 && (!hurt_time || (frame & 4))) {
+        const char keys[] = "aWCpfF";
+        uint8_t cols[] = {240, 254, 51, 199, frame & 2 ? 226 : 214, frame & 2 ? 208 : 196};
+        int cx = ship_x * 4 + 2, cy = ship_y * 8 + 4;
+        sprite(cx, cy, SHIP, 12, keys, cols);
+        if (shield_time) /* a round shield that shimmers */
+            for (int y = -10; y <= 10; y++)
+                for (int x = -10; x <= 10; x++) {
+                    int q = x * x + y * y;
+                    if (q >= 72 && q <= 92 && ((x + y + (int)frame) & 3))
+                        ps(cx + x, cy + y, ((x - y + (int)frame) & 4) ? 159 : 231);
+                }
     }
+    for (int i = 0; i < BOOMS; i++)
+        if (booms[i].t) { /* sparks that fly apart and fade */
+            int age = (booms[i].big ? 16 : 9) - booms[i].t, cx = booms[i].x * 4 + 2,
+                cy = booms[i].y * 8 + 4, r = age * (booms[i].big ? 2 : 1) + 1;
+            static const signed char dx[8] = {10, 7, 0, -7, -10, -7, 0, 7},
+                                     dy[8] = {0, 7, 10, 7, 0, -7, -10, -7};
+            for (int j = 0; j < 8; j++) {
+                uint8_t c = age < 3 ? 231 : age < 6 ? booms[i].c : dark(booms[i].c);
+                ps(cx + dx[j] * r / 10, cy + dy[j] * r / 10, c);
+                ps(cx + dx[j] * r / 20, cy + dy[j] * r / 20, age < 4 ? 226 : c);
+            }
+            if (age < 3)
+                prect(cx - 2, cy - 2, 5, 5, age ? 214 : 231);
+            booms[i].t--;
+        }
+    vx_image(PX, PW, PH);
+    for (int y = 0; y < FH && y < 100; y++)
+        for (int x = 0; x < FW && x < 240; x++)
+            vx_pixcell(x, y + 1, x, y);
+    if (boss_on)
+        for (int i = 0; i < 20; i++)
+            vx_paint(FW / 2 - 10 + i, 1, (char)(i * boss_max < boss_hp * 20 ? 0xDB : 0xB0),
+                     W_->boss, VC_BLACK);
 
     if (banner && state == 0) {
         char b[12] = "Level ";

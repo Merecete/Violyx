@@ -78,6 +78,15 @@ void vx_number(int x, int y, long v, uint8_t a) {
 void vx_paint(int x, int y, char c, uint8_t f, uint8_t b) {
     vx_put(x, y, c, f);
 }
+/* picture cells: the block must lie inside the last image */
+long vx_sys(long n, long a, long b, long c);
+void vx_pixcell(int x, int y, int ix, int iy) {
+    if (ix < 0 || iy < 0 || ix * 4 >= 960 || iy * 8 >= 800 || ix >= 240 || iy >= 100) {
+        fprintf(stderr, "vx_pixcell out of range %d %d\n", ix, iy);
+        abort();
+    }
+    vx_put(x, y, '#', 0);
+}
 uint8_t vx_rgb(int r, int g, int b) {
     return 16;
 }

@@ -370,7 +370,7 @@ void rtc_set(const rtc_t *t) {
 }
 int cfg_save(void) {
     cfg_t c = {0x32464356,  time_off,    cfg_wall,       cfg_lang,      cfg_kbd,
-               cfg_vol + 1, cfg_out + 1, cfg_scheme + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0}};
+               cfg_vol + 1, cfg_out + 1, scheme_id(cfg_scheme) + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0}};
     strlcpy_(c.spkg, cfg_saver_pkg, 24);
     return fs_ok() ? vfs_write(CFG_NAME, &c, sizeof c, fs_now()) : -1;
 }
@@ -383,8 +383,8 @@ void cfg_load(void) {
             cfg_vol = c.vol - 1;
         if (c.out >= 1 && c.out <= 3)
             cfg_out = c.out - 1;
-        if (c.scheme >= 1 && c.scheme <= SCHEMES)
-            cfg_scheme = c.scheme - 1;
+        if (c.scheme >= 1)
+            cfg_scheme = scheme_from_id(c.scheme - 1);
         if (c.saver >= 1 && c.saver <= SAVERS)
             cfg_saver = c.saver - 1;
         c.spkg[23] = 0;
@@ -395,7 +395,7 @@ void cfg_load(void) {
         if (c.swait >= 1 && c.swait <= SWAITS)
             cfg_swait = c.swait - 1;
         time_off = c.off;
-        if (c.wall >= 0 && c.wall < WALLS)
+        if (c.wall >= 0 && c.wall < WALLS && c.wall != 7)
             cfg_wall = c.wall;
         cfg_lang = c.lang == 1;
         cfg_kbd = c.kbd == 1;

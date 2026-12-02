@@ -44,7 +44,7 @@ apps:
 	$(MAKE) APP=examples/hello NAME=hello TITLE=Hello VPKFLAGS='--cols 60 --rows 12 --author Merecete --icon "      | Hi!  |      " --icon-png icons/hello.png'
 	$(MAKE) APP=examples/snake NAME=snake TITLE=Snake VPKFLAGS='--cols 60 --rows 19 --version 1.1 --author Merecete --icon " ~~~~ |  ~~@ |      " --icon-png icons/snake.png'
 	$(MAKE) APP=examples/bricks NAME=bricks TITLE=Bricks VPKFLAGS='--cols 60 --rows 19 --version 1.1 --author Merecete --icon "##  ##|  ##  |  O   " --icon-png icons/bricks.png'
-	$(MAKE) APP=examples/novastrike NAME=novastrike TITLE=Novastrike VPKFLAGS='--cols 60 --rows 19 --author Merecete --icon "  V   |  :   | /A\\ " --icon-png icons/novastrike.png'
+	$(MAKE) APP=examples/novastrike NAME=novastrike TITLE=Laser-Defence VPKFLAGS='--cols 60 --rows 19 --author Merecete --icon "  V   |  :   | /A\\ " --icon-png icons/novastrike.png'
 	$(MAKE) APP=examples/gemfall NAME=gemfall TITLE=Gemfall VPKFLAGS='--cols 60 --rows 19 --author Merecete --icon " <> o |  # <>| o## # " --icon-png icons/gemfall.png'
 	$(MAKE) APP=examples/vioisland NAME=vioisland TITLE=Vio-Island EXTRA='-Ihelpers/inc' VPKFLAGS='--cols 76 --rows 20 --author Merecete --icon " \\|/  |  |~~~|~~|~~~" --icon-png icons/vioisland.png'
 	$(MAKE) APP=examples/fetch NAME=fetch TITLE=Fetch VPKFLAGS='--cols 70 --rows 18 --author Merecete --icon " .--. |( () )| '"'"'--'"'"' " --icon-png icons/fetch.png'

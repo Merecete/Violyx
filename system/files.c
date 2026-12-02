@@ -184,10 +184,9 @@ static void fm_key(win_t *w, key_t k) {
                                                           "Installed. Find it under F2."));
                     return;
                 }
-            } else if (L > 4 && !strcmp(p + L - 4, ".vwp")) {
-                r = wall_open_file(p);
-                if (r == VE_DENIED)
-                    return;
+            } else if (L > 4 && !strcmp(p + L - 4, ".vwp")) { /* an old picture of Paint */
+                prog_open("paint", p);
+                return;
             } else if (view_is_image(p)) {
                 app_view(p);
                 return;

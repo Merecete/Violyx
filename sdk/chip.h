@@ -12,7 +12,8 @@
 typedef struct {
     const char *lead, *bass, *drums;
     int step_ms;
-    int soft; /* 1: quieter, with a round lead instead of the square one */
+    int soft; /* 1: quieter, with a round lead instead of the square one; 2: dark, a buzzing
+               * saw lead over a hard square bass */
 } chip_song;
 static const chip_song *chip_cur;
 static const char *chip_p[2], *chip_d;
@@ -85,13 +86,18 @@ static void chip_part(int i, const char *start, int vol, int wave, int delay) {
 }
 static void chip_step(int delay) {
     const chip_song *c = chip_cur;
-    chip_part(0, c->lead, c->soft ? 22 : 26, c->soft ? VX_TRIANGLE : VX_SQUARE, delay);
-    chip_part(1, c->bass, c->soft ? 22 : 38, VX_TRIANGLE, delay);
+    if (c->soft == 2) {
+        chip_part(0, c->lead, 20, VX_SAW, delay);
+        chip_part(1, c->bass, 30, VX_SQUARE, delay);
+    } else {
+        chip_part(0, c->lead, c->soft ? 22 : 26, c->soft ? VX_TRIANGLE : VX_SQUARE, delay);
+        chip_part(1, c->bass, c->soft ? 22 : 38, VX_TRIANGLE, delay);
+    }
     if (c->drums) {
         if (!*chip_d)
             chip_d = c->drums;
         char d = *chip_d++;
-        int q = c->soft ? 2 : 1;
+        int q = c->soft == 1 ? 2 : 1;
         if (d == 'k')
             vx_tone(70, 70, 42 / q, VX_TRIANGLE, delay);
         if (d == 's')

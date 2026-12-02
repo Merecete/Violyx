@@ -37,11 +37,14 @@ int main(void) {
     static chomp_t C;
     static mines_t M;
     long wins = 0, lost = 0, wave = 0, lvl = 0, cleared = 0, caught = 0, eaten = 0;
-    /* Maze: are all dots reachable? */ {
+    /* Mazes: are all bytes reachable, and is every maze mirrored? */
+    for (int lv = 0; lv < NLV; lv++) {
         int seen[MH][MW] = {{0}}, qx[400], qy[400], h = 0, t = 0;
         memset(&C, 0, sizeof C);
         C.rng = 1;
         ch_reset(&C);
+        C.level = lv + 1;
+        ch_level(&C);
         qx[0] = 9;
         qy[0] = 13;
         seen[13][9] = 1;
@@ -62,18 +65,19 @@ int main(void) {
         }
         int miss = 0, dots = 0;
         for (int y = 0; y < MH; y++) {
-            assert(strlen(MAZE[y]) == MW);
+            assert(strlen(MAZES[lv][y]) == MW);
             for (int x = 0; x < MW; x++) {
-                if (MAZE[y][x] == '.' || MAZE[y][x] == 'o') {
+                char c = MAZES[lv][y][x], m = MAZES[lv][y][MW - 1 - x];
+                if (c == '.' || c == 'o') {
                     dots++;
                     if (!seen[y][x])
                         miss++;
                 }
-                assert(MAZE[y][x] == MAZE[y][MW - 1 - x] || MAZE[y][x] == 'P' ||
-                       MAZE[y][MW - 1 - x] == 'P');
+                assert(c == m || c == 'P' || m == 'P');
             }
         }
-        printf("Labyrinth: %d Punkte, %d unerreichbar\n", dots, miss);
+        assert(MAZES[lv][13][9] == 'P' && MAZES[lv][7][9] != '#');
+        printf("Labyrinth %d: %d Bytes, %d unerreichbar\n", lv + 1, dots, miss);
         assert(!miss);
     }
     for (int s = 1; s <= 300; s++) {
@@ -167,7 +171,7 @@ int main(void) {
             cleared++;
     }
     printf(
-        "Invaders: %ld Wellen geschafft\nChomp: %ld Level, %ld gefangen, %ld Geister gegessen\nMines: %ld gewonnen, %ld verloren, %ld offen\n",
+        "Invaders: %ld Wellen geschafft\nByte-Runner: %ld Level, %ld gefangen, %ld Viren gefangen\nMines: %ld gewonnen, %ld verloren, %ld offen\n",
         wave, lvl, caught, eaten, wins, lost, cleared);
     fflush(stdout);
     assert(wave && lvl && caught && wins && lost);

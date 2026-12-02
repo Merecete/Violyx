@@ -1,4 +1,4 @@
-/* Games: Invaders, Chomp, Mines. The game logic needs no screen and can be tested on the host. */
+/* Games: Invaders, Byte-Runner, Mines. The game logic needs no screen and can be tested on the host. */
 #ifdef HOST
 #include <stdint.h>
 #include <string.h>
@@ -212,16 +212,23 @@ static void inv_resize(inv_t *p, int w, int h) {
         p->ay--;
     p->px = px < 1 ? 1 : px > w - 2 ? w - 2 : px;
 }
-/* ---------- Chomp ---------- */
-#define MW 19
-#define MH 19
-#define GN 4
-static const char MAZE[MH][MW + 1] = {
-    "###################", "#o.......#.......o#", "#.##.###.#.###.##.#", "#.................#",
-    "#.##.#.#####.#.##.#", "#....#...#...#....#", "####.###.#.###.####", "####.#.......#.####",
-    "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#........#........#",
-    "#.##.###.#.###.##.#", "#o.#.....P.....#.o#", "##.#.#.#####.#.#.##", "#....#...#...#....#",
-    "#.######.#.######.#", "#.................#", "###################"};
+/* ---------- Byte-Runner ---------- */
+/* A round robot runs through five mazes, collects the bytes and avoids the viruses. A firewall
+ * chip (o) makes the viruses harmless for a while; then they can be caught. Every maze has its own
+ * colours; after the fifth it starts again, a little faster. The logic is the one of the old Chomp
+ * (internal names stay, so the host test keeps working). */
+#define MW  19
+#define MH  19
+#define GN  4
+#define NLV 5
+static const char MAZES[NLV][MH][MW + 1] = {
+    {"###################", "#o.......#.......o#", "#.##.###.#.###.##.#", "#.................#", "#.##.#.#####.#.##.#", "#....#...#...#....#", "####.###.#.###.####", "####.#.......#.####", "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#........#........#", "#.##.###.#.###.##.#", "#o.#.....P.....#.o#", "##.#.#.#####.#.#.##", "#....#...#...#....#", "#.######.#.######.#", "#.................#", "###################"},
+    {"###################", "#o...#.......#...o#", "#.##.#.#####.#.##.#", "#.#.............#.#", "#.#.##.#####.##.#.#", "#......#...#......#", "####.#.#.#.#.#.####", "####.#.......#.####", "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#....#...#...#....#", "#.##.#.#.#.#.#.##.#", "#o#......P......#o#", "#.#.##.#####.##.#.#", "#....#...#...#....#", "#.##.###.#.###.##.#", "#.................#", "###################"},
+    {"###################", "#o...............o#", "#.###.###.###.###.#", "#.#...#.....#...#.#", "#.#.#.#.###.#.#.#.#", "#...#.........#...#", "##.##.###.###.##.##", "##...............##", "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#.................#", "#.#.#.#.###.#.#.#.#", "#o#......P......#o#", "#.###.##.#.##.###.#", "#.....#.....#.....#", "#.###.#.#.#.#.###.#", "#.................#", "###################"},
+    {"###################", "#o..#.........#..o#", "#.#.#.###.###.#.#.#", "#.#.............#.#", "#.#.###.###.###.#.#", "#.................#", "####.#.#####.#.####", "####.#.......#.####", "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#.................#", "#.###.#.###.#.###.#", "#o.#.....P.....#.o#", "##.#.###.#.###.#.##", "#........#........#", "#.##.###.#.###.##.#", "#.................#", "###################"},
+    {"###################", "#o.......#.......o#", "#.#.####.#.####.#.#", "#.#.............#.#", "#...#.##.#.##.#...#", "###......#......###", "####.#.#.#.#.#.####", "####.#.......#.####", "####.#.##-##.#.####", ".......#GGG#.......", "####.#.#####.#.####", "#.................#", "#.##.##.#.#.##.##.#", "#o.#.....P.....#.o#", "##.#.#.#####.#.#.##", "#..#.#.......#.#..#", "#.##.###.#.###.##.#", "#.................#", "###################"},
+};
+#define MAZE MAZES[0]
 static const int DX[4] = {0, -1, 0, 1}, DY[4] = {-1, 0, 1, 0};
 typedef struct {
     int x, y, d, wait, cnt, px, py;
@@ -265,7 +272,7 @@ static void ch_level(chomp_t *p) {
     p->dots = 0;
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW; x++) {
-            char c = MAZE[y][x];
+            char c = MAZES[(p->level - 1) % NLV][y][x];
             if (c == 'P')
                 c = ' ';
             p->m[y][x] = c;
@@ -373,7 +380,7 @@ static void ch_step(chomp_t *p) {
     p->phase++;
     if (p->fright && --p->fright == 0)
         p->chain = 0;
-    int sp = 4;
+    int sp = p->level > 2 * NLV ? 3 : 4; /* from the third round on the robot is faster too */
     if (++p->cnt >= sp) {
         p->cnt = 0;
         p->mouth ^= 1;
@@ -411,9 +418,9 @@ static void ch_step(chomp_t *p) {
             return;
         }
     }
-    int gs = 6 - (p->level > 2 ? 1 : 0);
-    if (gs < 5)
-        gs = 5;
+    int gs = 6 - (p->level > 2 ? 1 : 0) - (p->level - 1) / NLV;
+    if (gs < 4)
+        gs = 4;
     if (p->fright)
         gs = 9;
     for (int i = 0; i < GN; i++) {
@@ -584,6 +591,104 @@ static void inv_frame(win_t *w) {
     if (p->score > best_i)
         best_i = p->score;
 }
+/* ---------- Invaders: the picture ----------
+ * The game runs on cells; the field is drawn as a picture, 4x8 pixels per cell. The enemies are
+ * our own: orb drones with one eye (top), crystal stingers that beat their wings (middle) and
+ * saucers with blinking lights (bottom). */
+#define IPW (IWMAX * 4)
+#define IPH 640
+static u8 *ipx;
+static int ipw, iph;
+static u8 inv_id;
+static void ip(int x, int y, u8 c) {
+    if (x >= 0 && y >= 0 && x < ipw && y < iph)
+        ipx[y * ipw + x] = c;
+}
+static void irect(int x, int y, int w, int h, u8 c) {
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+            ip(x + i, y + j, c);
+}
+static const char *const ORB[2][8] = {
+    {"...a...a...", "....a.a....", "...xxxxx...", "..xxwwwxx..", "..xxwkwxx..", "..xxxxxxx..",
+     "...x.x.x...", "..x..x..x.."},
+    {"..a.....a..", "...a...a...", "...xxxxx...", "..xxwwwxx..", "..xxkwwxx..", "..xxxxxxx..",
+     "...x.x.x...", "...x.x.x..."}};
+static const char *const STING[2][8] = {
+    {".....x.....", "....xxx....", "w..xxlxx..w", "ww.xlllx.ww", ".wwxxlxxww.", "....xxx....",
+     ".....x.....", "..........."},
+    {"w....x....w", "ww..xxx..ww", ".wwxxlxxww.", "...xlllx...", "...xxlxx...", "....xxx....",
+     ".....x.....", "..........."}};
+static const char *const SAUCER[2][8] = {
+    {"...........", "....lll....", "...lxxxl...", ".xxxxxxxxx.", "xbxxxbxxxbx", ".xxxxxxxxx.",
+     "..d.....d..", "..........."},
+    {"...........", "....lll....", "...lxxxl...", ".xxxxxxxxx.", "xxxbxxxbxxx", ".xxxxxxxxx.",
+     "...d...d...", "..........."}};
+static void isprite(int x0, int y0, const char *const *rows, u8 base, u8 lite, u8 dk) {
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 11; x++) {
+            char c = rows[y][x];
+            u8 v = c == 'x' ? base : c == 'l' || c == 'w' || c == 'a' ? lite : c == 'k' ? 16
+                 : c == 'b' ? 226 : c == 'd' ? dk : 0;
+            if (v)
+                ip(x0 + x, y0 + y, v);
+        }
+}
+static void inv_paint(inv_t *p) {
+    memset(ipx, 16, (u64)ipw * iph);
+    /* a few fixed stars */
+    for (int i = 0; i < p->fw * p->fh / 12; i++) {
+        u32 h = (u32)i * 2654435761u;
+        ip((int)(h % (u32)ipw), (int)((h >> 12) % (u32)iph), (h >> 8) & 1 ? 238 : 61);
+    }
+    static const u8 base[3] = {213, 51, 177}, lite[3] = {225, 159, 219}, dk[3] = {125, 30, 91};
+    for (int r = 0; r < IR; r++)
+        for (int c = 0; c < IC; c++)
+            if (p->al[r][c]) {
+                int k = r == 0 ? 0 : r < 3 ? 1 : 2, X = (p->ax + c * p->gap) * 4,
+                    Y = (p->ay + r * 2) * 8;
+                const char *const *spr = k == 0 ? ORB[p->anim] : k == 1 ? STING[p->anim] : SAUCER[p->anim];
+                isprite(X, Y, spr, base[k], lite[k], dk[k]);
+            }
+    /* the shields: bricks of light violet with darker joints */
+    for (int y = 0; y < 2; y++)
+        for (int x = 0; x < p->fw; x++)
+            if (p->sh[y][x]) {
+                int X = x * 4, Y = (p->fh - 5 + y) * 8;
+                irect(X, Y, 4, 8, 99);
+                irect(X, Y + 3, 4, 1, 55);
+                irect(X, Y + 7, 4, 1, 55);
+                ip(X + ((y & 1) ? 1 : 3), Y, 55);
+                ip(X + ((y & 1) ? 3 : 1), Y + 4, 55);
+            }
+    if (p->sy >= 0) { /* the laser of the cannon */
+        int X = p->sx * 4 + 1, Y = p->sy * 8;
+        irect(X, Y + 1, 2, 7, 51);
+        irect(X, Y + 2, 2, 4, 231);
+    }
+    for (int i = 0; i < IB; i++)
+        if (p->by[i] >= 0) { /* bombs: pink zigzags */
+            int X = p->bx[i] * 4 + 1, Y = p->by[i] * 8;
+            for (int j = 0; j < 7; j++)
+                irect(X + ((j + p->anim) & 2 ? 1 : 0), Y + j, 2, 1, j > 4 ? 231 : 205);
+        }
+    int X = p->px * 4 + 2, Y = (p->fh - 1) * 8; /* middle of the cannon */
+    if (p->dead) { /* sparks */
+        int k = 40 - p->dead;
+        for (int j = 0; j < 8; j++) {
+            static const signed char dx[8] = {10, 7, 0, -7, -10, -7, 0, 7},
+                                     dy[8] = {0, -7, -10, -7, 0, 7, 10, 7};
+            ip(X + dx[j] * k / 12, Y + 4 + dy[j] * k / 16, k < 10 ? 231 : (j & 1) ? 213 : 51);
+        }
+    } else { /* the cannon: a turret with a glowing barrel */
+        irect(X - 1, Y, 3, 3, 159);
+        ip(X, Y, 231);
+        irect(X - 3, Y + 3, 7, 2, 51);
+        irect(X - 5, Y + 5, 11, 2, 44);
+        irect(X - 6, Y + 7, 13, 1, 30);
+    }
+    irect(0, iph - 1, ipw, 1, 54); /* the ground */
+}
 static void inv_draw(win_t *w) {
     inv_t *p = w->st;
     cfill(w, BG);
@@ -594,32 +699,14 @@ static void inv_draw(win_t *w) {
                  "Score %d   Best %d   Wave %d   Lives %d"),
               p->score, best_i, p->wave, p->lives < 0 ? 0 : p->lives);
     centre(w, 0, TXT, s);
-    static const char *S[3][2] = {{"/@\\", "\\@/"}, {"{#}", "}#{"}, {"<O>", ">O<"}};
-    static const u8 C[3] = {C_HOT, C_NEON, C_ORCH};
-    for (int r = 0; r < IR; r++)
-        for (int c = 0; c < IC; c++)
-            if (p->al[r][c]) {
-                int k = r == 0 ? 0 : r < 3 ? 1 : 2;
-                for (int i = 0; i < 3; i++)
-                    cput(w, ox + p->ax + c * p->gap + i, oy + p->ay + r * 2, (u8)S[k][p->anim][i],
-                         AT(C_VOID, C[k]));
-            }
-    for (int y = 0; y < 2; y++)
-        for (int x = 0; x < p->fw; x++)
-            if (p->sh[y][x])
-                cput(w, ox + x, oy + IH_ - 5 + y, 0xB1, AT(C_VOID, C_VIOLET));
-    if (p->sy >= 0)
-        cput(w, ox + p->sx, oy + p->sy, 0xB3, TXT);
-    for (int i = 0; i < IB; i++)
-        if (p->by[i] >= 0)
-            cput(w, ox + p->bx[i], oy + p->by[i], '!', AT(C_VOID, C_HOT));
-    if (p->dead && (p->dead & 4)) {
-        for (int i = -1; i <= 1; i++)
-            cput(w, ox + p->px + i, oy + IH_ - 1, '*', AT(C_VOID, C_HOT));
-    } else if (!p->dead) {
-        cput(w, ox + p->px - 1, oy + IH_ - 1, 0xDC, AT(C_VOID, C_NEON));
-        cput(w, ox + p->px, oy + IH_ - 1, 0xDB, AT(C_VOID, C_NEON));
-        cput(w, ox + p->px + 1, oy + IH_ - 1, 0xDC, AT(C_VOID, C_NEON));
+    ipw = p->fw * 4;
+    iph = p->fh * 8 < IPH ? p->fh * 8 : IPH;
+    if (ipx) {
+        inv_paint(p);
+        gfx_upload(inv_id, ipx, ipw, iph);
+        for (int y = 0; y < iph / 8; y++)
+            for (int x = 0; x < p->fw; x++)
+                cputg(w, ox + x, oy + y, inv_id, ipx, ipw, x, y);
     }
     if (p->state == G_READY) {
         centre(w, oy + IH_ - 7, TXT, TR("Enter startet", "Enter starts"));
@@ -660,6 +747,9 @@ void app_invaders(void) {
     memset(p, 0, sizeof *p);
     p->rng = (u32)ticks * 2654435761u + 1;
     inv_reset(p);
+    if (!ipx) /* the picture of the field, for the largest window */
+        ipx = kmalloc(IPW * IPH);
+    inv_id = gfx_newid();
     win_t *w = win_open("Invaders", 6, 1, 66, 22, &inv_app, p);
     if (w)
         w->fixed = 1;
@@ -667,7 +757,7 @@ void app_invaders(void) {
         kfree(p);
     win_menu(w, "Invaders", "*Info");
 }
-/* Chomp music: the same chiptune player as the SDK games, fed by the kernel sound mixer */
+/* Byte-Runner music: the same chiptune player as the SDK games, fed by the kernel sound mixer */
 #define VX_KERNEL
 enum {
     VX_SQUARE,
@@ -682,10 +772,11 @@ static long vx_ms(void) {
     return (long)ticks * 10;
 }
 #include "../sdk/chip.h"
+/* dark and mechanical: A minor, a buzzing saw over a hard square bass, steady machine drums */
 static const chip_song chomp_song = {
-    "c5 e5 g5 e5 c6 g5 e5 g5 d5 f5 a5 f5 d6 a5 f5 a5 e5 g5 b5 g5 e6 b5 g5 b5 f5 a5 c6 a5 g5 . g4 .",
-    "c3 . g2 . c3 . g2 . d3 . a2 . d3 . a2 . e3 . b2 . e3 . b2 . f3 . c3 . g2 . g2 .",
-    "k.h.s.h.k.h.s.h.", 105};
+    "a3 - . a3 c4 - b3 . a3 - . e3 f3 - e3 . a3 - . a3 c4 - d4 . e4 - d4 c4 b3 - g#3 .",
+    "a1 a1 . a1 a2 . a1 . f1 f1 . f1 f2 . f1 . d1 d1 . d1 d2 . d1 . e1 e1 . e1 e2 . e1 .",
+    "k..hs.h.k.khs..h", 125, 2};
 static void ch_frame(win_t *w) {
     chomp_t *p = w->st;
     if (key_down(0x48) || key_down(0x11))
@@ -706,18 +797,18 @@ static void ch_frame(win_t *w) {
     if (p->score > s0) {
         static int m;
         int d = p->score - s0;
-        if (d >= 100) {
-            snd_tone(660, 70, 50, 1, 0);
-            snd_tone(990, 110, 50, 1, 70);
-        } else
-            snd_tone(m++ & 1 ? 330 : 247, 45, 30, 1, 0);
+        if (d >= 100) { /* a virus caught: a low double buzz */
+            snd_tone(220, 70, 40, 2, 0);
+            snd_tone(330, 110, 40, 2, 70);
+        } else /* a byte: a short low click, like a relay */
+            snd_tone(m++ & 1 ? 123 : 110, 28, 22, 0, 0);
     }
     if (p->fright > f0)
         for (int i = 0; i < 4; i++)
-            snd_tone(300 + i * 120, 70, 40, 0, i * 60);
+            snd_tone(110 + i * 55, 80, 36, 2, i * 70);
     if (p->lives < l0)
         for (int i = 0; i < 7; i++)
-            snd_tone(700 - i * 80, 70, 50, 0, i * 70);
+            snd_tone(440 - i * 50, 80, 45, 2, i * 70);
     if (st0 == G_RUN && p->state == G_OVER) {
         snd_tone(196, 300, 50, 2, 500);
         snd_tone(147, 500, 50, 2, 800);
@@ -725,64 +816,245 @@ static void ch_frame(win_t *w) {
     if (p->score > best_c)
         best_c = p->score;
 }
-static void ch_draw(win_t *w) {
-    chomp_t *p = w->st;
-    cfill(w, BG);
-    int tw = cw(w) / MW;
-    if (tw < 2)
-        tw = 2;
-    int th = (ch(w) - 1) / MH;
-    if (th < 1)
-        th = 1;
-    int ox = (cw(w) - MW * tw) / 2, oy = 1;
-    char s[60];
-    ksnprintf(
-        s, 60,
-        TR("Punkte %d  Rekord %d  Level %d  Leben %d", "Score %d  Best %d  Level %d  Lives %d"),
-        p->score, best_c, p->level, p->lives < 0 ? 0 : p->lives);
-    centre(w, 0, TXT, s);
+/* ---------- Byte-Runner: the picture ----------
+ * Drawn in pixels into a picture (picture cells: 4x8 pixels each), one tile T x T pixels. T is
+ * chosen when the window opens: 16, 12 or 8, the largest the screen allows. */
+#define TMAX 16
+static u8 br_px[(MW * TMAX) * (MH * TMAX + 8)];
+static int br_T = 8, br_pw, br_ph;
+static u8 br_id;
+static const struct {
+    u8 fill, edge, dot, chip;
+    const char *de, *en;
+} LV[NLV] = {{54, 141, 225, 213, "Violetter Kern", "Violet core"},
+             {23, 45, 195, 51, "Cyan-Gitter", "Cyan grid"},
+             {22, 77, 194, 118, "Grüne Platine", "Green board"},
+             {94, 214, 230, 220, "Bernstein-Bus", "Amber bus"},
+             {52, 203, 224, 210, "Rote Zone", "Red zone"}};
+static void bp(int x, int y, u8 c) {
+    if (x >= 0 && y >= 0 && x < br_pw && y < br_ph)
+        br_px[y * br_pw + x] = c;
+}
+static void brect(int x, int y, int w, int h, u8 c) {
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+            bp(x + i, y + j, c);
+}
+static int wall(chomp_t *p, int x, int y) {
+    if (y < 0 || y >= MH)
+        return 1;
+    if (x < 0 || x >= MW)
+        return y != 9;
+    return p->m[y][x] == '#';
+}
+/* integer square root, enough for the small circles */
+static int isq(int v) {
+    int r = 0;
+    while ((r + 1) * (r + 1) <= v)
+        r++;
+    return r;
+}
+/* The robot: a round body of chrome-blue metal, a dark visor with a glowing eye that looks where
+ * it goes, an antenna with a blinking light. A dark stripe rolls over the body while it moves. */
+static void robot(int cx, int cy, int d, int roll, int fade) {
+    int T = br_T, R = T * 13 / 20; /* bigger than a tile, like the sprites of old arcade games */
+    int dx = d == 1 ? -1 : d == 3 ? 1 : 0, dy = d == 0 ? -1 : d == 2 ? 1 : 0;
+    for (int y = -R; y <= R; y++)
+        for (int x = -R; x <= R; x++) {
+            int q = x * x + y * y;
+            if (q > R * R + R / 2)
+                continue;
+            u8 c;
+            if (q > (R - 1) * (R - 1) + R / 2)
+                c = 23; /* outline */
+            else {
+                int l = -x - y; /* light from the top left */
+                c = l > R ? 159 : l > R / 3 ? 51 : l > -R / 2 ? 44 : 37;
+                int st = (x * 2 + roll * R / 2) % (R * 2);
+                if (dx == 0 && dy == 0)
+                    st = 99;
+                if (st < 0)
+                    st += R * 2;
+                if (st < 1 + T / 12 && dy == 0)
+                    c = 30; /* the rolling stripe */
+            }
+            if (fade && ((x + y + fade) & 3) == 0)
+                continue;
+            bp(cx + x, cy + y, c);
+        }
+    /* visor band and eye */
+    int vy = cy - R / 4 + dy * R / 4, vh = T >= 12 ? 3 : 2, ex = cx + dx * R / 2, ey = vy + vh / 2;
+    for (int y = vy; y < vy + vh; y++) {
+        int half = isq(R * R - (y - cy) * (y - cy)) - 1;
+        for (int x = cx - half + 1; x <= cx + half - 1; x++)
+            bp(x, y, 17);
+    }
+    int es = T >= 12 ? 2 : 1;
+    brect(ex - es / 2 - (dx < 0), ey - es / 2 - (vh == 2), es + (T >= 16), es, 199);
+    bp(ex + dx * (es + 1), ey - (vh == 2), 213);
+    /* antenna */
+    int ah = T / 4;
+    for (int i = 1; i <= ah; i++)
+        bp(cx, cy - R - i + 1, 245);
+    bp(cx, cy - R - ah, (ticks / 25) & 1 ? 199 : 213);
+}
+/* A virus: a round core with spikes that turn, two eyes looking where it goes. Scared viruses
+ * are dark blue and flicker white shortly before they are dangerous again. */
+static void virus(int cx, int cy, int d, u8 body, int scared, int spin) {
+    int T = br_T, R = T / 2;
+    if (R < 3)
+        R = 3;
+    for (int y = -R; y <= R; y++)
+        for (int x = -R; x <= R; x++) {
+            int q = x * x + y * y;
+            if (q > R * R)
+                continue;
+            u8 c = q > (R - 1) * (R - 1) ? 16 : body;
+            int lx = x + R / 2, ly = y + R / 2;
+            if (!scared && lx * lx + ly * ly <= R / 3) /* a small light spot */
+                c = 231;
+            bp(cx + x, cy + y, c);
+        }
+    /* spikes: eight, turning slowly */
+    static const int sx[8] = {0, 7, 10, 7, 0, -7, -10, -7}, sy[8] = {-10, -7, 0, 7, 10, 7, 0, -7};
+    for (int i = 0; i < 8; i++) {
+        int k = (i + spin) & 7;
+        if (i & 1 && spin & 1)
+            continue;
+        for (int l = R; l <= R + T / 6 + 1; l++)
+            bp(cx + sx[k] * l / 10, cy + sy[k] * l / 10, l == R + T / 6 + 1 ? 231 : body);
+    }
+    int dx = d == 1 ? -1 : d == 3 ? 1 : 0, dy = d == 0 ? -1 : d == 2 ? 1 : 0;
+    int e = R / 2, es = T >= 12 ? 2 : 1;
+    if (scared) { /* a zigzag mouth, no eyes looking */
+        bp(cx - e, cy - 1, 231);
+        bp(cx + e, cy - 1, 231);
+        for (int x = -R + 2; x <= R - 2; x++)
+            bp(cx + x, cy + 2 + (x & 1), 231);
+        return;
+    }
+    for (int s = -1; s <= 1; s += 2) {
+        brect(cx + s * e - es / 2, cy - es / 2 - 1, es + 1, es + 1, 231);
+        bp(cx + s * e + dx, cy - 1 + dy, 16);
+    }
+}
+static void br_paint(chomp_t *p) {
+    int T = br_T, lv = (p->level - 1) % NLV;
+    memset(br_px, 16, (u64)br_pw * br_ph);
+    u8 fill = LV[lv].fill, edge = LV[lv].edge;
+    int th = T >= 12 ? 2 : 1; /* thickness of the bright edge */
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW; x++) {
             char c = p->m[y][x];
-            int a = ox + x * tw, b = oy + y * th;
+            int X = x * T, Y = y * T;
             if (c == '#') {
-                for (int j = 0; j < th; j++)
-                    for (int i = 0; i < tw; i++)
-                        cput(w, a + i, b + j, 0xDB, AT(C_VOID, C_SEL));
-            } else if (c == '-') {
-                for (int i = 0; i < tw; i++)
-                    cput(w, a + i, b + th / 2, 0xC4, AT(C_VOID, C_DIM));
-            } else if (c == '.')
-                cput(w, a + tw / 2 - 1, b + th / 2, 0xF9, AT(C_VOID, C_ORCH));
-            else if (c == 'o')
-                cput(w, a + tw / 2 - 1, b + th / 2, 0xFE,
-                     AT(C_VOID, (ticks & 32) ? C_GLOW : C_HOT));
+                brect(X, Y, T, T, fill);
+                /* bright edges towards the corridors, like neon tubes */
+                if (!wall(p, x, y - 1))
+                    brect(X, Y, T, th, edge);
+                if (!wall(p, x, y + 1))
+                    brect(X, Y + T - th, T, th, edge);
+                if (!wall(p, x - 1, y))
+                    brect(X, Y, th, T, edge);
+                if (!wall(p, x + 1, y))
+                    brect(X + T - th, Y, th, T, edge);
+                /* inner corners */
+                if (wall(p, x, y - 1) && wall(p, x - 1, y) && !wall(p, x - 1, y - 1))
+                    brect(X, Y, th, th, edge);
+                if (wall(p, x, y - 1) && wall(p, x + 1, y) && !wall(p, x + 1, y - 1))
+                    brect(X + T - th, Y, th, th, edge);
+                if (wall(p, x, y + 1) && wall(p, x - 1, y) && !wall(p, x - 1, y + 1))
+                    brect(X, Y + T - th, th, th, edge);
+                if (wall(p, x, y + 1) && wall(p, x + 1, y) && !wall(p, x + 1, y + 1))
+                    brect(X + T - th, Y + T - th, th, th, edge);
+            } else if (c == '-')
+                brect(X, Y + T / 2 - 1, T, 2, 205);
+            else if (c == '.') { /* a byte: a small square */
+                int b = T >= 12 ? 3 : 2;
+                brect(X + (T - b) / 2, Y + (T - b) / 2, b, b, LV[lv].dot);
+            } else if (c == 'o' && ((ticks / 30) & 1)) { /* a firewall chip with pins */
+                int b = T / 2, o = (T - b) / 2;
+                brect(X + o, Y + o, b, b, LV[lv].chip);
+                brect(X + o + 1, Y + o + 1, b - 2, b - 2, 236);
+                for (int i = 1; i < b - 1; i += 2) {
+                    bp(X + o + i, Y + o - 1, 250);
+                    bp(X + o + i, Y + o + b, 250);
+                    bp(X + o - 1, Y + o + i, 250);
+                    bp(X + o + b, Y + o + i, 250);
+                }
+            }
         }
-    if (!p->dead || (p->dead & 4)) {
-        static const char *M[4] = {"Vv", "<(", ")^", ")>"};
-        const char *g = p->mouth ? M[p->d] : "()";
-        if (p->d == 0 && p->mouth)
-            g = "\\/";
-        if (p->d == 2 && p->mouth)
-            g = "/\\";
-        cput(w, ox + p->x * tw + tw / 2 - 1, oy + p->y * th + th / 2, (u8)g[0], TXT);
-        cput(w, ox + p->x * tw + tw / 2, oy + p->y * th + th / 2, (u8)g[1], TXT);
+    /* the robot, between two tiles while it moves */
+    int sp = p->level > 2 * NLV ? 3 : 4;
+    int fx = p->x * T, fy = p->y * T;
+    if ((p->x != p->ppx || p->y != p->ppy) && (p->x - p->ppx) * (p->x - p->ppx) <= 1) {
+        int f = (p->cnt + 1) * T / sp;
+        fx = p->ppx * T + (p->x - p->ppx) * f;
+        fy = p->ppy * T + (p->y - p->ppy) * f;
     }
-    static const u8 GC[GN] = {C_HOT, C_NEON, C_ORCH, C_LAV};
+    if (p->dead) { /* the robot falls apart: sparks fly */
+        int k = 45 - p->dead;
+        if (k < 15)
+            robot(fx + T / 2, fy + T / 2, p->d, 0, k + 1);
+        for (int i = 0; i < 12; i++) {
+            static const int ax[12] = {10, 9, 5, 0, -5, -9, -10, -9, -5, 0, 5, 9},
+                             ay[12] = {0, 5, 9, 10, 9, 5, 0, -5, -9, -10, -9, -5};
+            int r = k * T / 20;
+            bp(fx + T / 2 + ax[i] * r / 10, fy + T / 2 + ay[i] * r / 10, i & 1 ? 213 : 51);
+        }
+    } else
+        robot(fx + T / 2, fy + T / 2, p->d, p->mouth * 2 + p->cnt, 0);
+    static const u8 GC[GN] = {196, 201, 46, 214};
+    int gs = 6 - (p->level > 2 ? 1 : 0) - (p->level - 1) / NLV;
+    if (gs < 4)
+        gs = 4;
+    if (p->fright)
+        gs = 9;
     if (!p->dead)
         for (int i = 0; i < GN; i++) {
             ghost_t *g = &p->g[i];
-            u8 a = AT(C_VOID,
-                      p->fright ? ((p->fright < 50 && (p->fright & 8)) ? C_GLOW : C_MID) : GC[i]);
-            cput(w, ox + g->x * tw + tw / 2 - 1, oy + g->y * th + th / 2, 0xEA, a);
-            cput(w, ox + g->x * tw + tw / 2, oy + g->y * th + th / 2, p->fright ? '~' : '"', a);
+            int gx = g->x * T, gy = g->y * T;
+            if (!g->wait && (g->x != g->px || g->y != g->py) &&
+                (g->x - g->px) * (g->x - g->px) <= 1) {
+                int f = (g->cnt + 1) * T / gs;
+                if (f > T)
+                    f = T;
+                gx = g->px * T + (g->x - g->px) * f;
+                gy = g->py * T + (g->y - g->py) * f;
+            }
+            u8 b = GC[i];
+            int sc = p->fright && !g->wait;
+            if (sc)
+                b = p->fright < 50 && (p->fright & 8) ? 255 : 19;
+            virus(gx + T / 2, gy + T / 2, g->d, b, sc, (int)(ticks / 12) + i);
         }
-    if (p->state == G_READY) {
-        centre(w, oy + 9 * th, TXT, TR("Enter startet", "Enter starts"));
-    } else if (p->state == G_PAUSE)
-        centre(w, oy + 9 * th, TXT, "Pause");
+}
+static void ch_draw(win_t *w) {
+    chomp_t *p = w->st;
+    cfill(w, BG);
+    br_paint(p);
+    gfx_upload(br_id, br_px, br_pw, br_ph);
+    int pc = br_pw / 4, pr = br_ph / 8, ox = (cw(w) - pc) / 2, oy = 1;
+    for (int y = 0; y < pr && oy + y < ch(w); y++)
+        for (int x = 0; x < pc; x++)
+            cputg(w, ox + x, oy + y, br_id, br_px, br_pw, x, y);
+    char s[80];
+    int lv = (p->level - 1) % NLV;
+    ksnprintf(s, 80,
+              TR("Punkte %d   Rekord %d   Level %d: %s   Leben %d",
+                 "Score %d   Best %d   Level %d: %s   Lives %d"),
+              p->score, best_c, p->level, TR(LV[lv].de, LV[lv].en), p->lives < 0 ? 0 : p->lives);
+    if ((int)strlen(s) > cw(w))
+        ksnprintf(s, 80, TR("%d  Level %d  Leben %d", "%d  Level %d  Lives %d"), p->score, p->level,
+                  p->lives < 0 ? 0 : p->lives);
+    centre(w, 0, TXT, s);
+    int my = oy + (9 * br_T + br_T / 2) / 8 - 1; /* in the middle, over the house of the viruses */
+    if (p->state == G_READY)
+        centre(w, my, AT(C_VOID, C_GLOW), TR(" Enter startet ", " Enter starts "));
+    else if (p->state == G_PAUSE)
+        centre(w, my, AT(C_VOID, C_GLOW), " Pause ");
     else if (p->state == G_OVER)
-        centre(w, oy + 9 * th, TXT, TR("Vorbei: Enter", "Game over: Enter"));
+        centre(w, my, AT(C_VOID, C_HOT), TR(" Vorbei: Enter ", " Game over: Enter "));
 }
 static void ch_key(win_t *w, key_t k) {
     chomp_t *p = w->st;
@@ -818,14 +1090,26 @@ void app_chomp(void) {
     memset(p, 0, sizeof *p);
     p->rng = (u32)ticks * 2654435761u + 1;
     ch_reset(p);
-    win_t *w = win_open("Chomp", 17, 1, MW * 2 + 6, MH + 3, &ch_app, p);
+    /* the largest tiles that fit on the screen */
+    int sw = 80, sh = 25;
+    ui_screen(&sw, &sh);
+    static const int TS[3] = {16, 12, 8};
+    for (int i = 0; i < 3; i++) {
+        br_T = TS[i];
+        if ((MW * br_T) / 4 + 2 <= sw && (MH * br_T + 7) / 8 + 3 <= sh - 2)
+            break;
+    }
+    br_pw = MW * br_T;
+    br_ph = (MH * br_T + 7) / 8 * 8;
+    br_id = gfx_newid();
+    win_t *w = win_open("Byte-Runner", 2, 1, br_pw / 4 + 2, br_ph / 8 + 3, &ch_app, p);
     if (w)
         w->fixed = 1;
     if (!w) {
         kfree(p);
         return;
     }
-    win_menu(w, "Chomp",
+    win_menu(w, "Byte-Runner",
              TR("*Info|Musik an/aus (M)|Pause (P)", "*Info|Music on/off (M)|Pause (P)"));
 }
 static void mi_draw(win_t *w) {

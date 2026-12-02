@@ -328,28 +328,69 @@ static int blk_at(ed_t *e, int p) {
     return blk;
 }
 
-static const char *const keys_de =
-    "Pfeile, Pos1/Ende, Bild auf/ab: bewegen\n"
-    "Strg+Pfeil: ein Wort weiter\n"
-    "Umschalt dazu: markieren, Strg+A alles\n"
-    "Strg+C/X/V: kopieren, ausschneiden, einfügen\n"
-    "Strg+Z/Y: rückgängig, wiederherstellen\n"
-    "Tab/Umschalt+Tab: Zeilen ein-/ausrücken\n"
-    "Strg+F suchen, Strg+G weitersuchen\n"
-    "Strg+R ersetzen, Strg+L gehe zu Zeile\n"
-    "Strg+S speichern, Strg+O öffnen, Strg+N neu\n"
-    "Menü: Speichern unter, Zeilennummern";
-static const char *const keys_en =
-    "Arrows, Home/End, Page Up/Down: move\n"
-    "Ctrl+arrow: one word on\n"
-    "with Shift: select, Ctrl+A all\n"
-    "Ctrl+C/X/V: copy, cut, paste\n"
-    "Ctrl+Z/Y: undo, redo\n"
-    "Tab/Shift+Tab: indent lines in/out\n"
-    "Ctrl+F find, Ctrl+G find again\n"
-    "Ctrl+R replace, Ctrl+L go to line\n"
-    "Ctrl+S save, Ctrl+O open, Ctrl+N new\n"
-    "Menu: Save as, line numbers";
+/* The keys of Write, shown in their own small window with F1 ("key|what it does") */
+static const char *const keys_de[] = {
+    "Pfeile|Bewegen", "Pos1, Ende|Zeilenanfang, Zeilenende", "Bild auf/ab|Seitenweise",
+    "Strg+Pfeile|Ein Wort weiter", "Umschalt+Pfeile|Markieren", "Strg+A|Alles markieren",
+    "Strg+C|Kopieren", "Strg+X|Ausschneiden", "Strg+V|Einfügen", "Strg+Z|Rückgängig",
+    "Strg+Y|Wiederherstellen", "Tab|Zeilen einrücken", "Umschalt+Tab|Zeilen ausrücken",
+    "Strg+F|Suchen", "Strg+G, F3|Weitersuchen", "Strg+R|Ersetzen", "Strg+L|Gehe zu Zeile",
+    "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F10|Menü: Speichern unter,",
+    "|Zeilennummern", 0};
+static const char *const keys_en[] = {
+    "Arrows|Move", "Home, End|Start, end of line", "Page Up/Down|One page", "Ctrl+Arrows|One word on",
+    "Shift+Arrows|Select", "Ctrl+A|Select all", "Ctrl+C|Copy", "Ctrl+X|Cut", "Ctrl+V|Paste",
+    "Ctrl+Z|Undo", "Ctrl+Y|Redo", "Tab|Indent lines", "Shift+Tab|Unindent lines", "Ctrl+F|Find",
+    "Ctrl+G, F3|Find again", "Ctrl+R|Replace", "Ctrl+L|Go to line", "Ctrl+S|Save", "Ctrl+O|Open",
+    "Ctrl+N|New", "F10|Menu: Save as,", "|line numbers", 0};
+static int keys_n(void) {
+    const char *const *t = TR(keys_de, keys_en);
+    int n = 0;
+    while (t[n])
+        n++;
+    return n;
+}
+/* The key window over the text: a framed box like the dialogs, it scrolls with the arrows */
+static void keys_draw(win_t *w, ed_t *e) {
+    const char *const *t = TR(keys_de, keys_en);
+    int n = keys_n(), bw = cw(w) - 4 < 46 ? cw(w) - 4 : 46, bh = ch(w) - 2 < n + 3 ? ch(w) - 2 : n + 3;
+    if (bw < 20 || bh < 4)
+        return;
+    int x0 = (cw(w) - bw) / 2, y0 = (ch(w) - bh) / 2, rows = bh - 3;
+    if (e->help - 1 > n - rows)
+        e->help = n - rows + 1;
+    if (e->help < 1)
+        e->help = 1;
+    int top = e->help - 1;
+    u8 fr = AT(C_RAISE, C_NEON), tx = AT(C_RAISE, C_LAV), ky = AT(C_RAISE, C_GLOW);
+    for (int y = 0; y < bh; y++)
+        for (int x = 0; x < bw; x++) {
+            u8 c = ' ';
+            if (y == 0 || y == bh - 1)
+                c = x == 0 ? (y ? 0xC0 : 0xDA) : x == bw - 1 ? (y ? 0xD9 : 0xBF) : 0xC4;
+            else if (x == 0 || x == bw - 1)
+                c = 0xB3;
+            cput(w, x0 + x, y0 + y, c, fr);
+        }
+    const char *title = TR(" Tasten ", " Keys ");
+    ctext(w, x0 + (bw - (int)strlen(title)) / 2, y0, AT(C_RAISE, C_GLOW), title);
+    for (int i = 0; i < rows && top + i < n; i++) {
+        const char *l = t[top + i], *bar = l;
+        while (*bar && *bar != '|')
+            bar++;
+        char k[24];
+        int m = (int)(bar - l) < 23 ? (int)(bar - l) : 23;
+        memcpy(k, l, (u64)m);
+        k[m] = 0;
+        ctext(w, x0 + 2, y0 + 1 + i, ky, k);
+        if (*bar)
+            ctext(w, x0 + 19, y0 + 1 + i, tx, bar + 1);
+    }
+    if (n > rows) /* there is more: arrows on the frame */
+        ctext(w, x0 + bw - 4, y0 + bh - 1, fr, top + rows < n ? "\x19" : "\x18");
+    ctext(w, x0 + 2, y0 + bh - 2, AT(C_RAISE, C_MID),
+          TR("\x18\x19 blättern, Esc schließt", "\x18\x19 scroll, Esc closes"));
+}
 static void ed_name(win_t *w, ed_t *e) {
     char t[40];
     ksnprintf(t, 40, "%s%s", e->dirty ? "* " : "", e->file[0] ? base(e->file) : TR("Unbenannt", "Untitled"));
@@ -414,25 +455,8 @@ static void ed_draw(win_t *w) {
     w->cx = gw + cc - e->col;
     w->cy = cl - e->top;
     w->cur = 1;
-    if (e->help) { /* the keys, over the text */
-        const char *t = TR(keys_de, keys_en);
-        int y = 1, bw = cw(w) - 4;
-        for (int i = 0; i < 12 && y < H_; i++)
-            for (int x = 1; x < cw(w) - 1; x++)
-                cput(w, x, i, ' ', AT(C_RAISE, C_LAV));
-        ctext(w, 2, 0, AT(C_RAISE, C_HOT), TR("Tasten (Taste: zurück)", "Keys (any key: back)"));
-        while (*t && y < H_) {
-            char l[100];
-            int n = 0;
-            while (*t && *t != '\n' && n < 99 && n < bw)
-                l[n++] = *t++;
-            l[n] = 0;
-            while (*t && *t != '\n')
-                t++;
-            if (*t)
-                t++;
-            ctext(w, 2, y++, AT(C_RAISE, C_LAV), l);
-        }
+    if (e->help) { /* the keys, in their own small window over the text */
+        keys_draw(w, e);
         w->cur = 0;
     }
     static const char *const ln[] = {"Text", "C", "Script", "Markdown"};
@@ -626,8 +650,19 @@ static void ed_key(win_t *w, key_t k) {
     ed_t *e = w->st;
     int c = k.mods & M_CTRL, sh = k.mods & M_SHIFT, keepw = 0;
     e->msg[0] = 0;
-    if (e->help) {
-        e->help = 0;
+    if (e->help) { /* the key window: arrows scroll, F1 and Esc close it */
+        if (k.key == K_UP)
+            e->help--;
+        else if (k.key == K_DOWN)
+            e->help++;
+        else if (k.key == K_PGUP)
+            e->help -= 8;
+        else if (k.key == K_PGDN)
+            e->help += 8;
+        else if (k.key == K_F1 || k.key == K_ESC || k.key == K_ENTER)
+            e->help = 0;
+        if (e->help < 1 && k.key != K_F1 && k.key != K_ESC && k.key != K_ENTER)
+            e->help = 1; /* scrolling up at the top keeps the window open */
         return;
     }
     if (k.key >= K_MENU && k.key < K_MENU + 8) { /* the menu: same as the keys */

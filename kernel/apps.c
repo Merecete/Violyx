@@ -272,10 +272,15 @@ static void se_key(win_t *w, key_t k) {
             if (s->sel == 5) {
                 if (wall_photo_name()) /* back to the background of the settings */
                     wall_photo_clear();
-                else
-                    wall_set((cfg_wall + WALLS + d) % WALLS);
-            }
-            else if (s->sel == 6)
+                else { /* the order in the settings: patterns, white, black, the logo last */
+                    static const u8 order[] = {0, 1, 2, 3, 4, 5, 8, 9, 6};
+                    int no = (int)sizeof order, k = 0;
+                    for (int i = 0; i < no; i++)
+                        if (order[i] == cfg_wall)
+                            k = i;
+                    wall_set(order[(k + no + d) % no]);
+                }
+            } else if (s->sel == 6)
                 scheme_set((cfg_scheme + SCHEMES + d) % SCHEMES);
             else if (s->sel == 7)
                 cfg_lang = !cfg_lang;
@@ -357,8 +362,8 @@ static const struct {
      l_write,
      {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3\xF0\xF0\xF0 \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"},
      C_NEON, icon_write},
-    {"Internet",
-     "Internet",
+    {"Browser",
+     "Browser",
      app_web,
      {"\xDA\xC4\xC2\xC2\xC4\xBF", "\xC3\xC4\xC5\xC5\xC4\xB4", "\xC0\xC4\xC1\xC1\xC4\xD9"},
      C_HOT, icon_internet},
@@ -396,8 +401,8 @@ static const struct {
     {"XZN", "XZN", app_xzn, {"\xDB \xDB   ", "  \xDB \x0E ", "\xDB \xDB   "}, C_NEON, xzn_icon},
     {"Pong", "Pong", app_pong, {"\xDB    \xDB", "\xDB \xFE  \xDB", "\xDB    \xDB"}, C_NEON, icon_pong},
     {"Invaders", "Invaders", app_invaders, {" /@\\  ", "  \xB3   ", " \xDC\xDB\xDC  "}, C_HOT, icon_invaders},
-    {"Chomp",
-     "Chomp",
+    {"Byte-Runner",
+     "Byte-Runner",
      app_chomp,
      {"\xDB\xDB\xDB\xDB\xDB\xDB", "<( \xF9 \xEA", "\xDB\xDB\xDB\xDB\xDB\xDB"},
      C_ORCH, icon_chomp},
@@ -408,7 +413,7 @@ static const struct {
      C_VIOLET, icon_mines},
     {"Snake", "Snake", app_snake, {" ~~~~ ", "  ~~@ ", "      "}, C_NEON, icon_snake},
     {"Bricks", "Bricks", app_bricks, {"##  ##", "  ##  ", "  O   "}, C_HOT, icon_bricks},
-    {"Novastrike", "Novastrike", app_novastrike, {"  V   ", "  :   ", " /A\\ "}, C_ORCH, icon_novastrike},
+    {"Laser-Defence", "Laser-Defence", app_novastrike, {"  V   ", "  :   ", " /A\\ "}, C_ORCH, icon_novastrike},
     {"Einstellungen",
      "Settings",
      app_settings,
@@ -591,46 +596,138 @@ void app_info(void) {
     win_open(TR("Systeminfo", "System info"), 18, 6, 50, 12, &in_app, 0);
 }
 /* ---------- Help ---------- */
-static const char *help_de[] = {"Willkommen bei Violyx!",
+/* One key per line: "#" starts a heading, "key|what it does" a line, "" an empty line. The window
+ * scrolls with the arrow keys, so it can stay small. */
+static const char *help_de[] = {"#Willkommen bei Violyx!",
                                 "",
-                                "F1 Hilfe    F2 Programme   F3 Dateien   F4 Konsole",
-                                "F5 Zoom     F6 Fenster wechseln   F7 Internet   F9 Rechner",
-                                "F10 Menü    Alt+S/P/F öffnet Menüs direkt",
-                                "Esc schließt das Fenster (auch Strg+W oder Alt+F3)",
-                                "USB-Sticks (FAT32, exFAT): Ordner /drives unter F3",
-                                "Strg+Pfeile verschiebt, Umschalt+Pfeile ändert die Größe",
-                                "Druck: Screenshot, gespeichert in /home/Screenshots",
+                                "#Überall",
+                                "F1|Hilfe",
+                                "F2|Programme",
+                                "F3|Dateien",
+                                "F4|Konsole",
+                                "F5|Zoomen",
+                                "F6|Nächstes Fenster",
+                                "F7|Browser",
+                                "F9|Rechner",
+                                "F10|Menüleiste",
+                                "Alt+S, P, F|Menü direkt öffnen",
+                                "Esc|Fenster schließen",
+                                "Strg+W, Alt+F3|Fenster schließen",
+                                "Druck|Screenshot nach /home/Screenshots",
                                 "",
-                                "In Schreiben zeigt F1 alle Tasten:",
-                                "Strg+S speichern   Strg+O öffnen   Strg+F suchen",
-                                "Umschalt+Pfeile markieren, Strg+Z macht rückgängig",
+                                "#Fenster",
+                                "Strg+Pfeile|Verschieben",
+                                "Umschalt+Pfeile|Größe ändern",
+                                "Menü Fenster|Mittig oder in eine Ecke",
                                 "",
-                                "Sprache: System, Einstellungen, Sprache",
+                                "#Programme",
+                                "F1|In Schreiben und XZN: die Tasten",
+                                "",
+                                "#Laufwerke",
+                                "USB-Sticks und SD-Karten (FAT32, exFAT)",
+                                "liegen im Ordner /drives, in Dateien (F3).",
+                                "",
+                                "#Sprache",
+                                "System > Einstellungen > Sprache",
                                 0};
-static const char *help_en[] = {"Welcome to Violyx!",
+static const char *help_en[] = {"#Welcome to Violyx!",
                                 "",
-                                "F1 Help     F2 Programs    F3 Files     F4 Console",
-                                "F5 Zoom     F6 Switch   F7 Internet   F9 Calculator",
-                                "F10 Menu    Alt+S/P/W opens menus directly",
-                                "Esc closes the window (also Ctrl+W or Alt+F3)",
-                                "USB sticks (FAT32, exFAT): folder /drives in F3",
-                                "Ctrl+Arrows moves, Shift+Arrows resizes",
-                                "Print Screen: screenshot, saved in /home/Screenshots",
+                                "#Everywhere",
+                                "F1|Help",
+                                "F2|Programs",
+                                "F3|Files",
+                                "F4|Console",
+                                "F5|Zoom",
+                                "F6|Next window",
+                                "F7|Browser",
+                                "F9|Calculator",
+                                "F10|Menu bar",
+                                "Alt+S, P, W|Open a menu directly",
+                                "Esc|Close the window",
+                                "Ctrl+W, Alt+F3|Close the window",
+                                "Print Screen|Screenshot to /home/Screenshots",
                                 "",
-                                "In Write, F1 shows all keys:",
-                                "Ctrl+S save   Ctrl+O open   Ctrl+F find",
-                                "Shift+Arrows select, Ctrl+Z undoes",
+                                "#Windows",
+                                "Ctrl+Arrows|Move",
+                                "Shift+Arrows|Resize",
+                                "Windows menu|Centre or a corner",
                                 "",
-                                "Language: System, Settings, Language",
+                                "#Programs",
+                                "F1|In Write and XZN: their keys",
+                                "",
+                                "#Drives",
+                                "USB sticks and SD cards (FAT32, exFAT)",
+                                "are in the folder /drives, in Files (F3).",
+                                "",
+                                "#Language",
+                                "System > Settings > Language",
                                 0};
+static int he_top;
+static int he_lines(void) {
+    const char **h = cfg_lang ? help_en : help_de;
+    int n = 0;
+    while (h[n])
+        n++;
+    return n;
+}
 static void he_draw(win_t *w) {
     win_title(w, TR("Hilfe", "Help"));
     cfill(w, T);
     const char **help = cfg_lang ? help_en : help_de;
-    for (int i = 0; help[i]; i++)
-        ctext(w, 1, i, i == 0 ? HI : T, help[i]);
+    int rows = ch(w) - 1, n = he_lines();
+    if (he_top > n - rows)
+        he_top = n - rows;
+    if (he_top < 0)
+        he_top = 0;
+    for (int i = 0; i < rows && he_top + i < n; i++) {
+        const char *l = help[he_top + i];
+        const char *bar = 0;
+        for (const char *q = l; *q; q++)
+            if (*q == '|')
+                bar = q;
+        if (l[0] == '#')
+            ctext(w, 2, i, HI, l + 1);
+        else if (bar) {
+            char k[40];
+            int m = (int)(bar - l) < 39 ? (int)(bar - l) : 39;
+            memcpy(k, l, (u64)m);
+            k[m] = 0;
+            ctext(w, 4, i, AT(C_PANEL, C_GLOW), k);
+            ctext(w, 22, i, T, bar + 1);
+        } else
+            ctext(w, 4, i, T, l);
+    }
+    /* where we are: a small bar on the right */
+    if (n > rows) {
+        int h = rows * rows / n, y = (rows - h) * he_top / (n - rows);
+        if (h < 1)
+            h = 1;
+        for (int i = 0; i < rows; i++)
+            cput(w, cw(w) - 1, i, i >= y && i < y + h ? 0xDB : 0xB3, DIM);
+    }
+    for (int x = 0; x < cw(w); x++)
+        cput(w, x, rows, ' ', AT(C_RAISE, C_LAV));
+    ctext(w, 1, rows, AT(C_RAISE, C_LAV),
+          TR("\x18\x19 Bild auf/ab: blättern   Esc: schließen",
+             "\x18\x19 Page Up/Down: scroll   Esc: close"));
 }
-static const app_t he_app = {he_draw, 0, 0, 0, 0};
+static void he_key(win_t *w, key_t k) {
+    int rows = ch(w) - 1;
+    if (k.key == K_UP)
+        he_top--;
+    else if (k.key == K_DOWN)
+        he_top++;
+    else if (k.key == K_PGUP)
+        he_top -= rows - 1;
+    else if (k.key == K_PGDN || k.key == ' ')
+        he_top += rows - 1;
+    else if (k.key == K_HOME)
+        he_top = 0;
+    else if (k.key == K_END)
+        he_top = he_lines();
+}
+static const app_t he_app = {he_draw, he_key, 0, 0, 0};
 void app_help(void) {
-    win_open(TR("Hilfe", "Help"), 9, 4, 62, 17, &he_app, 0);
+    he_top = 0;
+    win_open(TR("Hilfe", "Help"), 12, 3, 58, 18, &he_app, 0);
 }

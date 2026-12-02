@@ -28,7 +28,7 @@ and share it:
 | Hello | `examples/hello.c` |
 | Snake | `examples/snake.c` |
 | Bricks | `examples/bricks.c` |
-| Novastrike | `examples/novastrike.c` |
+| Laser-Defence | `examples/novastrike.c` |
 | Gemfall | `examples/gemfall.c` |
 | Vio-Island | `examples/vioisland.c` (3D world in pixel cells, music made while it plays) |
 | Fetch | `examples/fetch.c` (network) |
@@ -36,11 +36,11 @@ and share it:
 | Vio-Audio | `examples/vioaudio.c` (sound editor: recording, editing, effects, saving WAV, FLAC and OGG) |
 
 The window can change size at any time (F5 zooms it). `vx_cols` and `vx_rows` always return the
-current size, so read them once per frame as Bricks and Novastrike do.
+current size, so read them once per frame as Bricks and Laser-Defence do.
 
 `vx_paint` and `vx_rgb` give programs all 256 colours, not only the Violyx palette.
 
-`png2vwp.py` converts a picture on your PC into a Violyx background.
+`png2vwp.py` converts a picture on your PC into an 80x50 picture for Paint (.vwp).
 
 ## What a program can do
 
@@ -120,7 +120,7 @@ Ready-made screen savers, with their source code, are in the
 
 `vx_rec_start(&info, input)` starts recording from input number `input` (0 is the first one, `vx_rec_input(n, name)` gives the names) and fills in the sample rate and device name. `vx_rec_read(buf, frames)` then takes 16-bit stereo frames, `vx_rec_stop()` ends it. Only one program can record at a time, the others get `VX_BUSY`. The Voice notes program shows how it works.
 
-`chip.h` adds a small chiptune player: write up to three parts as text, call `chip_play()` once and `chip_tick()` in your game loop. Novastrike and Bricks show how it works.
+`chip.h` adds a small chiptune player: write up to three parts as text, call `chip_play()` once and `chip_tick()` in your game loop. Laser-Defence and Bricks show how it works.
 
 ## Program menu
 

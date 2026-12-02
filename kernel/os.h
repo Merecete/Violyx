@@ -480,7 +480,9 @@ const u8 *clock_picture(int pw, int ph);
 key_t key_wait(void);
 int ui_wait(key_t *);
 extern int prog_dirty;
-#define WALLS 8
+/* backgrounds: 0-5 patterns, 6 the logo, 7 the old own picture (no longer offered),
+ * 8 white, 9 black; pictures come from the image viewer */
+#define WALLS 10
 void win_place(struct win *, int, int, int, int);
 void win_resize(struct win *, int cols, int rows);
 void win_menu(struct win *, const char *name, const char *items);
@@ -496,10 +498,12 @@ void put8(int, int, u8, u8, u8);
 void cput8(struct win *, int, int, u8, u8, u8);
 void wall_set(int);
 extern int ui_fixed;
-#define SCHEMES 6
+#define SCHEMES 7
 extern int cfg_scheme;
 void scheme_set(int);
 const char *scheme_name(int);
+int scheme_id(int);
+int scheme_from_id(int);
 const char *wall_name(int);
 void wall_image(int);
 void wall_paint(void);
