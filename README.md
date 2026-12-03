@@ -20,7 +20,7 @@ used for the build tools.
 |---|---|---|
 | ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-blue.png) |
 
-> Experimental hobby project, version 0.4.0. Please do not enter passwords or use it for anything
+> Designed for exploration, not for security-critical tasks. Please do not enter passwords or use it for anything
 > sensitive.
 
 ## What's inside
