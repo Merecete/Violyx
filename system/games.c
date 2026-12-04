@@ -817,9 +817,10 @@ static void ch_frame(win_t *w) {
         best_c = p->score;
 }
 /* ---------- Byte-Runner: the picture ----------
- * Drawn in pixels into a picture (picture cells: 4x8 pixels each), one tile T x T pixels. T is
- * chosen when the window opens: 16, 12 or 8, the largest the screen allows. */
-#define TMAX 16
+ * Drawn in pixels into a picture (picture cells: 4x8 pixels each), one tile T x T pixels. T is a
+ * multiple of 4 (the picture is 4 pixels per cell wide) and follows the size of the window: the
+ * largest that fits, so a maximised window fills the screen. */
+#define TMAX 48
 static u8 br_px[(MW * TMAX) * (MH * TMAX + 8)];
 static int br_T = 8, br_pw, br_ph;
 static u8 br_id;
@@ -883,15 +884,16 @@ static void robot(int cx, int cy, int d, int roll, int fade) {
             bp(cx + x, cy + y, c);
         }
     /* visor band and eye */
-    int vy = cy - R / 4 + dy * R / 4, vh = T >= 12 ? 3 : 2, ex = cx + dx * R / 2, ey = vy + vh / 2;
+    int vy = cy - R / 4 + dy * R / 4, vh = T >= 12 ? (T / 5 > 3 ? T / 5 : 3) : 2, ex = cx + dx * R / 2,
+        ey = vy + vh / 2;
     for (int y = vy; y < vy + vh; y++) {
         int half = isq(R * R - (y - cy) * (y - cy)) - 1;
         for (int x = cx - half + 1; x <= cx + half - 1; x++)
             bp(x, y, 17);
     }
-    int es = T >= 12 ? 2 : 1;
+    int es = T >= 12 ? (T / 8 > 2 ? T / 8 : 2) : 1;
     brect(ex - es / 2 - (dx < 0), ey - es / 2 - (vh == 2), es + (T >= 16), es, 199);
-    bp(ex + dx * (es + 1), ey - (vh == 2), 213);
+    brect(ex + dx * (es + 1), ey - (vh == 2), 1 + T / 24, 1 + T / 24, 213);
     /* antenna */
     int ah = T / 4;
     for (int i = 1; i <= ah; i++)
@@ -925,7 +927,7 @@ static void virus(int cx, int cy, int d, u8 body, int scared, int spin) {
             bp(cx + sx[k] * l / 10, cy + sy[k] * l / 10, l == R + T / 6 + 1 ? 231 : body);
     }
     int dx = d == 1 ? -1 : d == 3 ? 1 : 0, dy = d == 0 ? -1 : d == 2 ? 1 : 0;
-    int e = R / 2, es = T >= 12 ? 2 : 1;
+    int e = R / 2, es = T >= 12 ? (T / 8 > 2 ? T / 8 : 2) : 1;
     if (scared) { /* a zigzag mouth, no eyes looking */
         bp(cx - e, cy - 1, 231);
         bp(cx + e, cy - 1, 231);
@@ -942,7 +944,7 @@ static void br_paint(chomp_t *p) {
     int T = br_T, lv = (p->level - 1) % NLV;
     memset(br_px, 16, (u64)br_pw * br_ph);
     u8 fill = LV[lv].fill, edge = LV[lv].edge;
-    int th = T >= 12 ? 2 : 1; /* thickness of the bright edge */
+    int th = T >= 12 ? (T / 8 > 2 ? T / 8 : 2) : 1; /* thickness of the bright edge */
     for (int y = 0; y < MH; y++)
         for (int x = 0; x < MW; x++) {
             char c = p->m[y][x];
@@ -968,9 +970,9 @@ static void br_paint(chomp_t *p) {
                 if (wall(p, x, y + 1) && wall(p, x + 1, y) && !wall(p, x + 1, y + 1))
                     brect(X + T - th, Y + T - th, th, th, edge);
             } else if (c == '-')
-                brect(X, Y + T / 2 - 1, T, 2, 205);
+                brect(X, Y + T / 2 - 1, T, T / 8 > 2 ? T / 8 : 2, 205);
             else if (c == '.') { /* a byte: a small square */
-                int b = T >= 12 ? 3 : 2;
+                int b = T >= 12 ? (T / 5 > 3 ? T / 5 : 3) : 2;
                 brect(X + (T - b) / 2, Y + (T - b) / 2, b, b, LV[lv].dot);
             } else if (c == 'o' && ((ticks / 30) & 1)) { /* a firewall chip with pins */
                 int b = T / 2, o = (T - b) / 2;
@@ -1029,12 +1031,29 @@ static void br_paint(chomp_t *p) {
             virus(gx + T / 2, gy + T / 2, g->d, b, sc, (int)(ticks / 12) + i);
         }
 }
+/* the largest tile size for a window area of cw x ch cells (one line on top for the score) */
+static int br_fit(int cw_, int ch_) {
+    int T = TMAX;
+    while (T > 8 && (MW * T / 4 > cw_ || (MH * T + 7) / 8 + 1 > ch_))
+        T -= 4;
+    return T;
+}
+static void br_size(int T) {
+    br_T = T;
+    br_pw = MW * br_T;
+    br_ph = (MH * br_T + 7) / 8 * 8;
+}
 static void ch_draw(win_t *w) {
     chomp_t *p = w->st;
+    int T = br_fit(cw(w), ch(w));
+    if (T != br_T)
+        br_size(T);
     cfill(w, BG);
     br_paint(p);
     gfx_upload(br_id, br_px, br_pw, br_ph);
-    int pc = br_pw / 4, pr = br_ph / 8, ox = (cw(w) - pc) / 2, oy = 1;
+    int pc = br_pw / 4, pr = br_ph / 8, ox = (cw(w) - pc) / 2, oy = 1 + (ch(w) - 1 - pr) / 2;
+    if (oy < 1)
+        oy = 1;
     for (int y = 0; y < pr && oy + y < ch(w); y++)
         for (int x = 0; x < pc; x++)
             cputg(w, ox + x, oy + y, br_id, br_px, br_pw, x, y);
@@ -1047,7 +1066,7 @@ static void ch_draw(win_t *w) {
     if ((int)strlen(s) > cw(w))
         ksnprintf(s, 80, TR("%d  Level %d  Leben %d", "%d  Level %d  Lives %d"), p->score, p->level,
                   p->lives < 0 ? 0 : p->lives);
-    centre(w, 0, TXT, s);
+    centre(w, oy - 1, TXT, s);
     int my = oy + (9 * br_T + br_T / 2) / 8 - 1; /* in the middle, over the house of the viruses */
     if (p->state == G_READY)
         centre(w, my, AT(C_VOID, C_GLOW), TR(" Enter startet ", " Enter starts "));
@@ -1093,14 +1112,8 @@ void app_chomp(void) {
     /* the largest tiles that fit on the screen */
     int sw = 80, sh = 25;
     ui_screen(&sw, &sh);
-    static const int TS[3] = {16, 12, 8};
-    for (int i = 0; i < 3; i++) {
-        br_T = TS[i];
-        if ((MW * br_T) / 4 + 2 <= sw && (MH * br_T + 7) / 8 + 3 <= sh - 2)
-            break;
-    }
-    br_pw = MW * br_T;
-    br_ph = (MH * br_T + 7) / 8 * 8;
+    int T = br_fit(sw - 2, sh - 5);
+    br_size(T > 16 ? 16 : T); /* opens at most at 16, maximised it grows */
     br_id = gfx_newid();
     win_t *w = win_open("Byte-Runner", 2, 1, br_pw / 4 + 2, br_ph / 8 + 3, &ch_app, p);
     if (w)
