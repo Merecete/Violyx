@@ -1587,6 +1587,10 @@ static int run_builtin(int i, const char *arg) {
     p->bi = i;
     p->sys = builtin[i].sys;
     p->lim = builtin[i].lim;
+    /* the tools of the system follow the colour scheme from the start, not only once they have
+     * drawn for the first time (the image viewer decodes first); the games keep their violet */
+    if ((builtin[i].sys || builtin[i].lim) && p->w)
+        p->w->fixed = 0;
     if (arg) {
         strlcpy_(p->arg, arg, VFS_PATH);
         if (p->lim && !(p->lim & (L_NET | L_ARGS)) && arg[0] == '/')

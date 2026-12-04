@@ -23,14 +23,11 @@ the date and time (`Screenshot 2026-11-15 21-51-03.png`); the status line shows 
 moment. It works everywhere, also in menus, dialogs and full-screen programs, and the picture
 has the size of the screen. The image viewer opens it from Files.
 
-The help (F1, or the first item of the **System** menu) lists one key per line in sections
-and scrolls with the arrow keys and Page Up/Down. It opens by itself only at the very first start
-(on the live ISO, which saves nothing, at every start); after that F1 brings it back. Programs
-with many keys of their own, like Write, Paint and XZN, show them with F1 in a small window of
-their own. New windows open in the centre. The **Windows** menu (Alt+W) can zoom the window or move
+The keyboard help opens by itself only at the very first start (on the live ISO, which saves
+nothing, at every start); after that F1 brings it back. New windows open in the centre. The **Windows** menu (Alt+W) can zoom the window or move
 it to the centre or any corner.
 
-Most programs add their own menu after **Windows**, named after the program, with an Info
+Most programs add their own menu after **Help**, named after the program, with an Info
 window showing the name, the version and the copyright. Files offers copy, move, delete,
 new file or folder, eject and format there, XZN its Info window, keys, colour scheme and
 mini player, and the games music on/off and pause.
@@ -40,14 +37,6 @@ copies, R renames or moves, Del deletes. In `/drives`, E ejects a drive and F fo
 
 In Calendar: arrows pick a day, Page Up/Down change the month, T jumps to today, Enter
 adds a note and Del removes it. Notes are saved in `/system/calendar`.
-
-Dates are written with a short month name: `1st Dec. 2026` in English, `01. Dez. 2026` in
-German, in the menu bar, Clock, Calendar and the Console.
-
-Calculator (F9): type a sum such as `12+30*2` and press Enter, or use its buttons: the arrows
-choose a button and Enter presses it. After the typing, Enter means **=** again. The result
-stays in the display: an operator goes on with it, a digit starts a new sum. It knows `+ - * /`,
-`%`, brackets and decimals (`,` or `.`); C clears, Backspace deletes one character.
 
 Clock is an analog clock with a ticking second hand, with the date and the digital time
 below. **D** switches to the seven-segment clock of the screen saver, **A** back (also in the
@@ -120,6 +109,10 @@ Violyx plays sound through Intel HD Audio, AC'97 and USB audio devices such as h
 USB sound adapters and mainboard chips like the Realtek ALC4080, which is connected
 over USB on many current mainboards. USB devices with separate front and rear outputs
 play on both.
+
+When the desktop appears, Violyx plays its startup sound. **System → Settings → Startup
+sound** switches it off and on, Enter on that row plays it. It is quiet when the volume is 0,
+and it stops at once when a program such as XZN starts playing.
 
 Volume and output (Automatic, Speakers or HDMI) are in **System → Settings**. The
 `sound` command lists all sound chips and recording devices with their state and plays a short
@@ -196,7 +189,7 @@ or there was no connection.
 
 **System → Update** (or `update` in the Console) brings Violyx to a new version. Enter asks
 merecete.org whether there is one and shows what is new; Enter again downloads and installs it.
-Without internet, an update file (`violyx-X.vup`, offered with every release) does the same:
+Without internet, an update file (`Violyx_vX.vup`, offered with every release) does the same:
 Enter on it in Files, **O** in Update, or `update FILE.vup`. Your files, settings and installed
 programs stay as they are; only the system itself is replaced.
 
@@ -237,9 +230,9 @@ Under **System → Settings → Colour scheme** you can switch the whole desktop
 |---|---|---|---|
 | Dark | black windows, white bars, white shadow | pink | white (black in the bars) |
 | Light | white windows, black bars | pink | black (white in the bars) |
-| Yellow | yellow | blue | black |
+| Yellow | black windows, yellow bars, yellow shadow | blue | yellow (black in the bars) |
 | Blue | blue | pink | white |
-| Red | red | violet | white |
+| Red | red | violet (deep violet in the bars) | white |
 | Green | green | light blue | white |
 
 The change is immediate and saved. Paint follows the scheme too, only its picture keeps its
@@ -324,13 +317,12 @@ memory the PC has.
 ## Games
 
 Open them from the Programs overview (F2) or the Programs menu. Esc closes a game. All
-games resize with their window and have sound. Invaders, Byte-Runner and Laser-Defence are drawn
-in pixel graphics, with figures of their own.
+games resize with their window and have sound.
 
 | Game | Goal | Keys |
 |---|---|---|
 | Pong | Beat the computer, or play against a friend (key 2) | Alone: Up and Down or W and S; two players: left W and S, right Up and Down |
-| Invaders | Stop the waves of drones, stingers and saucers | Arrows move, Space fires, P pauses |
+| Invaders | Stop the alien waves | Arrows move, Space fires, P pauses |
 | Byte-Runner | Collect all bytes in five mazes and avoid the viruses | Arrows or WASD move, P pauses, M music |
 | Mines | Uncover every safe field | Arrows move, Space opens, F flags, 1 to 3 size, N new game |
 | Snake | Eat and grow without crashing | Arrows move, Enter restarts |

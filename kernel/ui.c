@@ -14,8 +14,8 @@ enum {
     A_IN = AT(C_VOID, C_GLOW),
     A_SHD = AT(C_SHADOW, C_VOID)
 };
-/* The bars at the top and bottom. The schemes Dark and Light draw them in C_SOFT with the text in
- * C_PANEL (black on white, or white on black), every other scheme in C_RAISE. */
+/* The bars at the top and bottom. The schemes Dark, Light and Yellow draw them in C_SOFT with the
+ * text in C_PANEL (black on white, white on black, black on yellow), every other one in C_RAISE. */
 static int bw_scheme;
 #define A_BAR  (bw_scheme ? AT(C_SOFT, C_PANEL) : AT(C_RAISE, C_LAV))
 #define A_BARK (bw_scheme ? AT(C_SOFT, C_HOT) : AT(C_RAISE, C_HOT))
@@ -942,7 +942,7 @@ static void status(void) {
     ksnprintf(v, 24, "VIOLYX %s", VERSION);
     if (cfg_scheme == SCHEME_RED)
         bar_text(W - (int)strlen(v) - 1, H - 1, A_BAR, v);
-    else if (cfg_scheme >= 3) /* Yellow, Blue, Green: the same violet as in Default */
+    else if (cfg_scheme >= 4) /* Blue, Green: the same violet as in Default */
         for (int i = 0; v[i]; i++)
             put8(W - (int)strlen(v) - 1 + i, H - 1, (u8)v[i], 171, C_RAISE);
     else
@@ -1462,25 +1462,26 @@ static const struct {
       {0xE8, 0xE8, 0xE8},
       {0x00, 0x00, 0x00},
       {0x00, 0x00, 0x00}}},
-    /* Yellow, Blue and Red: windows and bars in one colour */
+    /* Yellow works like Dark: black windows, yellow text, frames and shadows, yellow bars */
     {"Gelb",
      "Yellow",
-     {{0xFF, 0xF4, 0xB0},  /* VOID: input fields */
+     {{0x00, 0x00, 0x00},  /* VOID: input fields */
       {0x30, 0x30, 0x30},  /* DESK */
-      {0xFF, 0xD7, 0x00},  /* PANEL: windows, yellow */
-      {0xFF, 0xD7, 0x00},  /* RAISE: bars, menus, dialogs */
-      {0xE0, 0xA0, 0x00},  /* SEL */
+      {0x00, 0x00, 0x00},  /* PANEL: windows, black */
+      {0x00, 0x00, 0x00},  /* RAISE: menus, dialogs */
+      {0x6E, 0x5A, 0x00},  /* SEL: the selection, dark gold */
       {0x8A, 0x74, 0x00},  /* DIM: frame of inactive windows */
-      {0x5A, 0x4A, 0x00},  /* MID */
-      {0xFF, 0xD7, 0x00},  /* SOFT */
-      {0x00, 0x00, 0x00},  /* SHADOW */
-      {0x00, 0x40, 0xE0},  /* VIOLET */
-      {0x00, 0x00, 0x00},  /* NEON: frames, black */
-      {0x00, 0x00, 0x00},  /* LAV: text, black */
-      {0x00, 0x40, 0xE0},  /* HOT: key letters, blue */
+      {0xB0, 0x96, 0x00},  /* MID */
+      {0xFF, 0xD7, 0x00},  /* SOFT: the bars, yellow */
+      {0xFF, 0xD7, 0x00},  /* SHADOW: yellow */
+      {0x7A, 0x3C, 0xD8},  /* VIOLET: the version in the bar */
+      {0xFF, 0xD7, 0x00},  /* NEON: frames, yellow */
+      {0xFF, 0xD7, 0x00},  /* LAV: text, yellow */
+      {0x2E, 0x6B, 0xFF},  /* HOT: key letters, blue */
       {0x18, 0x18, 0x18},  /* WALL */
-      {0x00, 0x00, 0x00},  /* ORCH */
-      {0x00, 0x00, 0x00}}}, /* GLOW */
+      {0xFF, 0xD7, 0x00},  /* ORCH */
+      {0xFF, 0xD7, 0x00}}}, /* GLOW */
+    /* Blue, Red and Green: windows and bars in one colour */
     {"Blau",
      "Blue",
      {{0x00, 0x1E, 0x5A},
@@ -1551,7 +1552,7 @@ const char *scheme_name(int i) {
 }
 void scheme_set(int i) {
     cfg_scheme = i;
-    bw_scheme = i == 1 || i == 2;
+    bw_scheme = i >= 1 && i <= 3;
     memcpy(pal, pal0, sizeof pal);
     wall_set(cfg_wall);
 }
@@ -1689,7 +1690,7 @@ int dlg_savechoice(void) {
     }
 }
 void ui_init(void) {
-    bw_scheme = cfg_scheme == 1 || cfg_scheme == 2;
+    bw_scheme = cfg_scheme >= 1 && cfg_scheme <= 3;
     memcpy(pal, pal0, sizeof pal);
     wall_set(cfg_wall);
     wall_photo_load();
