@@ -93,6 +93,7 @@ static u32 fbw, fbh, fbp, fbb, fbr, fbg, fbl;
 static int sc = 1, ox, oy, force = 1, pcx = -1, pcy = -1;
 static u32 col[256], colv[16]; /* colv: the violet colours 0-15 for programs and pictures */
 static u32 coll[16];           /* colv with the colours of the logo, cells with bit 25 */
+static u32 colk;               /* key letters and version in the bars of the Red scheme */
 /* The logo: five rows from pink to deep violet, and its shadow. They take the places of colours
  * the logo pictures do not use otherwise (see os.h, L_ROW1 ...). */
 static const u8 logo_rgb[6][4] = {{L_ROW1, 0xFB, 0x00, 0xBB}, {L_ROW2, 0xEB, 0x00, 0xB3},
@@ -113,6 +114,7 @@ static inline void px(u8 *d, u32 c) {
  * background picture. */
 #define GN 32
 #define HALF_CH 0x04000000u /* upper half in the shadow colour, see shadow() */
+#define BAR_KEY 0x08000000u /* text in the accent of the bars (colk), see bar_put() */
 #define HALF_PX 0x00000002u
 static struct {
     u8 id;
@@ -201,14 +203,14 @@ static void cell(int x, int y, u32 v, int ul) {
     /* bit 24: fixed violet colours, bit 25: those of the logo */
     const u32 *lo = (v >> 25) & 1 ? coll : (v >> 24) & 1 ? colv : col;
     u8 fi = (v >> 8) & 255, bi = (v >> 16) & 255;
-    u32 fg = fi < 16 ? lo[fi] : col[fi], bg = bi < 16 ? lo[bi] : col[bi];
+    u32 fg = v & BAR_KEY ? colk : fi < 16 ? lo[fi] : col[fi], bg = bi < 16 ? lo[bi] : col[bi];
     u32 sfg = col[cfg_scheme ? C_SHADOW : A_SHD & 15], sbg = col[A_SHD >> 4];
     for (int r = 0; r < 16; r++) {
         u8 bits = (ul && r >= 14) ? 0xFF : g[r];
         if ((v & HALF_CH) && r == 0) {
             fg = sfg, bg = sbg;
         } else if ((v & HALF_CH) && r == 8) {
-            fg = fi < 16 ? lo[fi] : col[fi];
+            fg = v & BAR_KEY ? colk : fi < 16 ? lo[fi] : col[fi];
             bg = bi < 16 ? lo[bi] : col[bi];
         }
         for (int s = 0; s < sc; s++) {
@@ -886,6 +888,18 @@ static void prog_pick(int i) {
         w->app->key(w, k);
     }
 }
+/* Key letters and the version in the bars. On the bright red of the Red scheme the violet of
+ * the other schemes is hard to read, there they take a deep violet (colk). */
+#define SCHEME_RED 5
+static void bar_put(int x, int y, u8 c, u8 a) {
+    put(x, y, c, a);
+    if (cfg_scheme == SCHEME_RED && x >= 0 && y >= 0 && x < W && y < H)
+        sb[y][x] |= BAR_KEY;
+}
+static void bar_text(int x, int y, u8 a, const char *s) {
+    while (*s)
+        bar_put(x++, y, (u8)u8dec(&s), a);
+}
 static void bar(int open) {
     fill(0, 0, W, 1, ' ', A_BAR);
     for (int i = 0; i < NM; i++) {
@@ -894,7 +908,10 @@ static void bar(int open) {
         const char *t = mname(i);
         put(x - 1, 0, ' ', n);
         text(x, 0, n, t);
-        put(x, 0, t[0], k);
+        if (i == open)
+            put(x, 0, t[0], k);
+        else
+            bar_put(x, 0, t[0], k);
         put(x + strlen(t), 0, ' ', n);
     }
     rtc_t r;
@@ -911,7 +928,7 @@ static void status(void) {
                                  {"F10", "Menü", "Menu"},    {"Esc", "Zu", "Close"}};
     int x = 1;
     for (unsigned i = 0; i < 6; i++) {
-        text(x, H - 1, A_BARK, k[i][0]);
+        bar_text(x, H - 1, A_BARK, k[i][0]);
         x += strlen(k[i][0]) + 1;
         const char *t = k[i][cfg_lang ? 2 : 1];
         text(x, H - 1, A_BAR, t);
@@ -923,7 +940,9 @@ static void status(void) {
     }
     char v[24];
     ksnprintf(v, 24, "VIOLYX %s", VERSION);
-    if (cfg_scheme >= 3) /* Yellow, Blue, Red, Green: the same violet as in Default */
+    if (cfg_scheme == SCHEME_RED)
+        bar_text(W - (int)strlen(v) - 1, H - 1, A_BAR, v);
+    else if (cfg_scheme >= 3) /* Yellow, Blue, Green: the same violet as in Default */
         for (int i = 0; v[i]; i++)
             put8(W - (int)strlen(v) - 1 + i, H - 1, (u8)v[i], 171, C_RAISE);
     else
@@ -932,7 +951,7 @@ static void status(void) {
         text(W - (int)strlen(v) - 7, H - 1, AT(C_HOT, C_VOID), " REC ");
     if (ticks < shot_until) { /* a screenshot was saved */
         fill(0, H - 1, W - (int)strlen(v) - 2, 1, ' ', A_BAR);
-        text(1, H - 1, A_BARK, shot_note);
+        bar_text(1, H - 1, A_BARK, shot_note);
     }
 }
 /* Screens that are not windows (the programs overview) register how they draw themselves, so a
@@ -1553,6 +1572,8 @@ static void pal_set(int level) {
         u32 r = q[1] * level / 16, g = q[2] * level / 16, b = q[3] * level / 16;
         coll[q[0]] = (r << fbr) | (g << fbg) | (b << fbl);
     }
+    colk = ((u32)(0x3C * level / 16) << fbr) | ((u32)(0x00 * level / 16) << fbg) |
+           ((u32)(0x70 * level / 16) << fbl); /* deep violet */
     static const u8 L[6] = {0, 95, 135, 175, 215, 255};
     for (int i = 16; i < 256; i++) {
         u32 r, g, b;

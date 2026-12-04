@@ -4,7 +4,7 @@
   vupsign.py keygen KEYFILE              new key: the secret one into KEYFILE (keep it safe, never
                                          publish it), the public one into system/update_key.h
   vupsign.py pack KEYFILE OUTDIR [NOTES] signs build/violyx.elf (and build/install.bin) as
-                                         OUTDIR/violyx-VERSION.vup and writes OUTDIR/update.txt
+                                         OUTDIR/Violyx_vVERSION.vup and writes OUTDIR/update.txt
   vupsign.py check FILE                  checks the signature of a .vup or update.txt
 
 NOTES is the release notes file: its "What's new" part is shown before updating.
@@ -164,7 +164,7 @@ def pack(keyfile, outdir, notes=None):
     body = h.encode() + b"".join(data)
     vup = body + sign(d, body)
     os.makedirs(outdir, exist_ok=True)
-    name = "violyx-%s.vup" % ver
+    name = "Violyx_v%s.vup" % ver
     open(os.path.join(outdir, name), "wb").write(vup)
     m = "violyx-update 1\nversion %s\nfile %s\nsize %d\nsha256 %s\nnotes\n" % (
         ver, name, len(vup), hashlib.sha256(vup).hexdigest())

@@ -121,6 +121,50 @@ long snd_stream(const short *src, u32 n) {
     }
     return n;
 }
+/* ---------- The startup sound ----------
+ * Played through the music stream: snd_tick fills the stream from the sound in the kernel, a
+ * little ahead, until it is done. A program that uses the stream stops it (snd_intro_stop). */
+static const short *intro_p;
+static u32 intro_n;
+static volatile int intro_on;
+int snd_intro(const short *p, u32 frames) {
+    if (!kind || !frames)
+        return -1;
+    if (snd_stream(0, 0) < 0 || s_used()) /* the stream is in use by a program: no sound */
+        return -1;
+    u64 f;
+    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
+    snd_stream_pause(0);
+    snd_stream_gain(256, 256);
+    intro_p = p;
+    intro_n = frames;
+    intro_on = 1;
+    if (f & 0x200)
+        __asm__ volatile("sti");
+    return 0;
+}
+void snd_intro_stop(void) {
+    if (!intro_on)
+        return;
+    u64 f;
+    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
+    intro_on = 0;
+    sh = st; /* what is still waiting is dropped */
+    if (f & 0x200)
+        __asm__ volatile("sti");
+}
+static void intro_feed(void) {
+    u32 room = SF - 1 - s_used(), n = intro_n < room ? intro_n : room;
+    for (u32 i = 0; i < n; i++) {
+        sf[st * 2] = intro_p[i * 2];
+        sf[st * 2 + 1] = intro_p[i * 2 + 1];
+        st = (st + 1) % SF;
+    }
+    intro_p += n * 2;
+    intro_n -= n;
+    if (!intro_n)
+        intro_on = 0;
+}
 void snd_stream_flush(void) {
     u64 f;
     __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
@@ -815,6 +859,8 @@ void snd_tick(void) {
 static void snd_tick_(void) {
     if (rrun)
         rec_tick();
+    if (intro_on && sf)
+        intro_feed();
     if (!kind || ad < 0)
         return;
     D = &dv[ad];

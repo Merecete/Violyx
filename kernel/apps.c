@@ -207,11 +207,11 @@ static void se_draw(win_t *w) {
     win_title(w, TR("Einstellungen", "Settings"));
     static const char *lbd[] = {"Tag",      "Monat",       "Jahr",       "Stunde",
                                 "Minute",   "Hintergrund", "Farbschema", "Sprache",
-                                "Tastatur", "Lautstärke",  "Ausgabe",    "Bildschirmschoner",
-                                "Wartezeit"},
+                                "Tastatur", "Lautstärke",  "Ausgabe",    "Startklang",
+                                "Bildschirmschoner", "Wartezeit"},
                       *lbe[] = {"Day",        "Month",         "Year",     "Hour",     "Minute",
                                 "Background", "Colour scheme", "Language", "Keyboard", "Volume",
-                                "Output",     "Screen saver",  "Wait"};
+                                "Output",     "Startup sound", "Screen saver",  "Wait"};
     const char **lb = cfg_lang ? lbe : lbd;
     int v[] = {s->t.day, s->t.mon, s->t.year, s->t.h, s->t.m};
     cfill(w, T);
@@ -220,12 +220,17 @@ static void se_draw(win_t *w) {
     char pn[40]; /* a picture from the image viewer */
     if (wall_photo_name())
         ksnprintf(pn, 30, "%s %s", TR("Bild", "Picture"), wall_photo_name());
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < 14; i++) {
         int y = i < 5 ? i + 1 : i + 3;
         char b[50];
-        if (i == 11)
+        if (i == 12)
             ksnprintf(b, 50, "%17s  < %s >", lb[i], saver_name(cfg_saver));
-        else if (i == 12)
+        else if (i == 11) {
+            if (snd_ok())
+                ksnprintf(b, 50, "%17s  < %s >", lb[i], cfg_intro ? TR("An", "On") : TR("Aus", "Off"));
+            else
+                ksnprintf(b, 50, "%17s  -", lb[i]);
+        } else if (i == 13)
             ksnprintf(b, 50, "%17s  < %d min >", lb[i], saver_min[cfg_swait]);
         else if (i == 10) {
             static const char *od[] = {"Automatisch", "Lautsprecher", "HDMI"},
@@ -253,18 +258,19 @@ static void se_draw(win_t *w) {
                 cput(w, x, y, ' ', SEL);
         ctext(w, 2, y, sel ? SEL : T, b);
     }
-    ctext(w, 2, 17, s->msg ? AT(C_PANEL, C_HOT) : DIM,
+    ctext(w, 2, 18, s->msg ? AT(C_PANEL, C_HOT) : DIM,
           s->msg                      ? s->msg
           : s->dirty                  ? TR("Enter übernimmt die Uhrzeit", "Enter applies the time")
-          : s->sel == 11 && cfg_saver ? TR("Enter zeigt eine Vorschau", "Enter shows a preview")
+          : s->sel == 12 && cfg_saver ? TR("Enter zeigt eine Vorschau", "Enter shows a preview")
+          : s->sel == 11 && snd_ok()  ? TR("Enter spielt den Startklang", "Enter plays the startup sound")
                                       : TR("Pfeile wählen und ändern", "Arrows select and change"));
 }
 static void se_key(win_t *w, key_t k) {
     set_t *s = w->st;
     if (k.key == K_UP)
-        s->sel = (s->sel + 12) % 13;
+        s->sel = (s->sel + 13) % 14;
     else if (k.key == K_DOWN)
-        s->sel = (s->sel + 1) % 13;
+        s->sel = (s->sel + 1) % 14;
     else if (k.key == K_LEFT || k.key == K_RIGHT) {
         int d = k.key == K_RIGHT ? 1 : -1;
         s->msg = 0;
@@ -286,9 +292,15 @@ static void se_key(win_t *w, key_t k) {
                 cfg_lang = !cfg_lang;
             else if (s->sel == 8)
                 cfg_kbd = !cfg_kbd;
-            else if (s->sel == 11)
-                saver_cycle(d);
             else if (s->sel == 12)
+                saver_cycle(d);
+            else if (s->sel == 11) {
+                if (!snd_ok())
+                    return;
+                cfg_intro = !cfg_intro;
+                if (!cfg_intro)
+                    snd_intro_stop();
+            } else if (s->sel == 13)
                 cfg_swait = (cfg_swait + SWAITS + d) % SWAITS;
             else if (s->sel == 10) {
                 cfg_out = (cfg_out + 3 + d) % 3;
@@ -324,8 +336,14 @@ static void se_key(win_t *w, key_t k) {
         int m = mdays(t->mon, t->year);
         if (t->day > m)
             t->day = m;
-    } else if (k.key == K_ENTER && s->sel == 11 && cfg_saver) {
+    } else if (k.key == K_ENTER && s->sel == 12 && cfg_saver) {
         saver_run(cfg_saver); /* preview */
+    } else if (k.key == K_ENTER && s->sel == 11 && snd_ok()) {
+        snd_intro_stop(); /* plays it from the start, even when it is switched off */
+        int on = cfg_intro;
+        cfg_intro = 1;
+        intro_play();
+        cfg_intro = on;
     } else if (k.key == K_ENTER && s->dirty) {
         rtc_set(&s->t);
         s->dirty = 0;
@@ -341,7 +359,7 @@ void app_settings(void) {
         return;
     memset(s, 0, sizeof *s);
     rtc_read(&s->t);
-    if (!win_open(TR("Einstellungen", "Settings"), 18, 2, 46, 20, &se_app, s))
+    if (!win_open(TR("Einstellungen", "Settings"), 18, 2, 46, 21, &se_app, s))
         kfree(s);
 }
 /* ---------- Programs overview ---------- */

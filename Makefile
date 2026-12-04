@@ -12,7 +12,7 @@ MBSRC   = $(wildcard $(MB)/library/*.c)
 MBOBJ   = $(patsubst $(MB)/library/%.c,build/mb/%.o,$(MBSRC))
 CACERTS ?= third_party/cacert/cacert.pem
 INC     = -Ikernel/lwip_port -Ikernel/libc -I$(LW)/include -I$(MB)/include -Ikernel/mbed_port -DMBEDTLS_CONFIG_FILE='"violyx_tls_config.h"'
-OBJ     = build/entry.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/shot.o build/rec.o build/usb2.o build/update.o $(LWOBJ)
+OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/shot.o build/rec.o build/usb2.o build/update.o $(LWOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
 build/font.h: tools/mkfont.py
 	@mkdir -p build
@@ -194,6 +194,9 @@ build/lw/%.o: $(LW)/%.c kernel/lwip_port/lwipopts.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -w $(INC) -c $< -o $@
 build/entry.o: kernel/entry.asm
+	@mkdir -p build
+	nasm -f elf64 $< -o $@
+build/intro.o: kernel/intro.asm system/sounds/intro.raw
 	@mkdir -p build
 	nasm -f elf64 $< -o $@
 build/violyx.elf: $(OBJ) kernel/link.ld

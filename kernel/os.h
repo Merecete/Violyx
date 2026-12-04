@@ -299,6 +299,10 @@ void snd_probe(const pci_t *);
 void snd_tick(void);
 void snd_tone(int freq, int ms, int vol, int wave, int delay);
 long snd_stream(const short *, u32);
+int snd_intro(const short *, u32 frames); /* the startup sound; 0 = it plays */
+void snd_intro_stop(void);
+void intro_play(void); /* the startup sound of Violyx, if it is switched on */
+extern int cfg_intro;
 void snd_stream_flush(void);
 u64 snd_stream_pos(void);
 void snd_stream_gain(int, int);

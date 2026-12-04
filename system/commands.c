@@ -742,18 +742,61 @@ static void sh_complete(sh_t *s) {
 #define CO_T AT(C_PANEL, C_LAV)  /* output */
 #define CO_P AT(C_PANEL, C_NEON) /* prompt */
 #define CO_I AT(C_PANEL, C_GLOW) /* what is typed */
+/* Splits a line into rows of at most W characters, at a space where it can: returns the number
+ * of rows, o[] gets the byte where each row starts (at most 8 rows) */
+static int sh_wrap(const char *t, int ww, int *o) {
+    int n = 0, len = (int)strlen(t), p = 0;
+    if (ww < 8)
+        ww = 8;
+    do {
+        o[n++] = p;
+        int c = 0, q = p, sp = -1;
+        while (q < len && c < ww) { /* ww characters (UTF-8: continuation bytes do not count) */
+            if (t[q] == ' ')
+                sp = q;
+            q++;
+            while (q < len && ((unsigned char)t[q] & 0xC0) == 0x80)
+                q++;
+            c++;
+        }
+        if (q < len && t[q] != ' ' && sp > p) /* break after the last space */
+            q = sp + 1;
+        while (q < len && t[q] == ' ') /* no row starts with spaces */
+            q++;
+        p = q;
+    } while (p < len && n < 8);
+    o[n] = len;
+    return n;
+}
 static void sh_draw(win_t *w) {
     win_title(w, TR("Konsole", "Console"));
     sh_t *s = w->st;
     cfill(w, CO_T);
-    int h = ch(w) - 1, st = s->n - h - s->top;
-    if (st < 0)
-        st = 0;
-    for (int i = 0; i < h && st + i < s->n; i++)
-        ctext(w, 0, i, CO_T, s->l[st + i]);
-    int y = s->n - st;
-    if (y > h)
-        y = h;
+    int h = ch(w) - 1, ww = cw(w), end = s->n - s->top;
+    if (end < 0)
+        end = 0;
+    /* from the end backwards: which lines fit, wrapped to the width of the window */
+    int first = end, rows = 0;
+    while (first > 0) {
+        int o[9], r = sh_wrap(s->l[first - 1], ww, o);
+        if (rows + r > h)
+            break;
+        rows += r;
+        first--;
+    }
+    int y = 0;
+    for (int i = first; i < end; i++) {
+        int o[9], r = sh_wrap(s->l[i], ww, o);
+        for (int k = 0; k < r; k++, y++) {
+            char b[SW * 4 + 1];
+            int m = o[k + 1] - o[k];
+            memcpy(b, s->l[i] + o[k], (u64)m);
+            while (m > 0 && b[m - 1] == ' ')
+                m--;
+            b[m] = 0;
+            ctext(w, 0, y, CO_T, b);
+        }
+    }
     char pr[40];
     int cl = strlen(s->cwd);
     ksnprintf(pr, 40, "%s> ", cl > 24 ? s->cwd + cl - 24 : s->cwd);
@@ -824,8 +867,10 @@ void app_shell(void) {
     strlcpy_(s->cwd, fsx_home(), VFS_PATH);
     if (!fsx_quiet(s->cwd))
         strlcpy_(s->cwd, "/drives", VFS_PATH);
-    sh_put(s, TR("Violyx Konsole. Tippe: hilfe   (Tab ergänzt, Pfeil hoch holt Früheres)",
-                 "Violyx console. Type: help   (Tab completes, Up arrow recalls)"));
+    sh_put(s, TR("Violyx " VERSION " - Konsole", "Violyx " VERSION " - Console"));
+    sh_put(s, "(c) 2026 Merecete");
+    sh_put(s, TR("Tippe hilfe zum Auflisten der Befehle", "Type help for a list of commands"));
+    sh_put(s, "");
     win_t *mw = win_open(TR("Konsole", "Console"), 8, 4, 64, 15, &sh_app, s);
     win_menu(mw, TR("Konsole", "Console"), "*Info");
     if (!mw)

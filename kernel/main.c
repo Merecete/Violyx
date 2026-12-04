@@ -299,7 +299,14 @@ typedef struct {
     int seen; /* 1: the keyboard help was shown once, at the very first start */
     int grow; /* 1: growing the data area of the stick was offered once */
     char spkg[24]; /* the installed screen saver (saver = SAVERS + 1) */
+    int intro;     /* startup sound: 0 on (also in settings of older versions), 2 off */
 } cfg_t;
+int cfg_intro = 1;
+extern const char intro_pcm[], intro_pcm_end[];
+void intro_play(void) {
+    if (cfg_intro && cfg_vol > 0)
+        snd_intro((const short *)intro_pcm, (u32)((intro_pcm_end - intro_pcm) / 4));
+}
 static int cfg_seen, cfg_grow;
 #define CFG_NAME "/system/config"
 static u32 to_secs(const rtc_t *t) {
@@ -370,7 +377,8 @@ void rtc_set(const rtc_t *t) {
 }
 int cfg_save(void) {
     cfg_t c = {0x32464356,  time_off,    cfg_wall,       cfg_lang,      cfg_kbd,
-               cfg_vol + 1, cfg_out + 1, scheme_id(cfg_scheme) + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0}};
+               cfg_vol + 1, cfg_out + 1, scheme_id(cfg_scheme) + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0},
+               cfg_intro ? 0 : 2};
     strlcpy_(c.spkg, cfg_saver_pkg, 24);
     return fs_ok() ? vfs_write(CFG_NAME, &c, sizeof c, fs_now()) : -1;
 }
@@ -401,6 +409,7 @@ void cfg_load(void) {
         cfg_kbd = c.kbd == 1;
         cfg_seen = c.seen == 1;
         cfg_grow = c.grow == 1;
+        cfg_intro = c.intro != 2;
     }
 }
 /* Orderly end before restart or power off: a message, the sound fades out, every drive empties
@@ -595,5 +604,6 @@ void kmain(void) {
         cfg_seen = 1;
         cfg_save();
     }
+    intro_play(); /* the desktop is there: the startup sound */
     ui_run();
 }

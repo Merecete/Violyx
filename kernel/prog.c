@@ -910,6 +910,7 @@ void proc_syscall(regs *r) {
         case 22:
             if (!p->w)
                 break;
+            snd_intro_stop(); /* a program plays: the startup sound makes room */
             if (!a) {
                 v = snd_stream(0, 0);
                 break;
@@ -923,6 +924,7 @@ void proc_syscall(regs *r) {
         case 23:
             if (!p->w)
                 break;
+            snd_intro_stop();
             v = 0;
             switch (a) {
                 case 0:
