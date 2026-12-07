@@ -185,6 +185,17 @@ void snd_stream_gain(int l, int r) {
 void snd_stream_pause(int p) {
     spause = p;
 }
+/* Music and tones together can go past the loudest value. Instead of cutting the wave off (it
+ * crackles), the loudest part is pressed together gently: up to 24000 nothing changes, above it
+ * the curve bends towards 32000 and never reaches it. */
+static inline int soft(int x) {
+    int a = x < 0 ? -x : x;
+    if (a <= 24000)
+        return x;
+    a -= 24000;
+    a = 24000 + a * 8000 / (a + 8000);
+    return x < 0 ? -a : a;
+}
 static void mix(u32 from, u32 n) {
     short *d = ring + from * 2;
     int act = 0;
@@ -223,16 +234,8 @@ static void mix(u32 from, u32 n) {
         }
         if (fading && fgain && !(i & 31))
             fgain--;
-        l = l * g / 10 * fgain / 256;
-        r = r * g / 10 * fgain / 256;
-        if (l > 32000)
-            l = 32000;
-        if (l < -32000)
-            l = -32000;
-        if (r > 32000)
-            r = 32000;
-        if (r < -32000)
-            r = -32000;
+        l = soft(l * g / 10 * fgain / 256);
+        r = soft(r * g / 10 * fgain / 256);
         d[i * 2] = (short)l;
         d[i * 2 + 1] = (short)r;
     }

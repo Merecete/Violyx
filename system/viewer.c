@@ -146,7 +146,7 @@ static void vw_draw(win_t *w) {
     else
         b[0] = 0;
     ctext(w, 0, rows, AT(C_RAISE, C_LAV), b);
-    const char *h = TR("\x1B\x1A Bild  F Anpassen ", "\x1B\x1A Image  F Fit ");
+    const char *h = TR("F Anpassen ", "F Fit ");
     int l = 0;
     for (const char *p = h; *p; p++)
         if ((*p & 0xC0) != 0x80)
@@ -168,40 +168,6 @@ static void vw_frame(win_t *w) {
     }
     if (ticks - v->seen >= 25)
         decode(v, c, r);
-}
-static void step(win_t *w, int d) {
-    view_t *v = w->st;
-    char dir[VFS_PATH];
-    strlcpy_(dir, v->path, VFS_PATH);
-    char *s = strrchr(dir, '/');
-    if (!s)
-        return;
-    if (s == dir)
-        s[1] = 0;
-    else
-        *s = 0;
-    fs_item *it = 0;
-    int n = fs_load(dir, &it);
-    if (n <= 0) {
-        kfree(it);
-        return;
-    }
-    const char *me = base(v->path);
-    int at = -1;
-    for (int i = 0; i < n; i++)
-        if (!strcmp(it[i].name, me))
-            at = i;
-    for (int k = 1; k < n; k++) {
-        int i = ((at < 0 ? 0 : at) + d * k + n * k) % n;
-        if (!it[i].dir && view_is_image(it[i].name)) {
-            char p[VFS_PATH];
-            ksnprintf(p, VFS_PATH, "%s/%s", strcmp(dir, "/") ? dir : "", it[i].name);
-            if (!load(v, p))
-                decode(v, cw(w), ch(w) - 1);
-            break;
-        }
-    }
-    kfree(it);
 }
 /* The picture as background: decoded once more for the whole screen, filling it */
 static void as_wall(view_t *v) {
@@ -243,17 +209,13 @@ static void as_wall(view_t *v) {
 }
 static void vw_key(win_t *w, key_t k) {
     view_t *v = w->st;
-    if (k.key == K_MENU + 1 || k.key == K_LEFT || k.key == K_PGUP)
-        step(w, -1);
-    else if (k.key == K_MENU + 2 || k.key == K_RIGHT || k.key == K_PGDN || k.key == ' ')
-        step(w, 1);
-    else if (k.key == K_MENU + 3 || k.key == 'f' || k.key == 'F') {
+    if (k.key == K_MENU + 1 || k.key == 'f' || k.key == 'F') {
         v->fit = !v->fit;
         decode(v, cw(w), ch(w) - 1);
-    } else if (k.key == K_MENU + 4 || k.key == K_ENTER) {
+    } else if (k.key == K_MENU + 2 || k.key == K_ENTER) {
         win_zoom(w);
         decode(v, cw(w), ch(w) - 1);
-    } else if (k.key == K_MENU + 5 || k.key == 'h' || k.key == 'H' || k.key == 'b' ||
+    } else if (k.key == K_MENU + 3 || k.key == 'h' || k.key == 'H' || k.key == 'b' ||
                k.key == 'B')
         as_wall(v);
 }
@@ -294,10 +256,8 @@ static void app_view_(const char *path) {
     v->dc = v->lc = cw(w);
     v->dr = v->lr = ch(w) - 1;
     win_menu(w, TR("Bildbetrachter", "Image viewer"),
-             TR("*Info|Vorheriges Bild (Links)|Nächstes Bild (Rechts)|Anpassen an/aus (F)|"
-                "Vollbild (Enter)|Als Hintergrund (H)",
-                "*Info|Previous image (Left)|Next image (Right)|Fit on/off (F)|"
-                "Full window (Enter)|Use as background (B)"));
+             TR("*Info|Anpassen an/aus (F)|Vollbild (Enter)|Als Hintergrund (H)",
+                "*Info|Fit on/off (F)|Full window (Enter)|Use as background (B)"));
 }
 void prog_main(void) {
     static char a[VFS_PATH];

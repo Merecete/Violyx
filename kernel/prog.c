@@ -924,7 +924,8 @@ void proc_syscall(regs *r) {
         case 23:
             if (!p->w)
                 break;
-            snd_intro_stop();
+            if (a == 0 || a == 6 || a == 7) /* flush, volume, pause: the program plays */
+                snd_intro_stop();
             v = 0;
             switch (a) {
                 case 0:
