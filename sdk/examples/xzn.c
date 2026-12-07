@@ -976,9 +976,11 @@ static void next_track(int dir, int auto_) {
 }
 static void pump(void) {
     static short o[BLOCK * 2];
-    for (int k = 0; k < 8 && playing; k++) {
+    /* Up to 1.5 seconds ahead, filled up completely on every turn: while a game keeps the
+     * system busy, XZN gets its turn less often and then has to catch up at once */
+    for (int k = 0; k < 96 && playing; k++) {
         long inflight = written - au_pos();
-        if (inflight > 48000 || au_free() < BLOCK)
+        if (inflight > 72000 || au_free() < BLOCK)
             break;
         int n = produce(o, BLOCK);
         if (n > 0) {

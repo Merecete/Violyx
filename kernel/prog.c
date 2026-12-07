@@ -910,29 +910,26 @@ void proc_syscall(regs *r) {
         case 22:
             if (!p->w)
                 break;
-            snd_intro_stop(); /* a program plays: the startup sound makes room */
-            if (!a) {
-                v = snd_stream(0, 0);
+            if (!a) { /* every program plays on a channel of its own */
+                v = snd_stream(p, 0, 0);
                 break;
             }
             if (b > 65536 || !uok(p, a, b * 4, 0)) {
                 v = VE_INVAL;
                 break;
             }
-            v = snd_stream((const short *)a, (u32)b);
+            v = snd_stream(p, (const short *)a, (u32)b);
             break;
         case 23:
             if (!p->w)
                 break;
-            if (a == 0 || a == 6 || a == 7) /* flush, volume, pause: the program plays */
-                snd_intro_stop();
             v = 0;
             switch (a) {
                 case 0:
-                    snd_stream_flush();
+                    snd_stream_flush(p);
                     break;
                 case 1:
-                    v = (long)snd_stream_pos();
+                    v = (long)snd_stream_pos(p);
                     break;
                 case 2:
                     for (int i = 0; i < NBG; i++)
@@ -962,10 +959,10 @@ void proc_syscall(regs *r) {
                     win_zoom(p->w);
                     break;
                 case 6:
-                    snd_stream_gain((int)b, (int)c);
+                    snd_stream_gain(p, (int)b, (int)c);
                     break;
                 case 7:
-                    snd_stream_pause((int)b);
+                    snd_stream_pause(p, (int)b);
                     break;
                 default:
                     v = win_control(p, a, b, c);
@@ -1315,10 +1312,8 @@ static void pw_free(win_t *w) {
     rec_close(p); /* a recording ends with its program */
     if (p->bi >= 0 && single_p[p->bi] == p)
         single_p[p->bi] = 0;
+    snd_stream_close(p); /* its sound ends with it, the channel is free again */
     if (p->bg) {
-        snd_stream_flush();
-        snd_stream_pause(0);
-        snd_stream_gain(256, 256);
         for (int i = 0; i < NBG; i++)
             if (bgp[i] == p)
                 bgp[i] = 0;

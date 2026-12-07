@@ -91,99 +91,171 @@ static int sample(voice *v) {
     return (int)(((long)s * v->vol / 9000 * e) >> 8);
 }
 static void mix(u32, u32);
-/* Music stream of a program: stereo, 48 kHz. Volume and pause act here, so they take effect at
- * once. */
-#define SF 131072
-static short *sf;
-static u32 sh, st;
-static int sgl = 256, sgr = 256, spause;
-static u64 sdone;
-static inline u32 s_used(void) {
-    return (st + SF - sh) % SF;
+/* Music streams: every program that plays music or sound data (XZN, games from the SDK) gets a
+ * channel of its own, the startup sound too. The mixer adds all channels and the tones, so they
+ * play at the same time and no program can disturb the sound of another one. Stereo, 48 kHz.
+ * Volume and pause act here, so they take effect at once. */
+#define SF  131072
+#define NCH 6
+typedef struct {
+    short *b;
+    volatile u32 h, t;
+    int gl, gr, pause;
+    u64 done;       /* frames played since the channel was given to its owner */
+    const void *own;
+    u64 last;       /* ticks of the last write: the owner is playing */
+    int empty;
+} chan;
+static chan chn[NCH];
+/* Measurements for the sound report (Console: sound), since the last report: how often a stream
+ * ran empty while its program was playing, how long it stayed silent, how late the timer came
+ * and how often it was so late that the sound chip played old data again. */
+static u32 m_under, m_under_fr, m_late, m_maxgap, m_written;
+static inline u32 c_used(const chan *c) {
+    return (c->t + SF - c->h) % SF;
 }
-long snd_stream(const short *src, u32 n) {
+static inline void irq_off(u64 *f) {
+    __asm__ volatile("pushfq; pop %0; cli" : "=r"(*f));
+}
+static inline void irq_on(u64 f) {
+    if (f & 0x200)
+        __asm__ volatile("sti");
+}
+/* the channel of an owner; with make, a free one is given to it (0 when all are taken) */
+static chan *chan_of(const void *own, int make) {
+    for (int i = 0; i < NCH; i++)
+        if (chn[i].own == own)
+            return &chn[i];
+    if (!make)
+        return 0;
+    for (int i = 0; i < NCH; i++)
+        if (!chn[i].own) {
+            chan *c = &chn[i];
+            if (!c->b) {
+                c->b = kmalloc(SF * 4);
+                if (!c->b)
+                    return 0;
+            }
+            u64 f;
+            irq_off(&f);
+            c->h = c->t = 0;
+            c->gl = c->gr = 256;
+            c->pause = 0;
+            c->done = 0;
+            c->empty = 0;
+            c->last = 0;
+            c->own = own;
+            irq_on(f);
+            return c;
+        }
+    return 0;
+}
+long snd_stream(const void *own, const short *src, u32 n) {
     if (!kind)
         return -1;
-    if (!sf) {
-        sf = kmalloc(SF * 4);
-        if (!sf)
-            return -1;
-    }
-    u32 room = SF - 1 - s_used();
+    chan *c = chan_of(own, 1);
+    if (!c)
+        return -1;
+    u32 room = SF - 1 - c_used(c);
     if (!src)
         return room;
     if (n > room)
         n = room;
+    m_written += n;
+    c->last = ticks;
+    u32 t = c->t;
     for (u32 i = 0; i < n; i++) {
-        sf[st * 2] = src[i * 2];
-        sf[st * 2 + 1] = src[i * 2 + 1];
-        st = (st + 1) % SF;
+        c->b[t * 2] = src[i * 2];
+        c->b[t * 2 + 1] = src[i * 2 + 1];
+        t = (t + 1) % SF;
     }
+    c->t = t;
     return n;
 }
+/* the program has ended: its channel is free again (the buffer stays for the next one) */
+void snd_stream_close(const void *own) {
+    chan *c = chan_of(own, 0);
+    if (!c)
+        return;
+    u64 f;
+    irq_off(&f);
+    c->h = c->t;
+    c->own = 0;
+    irq_on(f);
+}
+void snd_stream_flush(const void *own) {
+    chan *c = chan_of(own, 0);
+    if (!c)
+        return;
+    u64 f;
+    irq_off(&f);
+    c->h = c->t;
+    irq_on(f);
+}
+u64 snd_stream_pos(const void *own) {
+    chan *c = chan_of(own, 0);
+    return c ? c->done : 0;
+}
+void snd_stream_gain(const void *own, int l, int r) {
+    chan *c = chan_of(own, 0);
+    if (c) {
+        c->gl = l;
+        c->gr = r;
+    }
+}
+void snd_stream_pause(const void *own, int p) {
+    chan *c = chan_of(own, 0);
+    if (c)
+        c->pause = p;
+}
 /* ---------- The startup sound ----------
- * Played through the music stream: snd_tick fills the stream from the sound in the kernel, a
- * little ahead, until it is done. A program that uses the stream stops it (snd_intro_stop). */
+ * Plays on a channel of its own: snd_tick fills it from the sound in the kernel, a little ahead,
+ * until it is done. Programs that play at the same time are simply heard together with it. */
 static const short *intro_p;
 static u32 intro_n;
 static volatile int intro_on;
+static const char intro_own[] = "intro";
 int snd_intro(const short *p, u32 frames) {
     if (!kind || !frames)
         return -1;
-    if (snd_stream(0, 0) < 0 || s_used()) /* the stream is in use by a program: no sound */
+    snd_intro_stop();
+    if (!chan_of(intro_own, 1))
         return -1;
     u64 f;
-    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
-    snd_stream_pause(0);
-    snd_stream_gain(256, 256);
+    irq_off(&f);
     intro_p = p;
     intro_n = frames;
     intro_on = 1;
-    if (f & 0x200)
-        __asm__ volatile("sti");
+    irq_on(f);
     return 0;
 }
 void snd_intro_stop(void) {
-    if (!intro_on)
-        return;
     u64 f;
-    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
+    irq_off(&f);
     intro_on = 0;
-    sh = st; /* what is still waiting is dropped */
-    if (f & 0x200)
-        __asm__ volatile("sti");
+    irq_on(f);
+    snd_stream_close(intro_own); /* what is still waiting is dropped */
 }
 static void intro_feed(void) {
-    u32 room = SF - 1 - s_used(), n = intro_n < room ? intro_n : room;
-    for (u32 i = 0; i < n; i++) {
-        sf[st * 2] = intro_p[i * 2];
-        sf[st * 2 + 1] = intro_p[i * 2 + 1];
-        st = (st + 1) % SF;
+    chan *c = chan_of(intro_own, 0);
+    if (!c) {
+        intro_on = 0;
+        return;
     }
+    u32 room = SF - 1 - c_used(c), n = intro_n < room ? intro_n : room, t = c->t;
+    for (u32 i = 0; i < n; i++) {
+        c->b[t * 2] = intro_p[i * 2];
+        c->b[t * 2 + 1] = intro_p[i * 2 + 1];
+        t = (t + 1) % SF;
+    }
+    c->t = t;
     intro_p += n * 2;
     intro_n -= n;
     if (!intro_n)
-        intro_on = 0;
-}
-void snd_stream_flush(void) {
-    u64 f;
-    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
-    sh = st;
-    if (f & 0x200)
-        __asm__ volatile("sti");
+        intro_on = 0; /* the channel is freed once it has played out, in mix() */
 }
 void snd_fade(void) {
     fading = 1;
-}
-u64 snd_stream_pos(void) {
-    return sdone;
-}
-void snd_stream_gain(int l, int r) {
-    sgl = l;
-    sgr = r;
-}
-void snd_stream_pause(int p) {
-    spause = p;
 }
 /* Music and tones together can go past the loudest value. Instead of cutting the wave off (it
  * crackles), the loudest part is pressed together gently: up to 24000 nothing changes, above it
@@ -201,7 +273,27 @@ static void mix(u32 from, u32 n) {
     int act = 0;
     for (int i = 0; i < VOICES; i++)
         act |= vo[i].left;
-    int str = sf && sh != st && !spause;
+    int str = 0;
+    for (int k = 0; k < NCH; k++) {
+        chan *c = &chn[k];
+        if (!c->own || c->pause)
+            continue;
+        u32 have = c_used(c);
+        if (have)
+            str = 1;
+        /* its program was playing just now (it wrote within half a second), but ran out */
+        if (c->own != intro_own && ticks - c->last < 50) {
+            if (have < n) {
+                if (!c->empty)
+                    m_under++;
+                c->empty = 1;
+                m_under_fr += n - have;
+            } else
+                c->empty = 0;
+        }
+    }
+    if (!intro_on && chan_of(intro_own, 0) && !c_used(chan_of(intro_own, 0)))
+        snd_stream_close(intro_own); /* the startup sound has played out */
     if ((!act && !str) || !fgain) {
         if (silent >= FRAMES)
             return;
@@ -226,12 +318,17 @@ static void mix(u32 from, u32 n) {
             v->left--;
         }
         int l = m, r = m;
-        if (str && sh != st) {
-            l += sf[sh * 2] * sgl / 256;
-            r += sf[sh * 2 + 1] * sgr / 256;
-            sh = (sh + 1) % SF;
-            sdone++;
-        }
+        if (str)
+            for (int k = 0; k < NCH; k++) {
+                chan *c = &chn[k];
+                u32 h = c->h;
+                if (!c->own || c->pause || h == c->t)
+                    continue;
+                l += c->b[h * 2] * c->gl / 256;
+                r += c->b[h * 2 + 1] * c->gr / 256;
+                c->h = (h + 1) % SF;
+                c->done++;
+            }
         if (fading && fgain && !(i & 31))
             fgain--;
         l = soft(l * g / 10 * fgain / 256);
@@ -722,7 +819,25 @@ int snd_has_hdmi(void) {
             return 1;
     return 0;
 }
+static void snd_measure(void (*cb)(const char *, void *), void *a) {
+    char l[80];
+    ksnprintf(l, 80, TR("Messung seit dem letzten Bericht:", "Measured since the last report:"));
+    cb(l, a);
+    ksnprintf(l, 80, TR("  Musik geliefert       %u ms", "  Music delivered       %u ms"),
+              m_written / (RATE / 1000));
+    cb(l, a);
+    ksnprintf(l, 80, TR("  Musik leergelaufen    %u mal, %u ms still",
+                        "  Music ran out         %u times, %u ms silent"),
+              m_under, m_under_fr / (RATE / 1000));
+    cb(l, a);
+    ksnprintf(l, 80, TR("  Mischer verspaetet    %u mal, laengste Luecke %u ms",
+                        "  Mixer too late        %u times, longest gap %u ms"),
+              m_late, m_maxgap / (RATE / 1000));
+    cb(l, a);
+    m_under = m_under_fr = m_late = m_maxgap = m_written = 0;
+}
 void snd_report(void (*cb)(const char *, void *), void *a) {
+    snd_measure(cb, a);
     char l[80];
     int any = 0;
     for (int i = 0; i < nd; i++)
@@ -862,7 +977,7 @@ void snd_tick(void) {
 static void snd_tick_(void) {
     if (rrun)
         rec_tick();
-    if (intro_on && sf)
+    if (intro_on)
         intro_feed();
     if (!kind || ad < 0)
         return;
@@ -882,7 +997,10 @@ static void snd_tick_(void) {
     if (n > FRAMES / 2) {
         wp = pos;
         n = LAT;
+        m_late++; /* the chip has already played past what was mixed: old sound again */
     }
+    if (n > m_maxgap)
+        m_maxgap = n;
     while (n) {
         u32 k = FRAMES - wp;
         if (k > n)

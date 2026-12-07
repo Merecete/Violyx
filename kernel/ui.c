@@ -1876,6 +1876,7 @@ void ui_run(void) {
             if (tw && tw->app->frame && ticks >= nf) {
                 nf = ticks + 4;
                 tw->app->frame(tw);
+                prog_bg(); /* music in the background first, before the (slow) drawing */
                 ui_render();
                 present();
             }
@@ -1897,6 +1898,7 @@ void ui_run(void) {
         }
         ui_keys_free = 0; /* menus and dialogs of the system: no program sees the keys */
         input = ticks;
+        prog_bg(); /* also while keys come quickly one after the other (a game held down) */
         if (k.key == K_REBOOT) {
             a_reboot();
             continue;
