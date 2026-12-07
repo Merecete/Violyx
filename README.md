@@ -18,7 +18,7 @@ used for the build tools.
 
 | | | |
 |---|---|---|
-| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-blue.png) |
+| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-green.png) |
 
 > Designed for exploration, not for security-critical tasks. Please do not enter passwords or use it for anything
 > sensitive.
@@ -54,7 +54,7 @@ used for the build tools.
 
 ## Try it
 
-Download `violyx_v0.4.0.iso` from the [Releases](../../releases) page.
+Download `violyx_v0.4.1.iso` from the [Releases](../../releases) page.
 
 **VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, and start it from
 the ISO. For internet, choose the network adapter *Intel PRO/1000 MT Desktop*. For sound, enable
