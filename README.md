@@ -63,7 +63,7 @@ the *Intel HD Audio* controller.
 **QEMU:**
 
 ```sh
-qemu-system-x86_64 -cdrom violyx_v0.4.0.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-duplex
+qemu-system-x86_64 -cdrom violyx_v0.4.1.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-duplex
 ```
 
 **Real PC:** write `violyx_v0.4.0.img` to a USB stick (for example with Rufus in DD mode, this
