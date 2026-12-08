@@ -435,6 +435,9 @@ static void draw_win(win_t *w, int active) {
     w->cur = 0;
     clip = w;
     w->app->draw(w);
+    /* the frame, the title and the foot follow the colour scheme also around a program that keeps
+     * its own violet colours inside (games, XZN): every window then has the same frame */
+    ui_fixed = of;
     frame(w->x, w->y, w->w, w->h, active, a);
     char t[42];
     ksnprintf(t, 42, " %s ", w->title);
@@ -1220,8 +1223,11 @@ redraw:
     }
 }
 int dlg_fresh;
+/* A line to edit: the cursor moves with Left/Right, Home and End; letters go in where it stands,
+ * Backspace and Del remove left and right of it. A suggested text (dlg_fresh) is replaced by
+ * the first letter typed, unless the cursor was moved first to change it. */
 int dlg_input(const char *t, const char *p, char *b, int max) {
-    int n = strlen(b), fresh = dlg_fresh;
+    int n = strlen(b), cur = n, fresh = dlg_fresh;
     dlg_fresh = 0;
     for (;;) {
         /* as wide as the question, up to the screen; longer ones go on two lines */
@@ -1258,11 +1264,14 @@ int dlg_input(const char *t, const char *p, char *b, int max) {
         }
         int fw = w - 6, iy = y + 3 + two;
         fill(x + 3, iy, fw, 1, ' ', A_IN);
-        int s = n > fw - 1 ? n - (fw - 1) : 0;
-        for (int i = s; i < n; i++)
+        /* the visible part follows the cursor */
+        int s = cur > fw - 1 ? cur - (fw - 1) : 0;
+        for (int i = s; i < n && i - s < fw; i++)
             put(x + 3 + i - s, iy, b[i], A_IN);
-        text(x + 3, iy + 2, A_DLG, TR("Enter = OK   Esc = Abbrechen", "Enter = OK   Esc = Cancel"));
-        cx = x + 3 + n - s;
+        text(x + 3, iy + 2, A_DLG,
+             TR("Enter = OK   Esc = Abbrechen   \x1B\x1A = Cursor",
+                "Enter = OK   Esc = Cancel   \x1B\x1A = cursor"));
+        cx = x + 3 + cur - s;
         cy = iy;
         present();
         key_t k;
@@ -1272,19 +1281,39 @@ int dlg_input(const char *t, const char *p, char *b, int max) {
             return n > 0;
         if (k.key == K_ESC)
             return 0;
-        if (k.key == K_BS) {
+        if (k.key == K_LEFT || k.key == K_RIGHT || k.key == K_HOME || k.key == K_END) {
+            fresh = 0; /* the suggestion is to be changed, not replaced */
+            if (k.key == K_LEFT && cur > 0)
+                cur--;
+            else if (k.key == K_RIGHT && cur < n)
+                cur++;
+            else if (k.key == K_HOME)
+                cur = 0;
+            else if (k.key == K_END)
+                cur = n;
+        } else if (k.key == K_BS) {
             fresh = 0;
-            if (n)
-                b[--n] = 0;
+            if (cur > 0) {
+                memmove(b + cur - 1, b + cur, (size_t)(n - cur + 1));
+                cur--;
+                n--;
+            }
+        } else if (k.key == K_DEL) {
+            fresh = 0;
+            if (cur < n) {
+                memmove(b + cur, b + cur + 1, (size_t)(n - cur));
+                n--;
+            }
         } else if (k.key >= 32 && k.key < 256 && !(k.mods & (M_CTRL | M_ALT))) {
             if (fresh) {
-                n = 0;
+                n = cur = 0;
                 b[0] = 0;
                 fresh = 0;
             }
             if (n < max - 1) {
-                b[n++] = k.key;
-                b[n] = 0;
+                memmove(b + cur + 1, b + cur, (size_t)(n - cur + 1));
+                b[cur++] = (char)k.key;
+                n++;
             }
         }
     }

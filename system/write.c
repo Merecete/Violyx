@@ -353,10 +353,11 @@ static int keys_n(void) {
 /* The key window over the text: a framed box like the dialogs, it scrolls with the arrows */
 static void keys_draw(win_t *w, ed_t *e) {
     const char *const *t = TR(keys_de, keys_en);
-    int n = keys_n(), bw = cw(w) - 4 < 46 ? cw(w) - 4 : 46, bh = ch(w) - 2 < n + 3 ? ch(w) - 2 : n + 3;
-    if (bw < 20 || bh < 4)
+    int n = keys_n(), bw = cw(w) - 4 < 46 ? cw(w) - 4 : 46, bh = ch(w) - 2 < n + 5 ? ch(w) - 2 : n + 5;
+    if (bw < 20 || bh < 6)
         return;
-    int x0 = (cw(w) - bw) / 2, y0 = (ch(w) - bh) / 2, rows = bh - 3;
+    /* inside the frame: a row for the up arrow, the keys, a row for the down arrow, the hint */
+    int x0 = (cw(w) - bw) / 2, y0 = (ch(w) - bh) / 2, rows = bh - 5;
     if (e->help - 1 > n - rows)
         e->help = n - rows + 1;
     if (e->help < 1)
@@ -382,12 +383,15 @@ static void keys_draw(win_t *w, ed_t *e) {
         int m = (int)(bar - l) < 23 ? (int)(bar - l) : 23;
         memcpy(k, l, (u64)m);
         k[m] = 0;
-        ctext(w, x0 + 2, y0 + 1 + i, ky, k);
+        ctext(w, x0 + 2, y0 + 2 + i, ky, k);
         if (*bar)
-            ctext(w, x0 + 19, y0 + 1 + i, tx, bar + 1);
+            ctext(w, x0 + 19, y0 + 2 + i, tx, bar + 1);
     }
-    if (n > rows) /* there is more: arrows on the frame */
-        ctext(w, x0 + bw - 4, y0 + bh - 1, fr, top + rows < n ? "\x19" : "\x18");
+    /* there is more: the arrows of the Programs overview */
+    if (top > 0)
+        cput(w, x0 + bw / 2, y0 + 1, 0x1E, AT(C_RAISE, C_HOT));
+    if (top + rows < n)
+        cput(w, x0 + bw / 2, y0 + bh - 3, 0x1F, AT(C_RAISE, C_HOT));
     ctext(w, x0 + 2, y0 + bh - 2, AT(C_RAISE, C_MID),
           TR("\x18\x19 blättern, Esc schließt", "\x18\x19 scroll, Esc closes"));
 }

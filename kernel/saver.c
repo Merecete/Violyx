@@ -7,7 +7,7 @@
 #include "sintab.h"
 #include "sevenseg.h"
 
-int cfg_saver, cfg_swait = 2; /* screen saver (0 off) and waiting time (index into saver_min) */
+int cfg_saver = 1, cfg_swait = 2; /* screen saver (0 off, 1 the Violyx logo) and waiting time (index into saver_min) */
 const int saver_min[SWAITS] = {1, 2, 3, 5, 10, 15, 30};
 static u8 *buf;
 static int pw, ph;

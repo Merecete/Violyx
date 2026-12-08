@@ -123,7 +123,7 @@ CCHOST  = build/host/chibicc
 CCLIB   = string stdlib stdio ctype math misc vx
 CCC     = $(filter-out $(CCDIR)/chibicc/main.c,$(wildcard $(CCDIR)/chibicc/*.c))
 CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
-CCOBJ   = $(patsubst $(CCDIR)/chibicc/%.c,build/cc/c_%.o,$(CCC)) build/cc/driver.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o
+CCOBJ   = $(patsubst $(CCDIR)/chibicc/%.c,build/cc/c_%.o,$(CCC)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o
 CCHDR   = $(wildcard $(CCDIR)/include/*.h) $(wildcard $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h
 $(CCHOST): $(wildcard $(CCDIR)/chibicc/*.c) $(CCDIR)/chibicc/chibicc.h
 	@mkdir -p build/host
@@ -144,6 +144,9 @@ build/cc/c_%.o: $(CCDIR)/chibicc/%.c $(CCDIR)/chibicc/chibicc.h
 build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/chibicc/chibicc.h $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
+build/cc/icon.o: $(CCDIR)/icon.c third_party/stb/stb_image.h
+	@mkdir -p build/cc
+	$(CC) $(CCU) -Ithird_party/stb -c $< -o $@
 build/cc/vas.o: $(CCDIR)/vas.c $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@

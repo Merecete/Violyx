@@ -2,7 +2,13 @@
  * assembly, vas makes the finished program out of it together with the C library, and the result
  * is packed as .vpk next to the source.
  *
- *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-D NAME[=VALUE]] [-I folder] [-S]
+ *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME[=VALUE]]
+ *      [-I folder] [-S]
+ *
+ * The program icon: -i gives a PNG (24x24, other sizes are scaled). Without -i, cc looks for
+ * NAME.png next to the source, then in icons/ beside it and in ../icons/ (the layout of the SDK:
+ * sdk/examples/snake.c and sdk/icons/snake.png), so the source code of Violyx compiles with its
+ * icons as it is.
  *
  * The headers and the C library are built into the compiler, so it needs nothing else. */
 #include "chibicc/chibicc.h"
@@ -45,10 +51,16 @@ bool file_exists(char *path) {
 }
 
 static void usage(void) {
-    printf(TR("Aufruf: cc DATEI.c [-o PROGRAMM.vpk] [-t Titel] [-s 60x18] [-D NAME] [-I Ordner] [-S]\n"
-              "In der Konsole: cc spiel.c   danach: run spiel.vpk\n",
-              "Usage: cc FILE.c [-o PROGRAM.vpk] [-t Title] [-s 60x18] [-D NAME] [-I folder] [-S]\n"
-              "In the Console: cc game.c   then: run game.vpk\n"));
+    printf(TR("Aufruf: cc DATEI.c [-o PROGRAMM.vpk] [-t Titel] [-s 60x18] [-i Icon.png] [-D NAME]\n"
+              "       [-I Ordner] [-S]\n"
+              "In der Konsole: cc spiel.c   danach: run spiel.vpk oder install spiel.vpk\n"
+              "Das Icon (PNG, 24x24) wird auch ohne -i gefunden: spiel.png neben der Quelle,\n"
+              "in icons/ oder ../icons/\n",
+              "Usage: cc FILE.c [-o PROGRAM.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME]\n"
+              "       [-I folder] [-S]\n"
+              "In the Console: cc game.c   then: run game.vpk or install game.vpk\n"
+              "The icon (PNG, 24x24) is also found without -i: game.png next to the source,\n"
+              "in icons/ or ../icons/\n"));
     exit(1);
 }
 /* the 256-byte header of a .vpk, see sdk/mkvpk.py */
@@ -58,8 +70,10 @@ static void put_str(unsigned char *h, const char *s, int n) {
         h[k] = (unsigned char)s[k];
 }
 
+int cc_icon(const char *path, unsigned char out[576]);
+
 int main(int argc, char **argv) {
-    char *in = 0, *out = 0, *title = 0, *defs[32];
+    char *in = 0, *out = 0, *title = 0, *icon = 0, *defs[32];
     int ndef = 0, cols = 76, rows = 20, keep_s = 0;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
@@ -67,6 +81,8 @@ int main(int argc, char **argv) {
             out = argv[++i];
         else if (!strcmp(a, "-t") && i + 1 < argc)
             title = argv[++i];
+        else if (!strcmp(a, "-i") && i + 1 < argc)
+            icon = argv[++i];
         else if (!strcmp(a, "-s") && i + 1 < argc) {
             char *x;
             cols = (int)strtol(argv[++i], &x, 10);
@@ -178,13 +194,44 @@ int main(int argc, char **argv) {
         printf(TR("Fehler beim Zusammensetzen: %s\n", "Error while building: %s\n"), r.err);
         exit(1);
     }
-    unsigned char *v = calloc(1, 256 + r.elf_len);
+    /* the icon: given with -i, or NAME.png next to the source, in icons/ or in ../icons/ */
+    unsigned char ipx[576];
+    int has_icon = 0;
+    if (icon) {
+        int e = cc_icon(icon, ipx);
+        if (e) {
+            printf(e == 1 ? TR("%s: Icon nicht gefunden\n", "%s: icon not found\n")
+                          : TR("%s: kein brauchbares PNG für das Icon\n",
+                               "%s: not a usable PNG for the icon\n"),
+                   icon);
+            exit(1);
+        }
+        has_icon = 1;
+    } else {
+        char *dir = dirname(strdup(in)), cand[512];
+        const char *where[3] = {"%s/%s.png", "%s/icons/%s.png", "%s/../icons/%s.png"};
+        char *stem = strdup(bn);
+        char *dot = strrchr(stem, '.');
+        if (dot)
+            *dot = 0;
+        for (int i = 0; i < 3 && !has_icon; i++) {
+            snprintf(cand, sizeof cand, where[i], dir, stem);
+            if (__os_fsize(cand) > 0 && !cc_icon(cand, ipx)) {
+                has_icon = 1;
+                icon = strdup(cand);
+            }
+        }
+    }
+    if (has_icon)
+        printf(TR("Icon: %s\n", "Icon: %s\n"), icon);
+    size_t ilen = has_icon ? 576 : 0;
+    unsigned char *v = calloc(1, 256 + r.elf_len + ilen);
     if (!v) {
         printf(TR("Zu wenig Speicher\n", "Out of memory\n"));
         exit(1);
     }
     memcpy(v, "VPK1", 4);
-    unsigned l = (unsigned)r.elf_len;
+    unsigned l = (unsigned)(r.elf_len + ilen); /* the icon at the end, inside the ELF part */
     v[4] = (unsigned char)l, v[5] = (unsigned char)(l >> 8), v[6] = (unsigned char)(l >> 16),
     v[7] = (unsigned char)(l >> 24);
     v[8] = (unsigned char)cols, v[10] = (unsigned char)rows;
@@ -196,14 +243,24 @@ int main(int argc, char **argv) {
     put_str(v + 111, " .--. ", 7);
     put_str(v + 118, " '--' ", 7);
     memcpy(v + 256, r.elf, r.elf_len);
+    if (has_icon) { /* at 128: "ICN1" and where the pixels start, see sdk/mkvpk.py */
+        unsigned at = 256 + (unsigned)r.elf_len;
+        memcpy(v + 128, "ICN1", 4);
+        v[132] = (unsigned char)at, v[133] = (unsigned char)(at >> 8),
+        v[134] = (unsigned char)(at >> 16), v[135] = (unsigned char)(at >> 24);
+        memcpy(v + at, ipx, 576);
+    }
     FILE *f = fopen(out, "w");
-    if (!f || fwrite(v, 1, 256 + r.elf_len, f) != 256 + r.elf_len || fclose(f)) {
+    if (!f || fwrite(v, 1, 256 + l, f) != 256 + l || fclose(f)) {
         printf(TR("%s: kann nicht geschrieben werden\n", "%s: cannot be written\n"), out);
         exit(1);
     }
     long ms = vx_ms() - t0;
     printf(TR("Fertig: %s (%lu KB, %ld ms)\n", "Done: %s (%lu KB, %ld ms)\n"), out,
-           (unsigned long)((256 + r.elf_len + 1023) / 1024), ms);
+           (unsigned long)((256 + l + 1023) / 1024), ms);
+    printf(TR("Mit install %s erscheint es in der Programmübersicht (F2).\n",
+              "With install %s it appears in the Programs overview (F2).\n"),
+           out);
     printf(TR("Enter startet das Programm, Esc schließt.\n",
               "Enter starts the program, Esc closes.\n"));
     fflush(stdout);

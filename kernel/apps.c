@@ -692,45 +692,45 @@ static void he_draw(win_t *w) {
     win_title(w, TR("Hilfe", "Help"));
     cfill(w, T);
     const char **help = cfg_lang ? help_en : help_de;
-    int rows = ch(w) - 1, n = he_lines();
+    /* the first and the last row are for the arrows, like in the Programs overview */
+    int rows = ch(w) - 3, n = he_lines();
     if (he_top > n - rows)
         he_top = n - rows;
     if (he_top < 0)
         he_top = 0;
     for (int i = 0; i < rows && he_top + i < n; i++) {
+        int y = i + 1;
         const char *l = help[he_top + i];
         const char *bar = 0;
         for (const char *q = l; *q; q++)
             if (*q == '|')
                 bar = q;
         if (l[0] == '#')
-            ctext(w, 2, i, HI, l + 1);
+            ctext(w, 2, y, HI, l + 1);
         else if (bar) {
             char k[40];
             int m = (int)(bar - l) < 39 ? (int)(bar - l) : 39;
             memcpy(k, l, (u64)m);
             k[m] = 0;
-            ctext(w, 4, i, AT(C_PANEL, C_GLOW), k);
-            ctext(w, 22, i, T, bar + 1);
+            ctext(w, 4, y, AT(C_PANEL, C_GLOW), k);
+            ctext(w, 22, y, T, bar + 1);
         } else
-            ctext(w, 4, i, T, l);
+            ctext(w, 4, y, T, l);
     }
-    /* where we are: a small bar on the right */
-    if (n > rows) {
-        int h = rows * rows / n, y = (rows - h) * he_top / (n - rows);
-        if (h < 1)
-            h = 1;
-        for (int i = 0; i < rows; i++)
-            cput(w, cw(w) - 1, i, i >= y && i < y + h ? 0xDB : 0xB3, DIM);
-    }
+    /* there is more above or below: the arrows of the Programs overview */
+    if (he_top > 0)
+        cput(w, cw(w) / 2, 0, 0x1E, AT(C_PANEL, C_HOT));
+    if (he_top + rows < n)
+        cput(w, cw(w) / 2, rows + 1, 0x1F, AT(C_PANEL, C_HOT));
+    int st = ch(w) - 1;
     for (int x = 0; x < cw(w); x++)
-        cput(w, x, rows, ' ', AT(C_RAISE, C_LAV));
-    ctext(w, 1, rows, AT(C_RAISE, C_LAV),
+        cput(w, x, st, ' ', AT(C_RAISE, C_LAV));
+    ctext(w, 1, st, AT(C_RAISE, C_LAV),
           TR("\x18\x19 Bild auf/ab: blättern   Esc: schließen",
              "\x18\x19 Page Up/Down: scroll   Esc: close"));
 }
 static void he_key(win_t *w, key_t k) {
-    int rows = ch(w) - 1;
+    int rows = ch(w) - 3;
     if (k.key == K_UP)
         he_top--;
     else if (k.key == K_DOWN)
@@ -747,5 +747,5 @@ static void he_key(win_t *w, key_t k) {
 static const app_t he_app = {he_draw, he_key, 0, 0, 0};
 void app_help(void) {
     he_top = 0;
-    win_open(TR("Hilfe", "Help"), 12, 3, 58, 18, &he_app, 0);
+    win_open(TR("Hilfe", "Help"), 12, 2, 58, 20, &he_app, 0);
 }

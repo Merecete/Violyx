@@ -292,7 +292,7 @@ static void pit_check(void) {
 /* The hardware clock is never touched. Violyx stores the offset to the wanted time, so it also
  * survives reboots in QEMU. */
 static int time_off;
-int cfg_wall, cfg_lang = 1;
+int cfg_wall = 6, cfg_lang = 1; /* the logo: the first impression */
 typedef struct {
     u32 magic;
     int off, wall, lang, kbd, vol, out, scheme, saver, swait;
