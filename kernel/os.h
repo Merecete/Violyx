@@ -437,6 +437,8 @@ typedef struct win {
                       */
     int ownkeys;     /* Ctrl/Shift+Arrows go to the program (an editor selects with them) instead
                         of moving and resizing the window */
+    u8 ownframe[4];  /* a frame of its own (XZN, its colour theme), 256-colour indices: line,
+                        line when inactive, background, title; all 0: the colour scheme */
 } win_t;
 int prog_builtin(win_t *w);
 const char *prog_version(win_t *w, const char **author);

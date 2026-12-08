@@ -3053,6 +3053,12 @@ static void draw_list(int y, int rows) {
 static void draw(long t) {
     W = vx_cols();
     H = vx_rows();
+    /* the window frame in the colours of the theme (older Violyx ignore it) */
+    static const scheme *framed;
+    if (framed != S) {
+        framed = S;
+        vx_frame(S->lcd, S->dim, S->panel, S->hi);
+    }
     vx_clear(0);
     fillr(0, 0, W, H, S->panel);
     if (st.mini) {

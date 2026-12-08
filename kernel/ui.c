@@ -427,6 +427,26 @@ void win_zoom(win_t *w) {
 void win_title(win_t *w, const char *t) {
     strlcpy_(w->title, t, 40);
 }
+/* Recolours the frame, title and foot just drawn with the program's own colours (XZN takes
+ * those of its colour theme): every cell of the border keeps its character. */
+static void own_frame(win_t *w, int active) {
+    u8 ln = active ? w->ownframe[0] : w->ownframe[1], bg = w->ownframe[2], ti = w->ownframe[3];
+    for (int x = w->x; x < w->x + w->w; x++)
+        for (int k = 0; k < 2; k++) {
+            int y = k ? w->y + w->h - 1 : w->y;
+            if (x < 0 || x >= W || y < 0 || y >= H)
+                continue;
+            u8 c = (u8)sb[y][x];
+            int line = c == 0xC4 || c == 0xDA || c == 0xBF || c == 0xC0 || c == 0xD9;
+            put8(x, y, c, line || !active ? ln : (k ? ln : ti), bg);
+        }
+    for (int y = w->y + 1; y < w->y + w->h - 1; y++)
+        for (int k = 0; k < 2; k++) {
+            int x = k ? w->x + w->w - 1 : w->x;
+            if (x >= 0 && x < W && y >= 0 && y < H)
+                put8(x, y, (u8)sb[y][x], ln, bg);
+        }
+}
 static void draw_win(win_t *w, int active) {
     u8 a = active ? A_FR : A_FRI;
     int of = ui_fixed;
@@ -449,6 +469,8 @@ static void draw_win(win_t *w, int active) {
     text(w->x + (w->w - l) / 2, w->y, active ? A_TIT : a, t);
     if (active && w->foot[0])
         text(w->x + 2, w->y + w->h - 1, a, w->foot);
+    if (w->ownframe[0]) /* a frame of its own: the same cells in the colours of the program */
+        own_frame(w, active);
     ui_fixed = of;
     if (!w->zoomed && !w->full)
         shadow(w->x, w->y, w->w, w->h);

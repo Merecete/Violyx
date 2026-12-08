@@ -700,6 +700,13 @@ static long win_control(proc_t *p, u64 op, u64 b, u64 c) {
             return (long)(ui_rgb((int)(b & 15)) & 0xFFFFFF);
         case 20: /* size of the screen in cells */
             return (long)W << 16 | H;
+        case 22: /* a frame of its own: b = line | inactive line << 8 | background << 16 |
+                    title << 24 in the 256 colours, 0 = the frame of the colour scheme */
+            for (int i = 0; i < 4; i++) {
+                u8 c = (u8)(b >> (i * 8));
+                w->ownframe[i] = b && c < 16 ? 16 : c; /* the cube and the greys only */
+            }
+            return 0;
         case 21: /* 1: Ctrl/Shift+Arrows go to the program instead of moving the window */
             w->ownkeys = b != 0;
             return 0;

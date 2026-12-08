@@ -129,6 +129,13 @@ static inline long vx_saver_size(void) {
 static inline long vx_saver_show(const uint8_t *px, int w, int h) {
     return vx_sys(34, (long)px, w, h);
 }
+/* A window frame in the program's own colours (from Violyx 0.4.2 on, older ones ignore it): the
+   line, the line while the window is not in front, the background and the title, as 256-colour
+   indices from 16 on. All 0 gives the frame of the colour scheme back. XZN uses it for its themes. */
+static inline void vx_frame(int line, int inactive, int bg, int title) {
+    vx_sys(23, 22, (long)(line & 255) | (long)(inactive & 255) << 8 | (long)(bg & 255) << 16 |
+           (long)(title & 255) << 24, 0);
+}
 static inline long vx_menu(const char *items) {
     return vx_sys(25, (long)items, 0, 0);
 }
