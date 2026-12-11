@@ -2,9 +2,9 @@
 
 **A keyboard-optimised 64-bit operating system for x86 PCs, built on a 256-colour grid.**
 
-Violyx is written from scratch, with its own kernel, drivers, file system and programs. There is no
-Linux underneath. It boots on BIOS and UEFI, goes online, plays music and games, all without a
-mouse.
+Violyx is written from scratch, with its own kernel, drivers, file system, boot loader and
+programs. There is no Linux underneath. It boots on UEFI with its own boot loader Boot-Cat, goes
+online, plays music and games, all without a mouse.
 
 This project was created with the help of AI. It is written in C and x86-64 assembly, Python is
 used for the build tools.
@@ -37,9 +37,14 @@ used for the build tools.
   and Laser-Defence
 - Every program runs in its own protected memory, so a crash only ends that program
 - Sound, wired network, USB sticks and SD cards (FAT32 and exFAT), CDs and DVDs, English and German
+- Boot-Cat, its own boot loader with a boot manager: Windows, Linux and other systems are listed,
+  the one started last starts after 5 seconds
 - Installer for the entire disk or next to Windows or another system
-- Updates over the internet or from a `.vup` file, the previous version stays and can be started
-  again
+- Partitions: see every disk, delete, make, format (VioFS, FAT32, exFAT), reduce and expand
+  partitions, Windows (NTFS) included, so Violyx can be installed next to it without starting
+  Windows first
+- Updates over the internet or from a `.vup` file, signed and checked, the previous version stays
+  and can be started again
 
 ### Programming
 
@@ -54,19 +59,21 @@ used for the build tools.
 
 ## Try it
 
-Download `violyx_v0.4.2.iso` from the [Releases](../../releases) page.
+Download `Violyx_v0.5.0.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
 
-**VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, and start it from
-the ISO. For internet, choose the network adapter *Intel PRO/1000 MT Desktop*. For sound, enable
-the *Intel HD Audio* controller.
+**VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, turn on
+*Enable EFI* under System, and start it from the ISO. For internet, choose the network adapter
+*Intel PRO/1000 MT Desktop*. For sound, enable the *Intel HD Audio* controller.
 
 **QEMU:**
 
 ```sh
-qemu-system-x86_64 -cdrom violyx_v0.4.2.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-duplex
+qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.5.0.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-output
 ```
 
-**Real PC:** write `violyx_v0.4.2.img` to a USB stick (for example with Rufus in DD mode, this
+On a Mac with Homebrew, use `-bios "$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd"`.
+
+**Real PC:** write `Violyx_v0.5.0.img` to a USB stick (for example with Rufus in DD mode, this
 erases the stick), turn off Secure Boot and start from the stick.
 
 Once it runs, **F1** shows the help and **F2** all programs. All keys are in the
@@ -76,7 +83,7 @@ Once it runs, **F1** shows the help and **F2** all programs. All keys are in the
 
 On Linux:
 
-You need git, gcc, make, nasm, binutils and python3
+You need git, gcc, make, nasm, binutils, clang, lld and python3
 
 ```sh
 git clone https://github.com/Merecete/Violyx.git
@@ -89,10 +96,12 @@ The finished images are in the `build` folder.
 ## Limitations
 
 - Only tested in QEMU, VirtualBox and on one real PC
+- UEFI only, no start on old BIOS computers
 - The browser has no JavaScript and no style sheets, many modern sites will not work
 - Network cards: Intel E1000 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
 - One monitor, no sound over HDMI
-- Installing next to another system needs UEFI and a GPT disk, partitions are not shrunk
+- Installing next to another system needs a GPT disk
+- Windows (NTFS) is only reduced to the end of its last data, nothing is moved
 
 ## License
 
