@@ -1819,7 +1819,10 @@ void ui_bootstep(const char *s) {
         fill(0, boot_hdr, W, H - boot_hdr, ' ', AT(C_VOID, C_LAV));
         row = boot_hdr;
     }
-    text(0, row++, AT(C_VOID, C_LAV), s);
+    char t[16]; /* time since the start: where it waits shows */
+    ksnprintf(t, 16, "%3d.%02d ", (int)(ticks / 100), (int)(ticks % 100));
+    text(0, row, AT(C_VOID, C_MID), t);
+    text(7, row++, AT(C_VOID, C_LAV), s);
     present();
 }
 void ui_boothdr(const char *s) {
@@ -1896,16 +1899,7 @@ static int win_key(key_t k) {
             w->y = ny;
         return 1;
     }
-    if (s && !c && (k.key == K_LEFT || k.key == K_RIGHT || k.key == K_UP || k.key == K_DOWN) &&
-        !w->zoomed) {
-        int nw_ = w->w + (k.key == K_RIGHT) - (k.key == K_LEFT),
-            nh = w->h + (k.key == K_DOWN) - (k.key == K_UP);
-        if (nw_ >= 22 && w->x + nw_ <= W)
-            w->w = nw_;
-        if (nh >= 6 && w->y + nh <= H - 1)
-            w->h = nh;
-        return 1;
-    }
+    /* the size of a window is the program's: F5 zooms it, no free resizing */
     return 0;
 }
 int ui_keys_free;

@@ -442,7 +442,7 @@ typedef struct win {
     int full;        /* covers the whole screen without a frame while it is in front */
     char amenu[200]; /* menu of the program, items separated by |, chosen items arrive as K_MENU + n
                       */
-    int ownkeys;     /* Ctrl/Shift+Arrows go to the program (an editor selects with them) instead
+    int ownkeys;     /* Ctrl+Arrows go to the program (an editor selects with them) instead
                         of moving and resizing the window */
     u8 ownframe[4];  /* a frame of its own (XZN, its colour theme), 256-colour indices: line,
                         line when inactive, background, title; all 0: the colour scheme */

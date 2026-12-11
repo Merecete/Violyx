@@ -538,7 +538,7 @@ static int menu(void) {
  * They come from the start entries of the firmware (Windows and Linux add theirs when they are
  * installed) and from a look onto every EFI partition for the Windows Boot Manager. When there
  * is at least one, Boot-Cat lists them on black, each in its own colour, Violyx in violet. The
- * one started last is chosen; after 10 seconds it starts, unless a key was pressed. */
+ * one started last is chosen; after 5 seconds it starts, unless a key was pressed. */
 typedef struct {
     char name[64];
     u32 color;
@@ -560,18 +560,31 @@ static int ci_has(const char *s, const char *w) { /* contains, ignoring case */
     }
     return 0;
 }
-static u32 os_color(const char *n) {
-    static const struct {
-        const char *w;
-        u32 c;
-    } t[] = {{"windows", 0x4CC2FF}, {"ubuntu", 0xF26D3D}, {"fedora", 0x5AA9E6}, {"debian", 0xE8336E},
-             {"mint", 0x8BD346},    {"arch", 0x1BA0E6},   {"suse", 0x73BA25},   {"manjaro", 0x35BF5C},
-             {"pop", 0x48B9C7},     {"elementary", 0x64BAFF}, {"zorin", 0x15A6F0}, {"freebsd", 0xEB0028},
-             {"linux", 0xF2C14E},   {"grub", 0xF2C14E}};
-    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
-        if (ci_has(n, t[i].w))
-            return t[i].c;
-    return 0xD0D0D0;
+/* Windows in green, every Linux in red, anything else in light grey */
+#define C_WIN   0x3CD26E
+#define C_LINUX 0xF0503C
+static int is_linux(const char *n, const u16 *path) {
+    static const char *const w[] = {"linux", "ubuntu", "fedora", "debian", "mint", "arch", "suse",
+                                    "manjaro", "pop", "elementary", "zorin", "kali", "centos",
+                                    "rhel", "rocky", "alma", "gentoo", "void", "nixos", "endeavour",
+                                    "mx", "grub", "shim", "systemd"};
+    char p[160];
+    int k = 0;
+    for (; path[k] && k < 159; k++)
+        p[k] = path[k] < 128 ? (char)path[k] : '?';
+    p[k] = 0;
+    for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++)
+        if (ci_has(n, w[i]) || ci_has(p, w[i]))
+            return 1;
+    return 0;
+}
+static int is_windows(const char *n, const u16 *path) {
+    char p[160];
+    int k = 0;
+    for (; path[k] && k < 159; k++)
+        p[k] = path[k] < 128 ? (char)path[k] : '?';
+    p[k] = 0;
+    return ci_has(n, "windows") || ci_has(p, "\\microsoft\\");
 }
 static const dev_path *hd_node(const dev_path *d, u64 max) {
     for (u64 o = 0; o + 4 <= max && d->type != 0x7F && d->len >= 4; o += d->len, d = (const dev_path *)((const u8 *)d + d->len))
@@ -604,7 +617,15 @@ static void os_add(const char *name, handle h, const u16 *path) {
         i++;
     }
     o->name[i] = 0;
-    o->color = os_color(name);
+    if (is_windows(name, path)) { /* "Windows Boot Manager" is just Windows */
+        memcpy(o->name, "Windows", 8);
+        o->color = C_WIN;
+    } else if (is_linux(name, path)) {
+        if (o->name[0] >= 'a' && o->name[0] <= 'z') /* "ubuntu" -> "Ubuntu" */
+            o->name[0] = (char)(o->name[0] - 32);
+        o->color = C_LINUX;
+    } else
+        o->color = 0xD0D0D0;
     o->h = h;
     for (i = 0; path[i] && i < 159; i++)
         o->path[i] = path[i];

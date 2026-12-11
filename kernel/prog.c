@@ -715,7 +715,7 @@ static long win_control(proc_t *p, u64 op, u64 b, u64 c) {
                 w->ownframe[i] = b && c < 16 ? 16 : c; /* the cube and the greys only */
             }
             return 0;
-        case 21: /* 1: Ctrl/Shift+Arrows go to the program instead of moving the window */
+        case 21: /* 1: Ctrl+Arrows go to the program instead of moving the window */
             w->ownkeys = b != 0;
             return 0;
         case 19: /* name of the program menu */
