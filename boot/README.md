@@ -1,0 +1,34 @@
+# Boot-Cat
+
+Boot-Cat is the boot loader of Violyx (UEFI, x86-64). Kernel and Boot-Cat speak the Limine boot
+protocol: the definitions are in `kernel/limine.h` (0BSD); no code of the Limine boot loader is
+in Violyx.
+
+- **Where the system comes from:** on an installed Violyx from VioFS, `/system/boot` with
+  `violyx.elf`, `violyx-alt.elf`, `install.bin` and `boot.conf`. Boot-Cat reads VioFS with the
+  same code as the kernel (`kernel/viofs.c`), only reading. On a live medium (and as fallback)
+  from the FAT partition it was started from (`/boot`), or from the ISO 9660 file system of a CD.
+- **Configuration:** `boot.conf` (the form of the `limine.conf` of Violyx 0.4, which is still
+  read): entries with `path:` and `module_path:`, and `timeout:`. After an update it holds the
+  new and the previous version; Boot-Cat shows them for 5 seconds in a Violyx window.
+- **Boot manager:** other systems come from the firmware's start entries (Windows and Linux add
+  theirs when installed) and from a look onto every EFI partition for the Windows Boot Manager.
+  When there is one, Boot-Cat lists the systems centred on black, each in its own colour,
+  Violyx in violet. The one started last is chosen (the EFI variable `BootCatLast`; the Violyx
+  installer clears it, so the first start after an installation is Violyx). After 5 seconds it
+  starts; an arrow key stops the countdown, Enter starts.
+- **For the kernel:** framebuffer (the monitor's own resolution from its EDID when the firmware
+  offers it), memory map, the direct map of physical memory, RSDP, kernel file with its disk and
+  partition IDs, modules, EFI system table and EFI memory map.
+
+**Updates:** the kernel carries Boot-Cat (`kernel/bootcat.asm`) and keeps the one on the boot
+partition current (`kernel/update.c`, `upd_loader`). There, a Violyx 0.4 that Limine started
+moves its system into VioFS and gets Boot-Cat in place of Limine.
+
+**Build:** part of `make`; Boot-Cat itself is `build/boot/BOOTX64.EFI`, the image a firmware
+starts from a CD `build/boot/efi.img`. It needs `clang` and `lld-link`.
+
+Files: `bootcat.c` (the loader), `efi.h` (the parts of UEFI it uses). The font is Spleen 8x16
+by Frederic Cambus (BSD-2-Clause), the same as in Violyx.
+
+Copyright (c) 2026, Merecete. BSD-3-Clause.

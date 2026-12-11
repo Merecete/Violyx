@@ -562,6 +562,25 @@ int fs_grow_info(u64 *now, u64 *after) {
         *after = 0xFFFFFFF0ull * 4096;
     return *after >= *now + (64ull << 20) ? 0 : -1;
 }
+/* Where the running VioFS lies */
+int fs_part(u64 *lba, u64 *n) {
+    if (!ok || !dev)
+        return -1;
+    *lba = FS_LBA;
+    *n = FS_N;
+    return 0;
+}
+/* The Violyx partition was made larger (Partitions): the file system follows right away */
+int fs_grow_part(u64 n, void (*prog)(u64, u64)) {
+    if (!ok || n < FS_N)
+        return VE_INVAL;
+    FS_N = n;
+    return vfs_grow(n, prog);
+}
+/* The partition is larger than the file system, e.g. expanded from another Violyx: 1 = grow it */
+int fs_grow_pending(void) {
+    return ok && FS_N > vfs_size() + 32768;
+}
 int fs_grow(void (*prog)(u64, u64)) {
     grow_gpt g;
     blkdev *d = dev;

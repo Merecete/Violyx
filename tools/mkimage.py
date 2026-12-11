@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Builds the GPT image: a FAT32 system partition with Limine and the kernel, and an empty VioFS partition."""
+"""Builds the GPT image: a FAT32 system partition with Boot-Cat and the kernel, and an empty VioFS partition.
+
+mkimage.py KERNEL BOOTX64.EFI OUT [INSTALL.BIN]
+"""
 
 import os, struct, sys, zlib, uuid
 
-kernel, limdir, conf, out = sys.argv[1:5]
-module = sys.argv[5] if len(sys.argv) > 5 else None
+kernel, bootcat, out = sys.argv[1:4]
+module = sys.argv[4] if len(sys.argv) > 4 else None
 SEC = 512
 ESP_SEC = 128 * 1024
 FS_SEC = 64 * 1024
@@ -145,9 +148,8 @@ class Fat:
 
 
 f = Fat(ESP_SEC)
-f.add("/EFI/BOOT/BOOTX64.EFI", open(os.path.join(limdir, "BOOTX64.EFI"), "rb").read())
-f.add("/limine-bios.sys", open(os.path.join(limdir, "limine-bios.sys"), "rb").read())
-f.add("/limine.conf", open(conf, "rb").read())
+f.add("/EFI/BOOT/BOOTX64.EFI", open(bootcat, "rb").read())  # Boot-Cat; without a configuration
+# it starts /boot/violyx.elf with /boot/install.bin, an installed Violyx moves them into VioFS
 f.add("/boot/violyx.elf", open(kernel, "rb").read())
 _v = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kernel", "version.h")).read()
 f.add("/boot/violyx.ver", (_v.split('"')[1] + "\n").encode())  # for updates: the version of violyx.elf

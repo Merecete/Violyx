@@ -1,10 +1,10 @@
 #include "os.h"
 #include "limine.h"
 /* UEFI variables: the installer adds a start entry "Violyx" to the boot menu of the firmware, so a
- * Violyx installed next to another system can be chosen there (F11 and the like). The other
- * system stays first in the order. Only the runtime services of the firmware are used; Limine did
- * not move them (no SetVirtualAddressMap), so they run at their physical addresses, which are
- * mapped one to one in the lower half for this. */
+ * Violyx installed next to another system starts first: Boot-Cat then lists the other systems
+ * itself. Only the runtime services of the firmware are used; Boot-Cat does not move them (no
+ * SetVirtualAddressMap), so they run at their physical addresses, which are mapped one to one in
+ * the lower half for this. */
 #define REQ __attribute__((used, section(".limine_requests"))) static volatile
 REQ struct limine_efi_system_table_request streq = {.id = LIMINE_EFI_SYSTEM_TABLE_REQUEST,
                                                     .revision = 0};
@@ -188,7 +188,6 @@ int efi_add_boot(int idx, u64 start, u64 len, const u8 *guid) {
     bootname(nm, k);
     if (set(nm, 7, n, b))
         return -3;
-    /* at the end of the order: the other system stays the one that starts by itself */
     static u16 ord[256];
     u32 at;
     u64 sz = sizeof ord;
@@ -198,11 +197,30 @@ int efi_add_boot(int idx, u64 start, u64 len, const u8 *guid) {
         sz = 0;
     else if (r || sz % 2) /* unreadable or too long: never write an order that lost entries */
         return -4;
+    /* with Boot-Cat Violyx comes first: Boot-Cat lists the other systems itself */
+    u64 m = 0;
     for (u64 i = 0; i < sz / 2; i++)
-        if (ord[i] == k)
-            return 0;
-    if (sz / 2 >= 256)
+        if (ord[i] != k)
+            ord[m++] = ord[i];
+    if (m >= 256)
         return 0;
-    ord[sz / 2] = (u16)k;
-    return set(nm, 7, sz + 2, ord) ? -4 : 0;
+    for (u64 i = m; i > 0; i--)
+        ord[i] = ord[i - 1];
+    ord[0] = (u16)k;
+    return set(nm, 7, (m + 1) * 2, ord) ? -4 : 0;
+}
+/* After an installation Boot-Cat starts Violyx first: it forgets which system was started last */
+void efi_bootcat_reset(void) {
+    if (!efi_init())
+        return;
+    static const u8 G[16] = {0xA7, 0x47, 0x0C, 0x6B, 0x0C, 0x0B, 0x7E, 0x4A,
+                             0x9C, 0x41, 0x56, 0x49, 0x4F, 0x4C, 0x59, 0x58};
+    static u16 nm[16];
+    wname(nm, "BootCatLast");
+    u64 f;
+    __asm__ volatile("pushfq; pop %0; cli; fxsave64 %1" : "=r"(f), "=m"(fx));
+    rt->setvar(nm, G, 0, 0, 0); /* size 0: the variable is deleted */
+    __asm__ volatile("fxrstor64 %0" ::"m"(fx));
+    if (f & 0x200)
+        __asm__ volatile("sti");
 }

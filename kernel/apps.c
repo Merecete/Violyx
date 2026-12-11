@@ -187,6 +187,21 @@ void fs_grow_offer(int asked) {
                          "versucht werden.",
                          "Write error! Your files are safe, grow can try it again."));
 }
+/* The Violyx partition was expanded (Partitions, possibly from another Violyx): the data area
+ * follows at the start, the user asked for it already */
+void fs_grow_auto(void) {
+    if (!fs_grow_pending())
+        return;
+    grow_prog(0, 1);
+    u64 at, sz;
+    if (fs_part(&at, &sz))
+        return;
+    int r = fs_grow_part(sz, grow_prog);
+    if (r)
+        dlg_msg(TR("Datenbereich vergrößern", "Grow the data area"),
+                TR("Der Datenbereich konnte nicht vergrößert werden. Deine Dateien sind sicher.",
+                   "The data area could not be grown. Your files are safe."));
+}
 /* ---------- Settings ---------- */
 typedef struct {
     int sel, dirty;
@@ -442,6 +457,11 @@ static const struct {
      app_info,
      {" \xDA\xC4\xC4\xBF ", " \xB3i \xB3 ", " \xC0\xC4\xC4\xD9 "},
      C_ORCH, icon_sysinfo},
+    {"Partitionen",
+     "Partitions",
+     app_parts,
+     {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3\xDB\xB2\xB0\xB0\xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"},
+     C_NEON, icon_partitions},
     {"Hilfe", "Help", app_help, {" \xDA\xC4\xC4\xBF ", " \xB3? \xB3 ", " \xC0\xC4\xC4\xD9 "}, C_HOT, icon_help}
 #ifdef LAUNCHER_TEST
     ,
@@ -644,6 +664,7 @@ static const char *help_de[] = {"#Willkommen bei Violyx!",
                                 "#Laufwerke",
                                 "USB-Sticks und SD-Karten (FAT32, exFAT)",
                                 "liegen im Ordner /drives, in Dateien (F3).",
+                                "Platten einteilen: System > Partitionen",
                                 "",
                                 "#Sprache",
                                 "System > Einstellungen > Sprache",
@@ -676,6 +697,7 @@ static const char *help_en[] = {"#Welcome to Violyx!",
                                 "#Drives",
                                 "USB sticks and SD cards (FAT32, exFAT)",
                                 "are in the folder /drives, in Files (F3).",
+                                "Dividing disks: System > Partitions",
                                 "",
                                 "#Language",
                                 "System > Settings > Language",

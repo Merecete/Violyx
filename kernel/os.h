@@ -79,6 +79,8 @@ int upd_info(char *alt, int n);
 int upd_apply(const u8 *vup, u64 n);
 int upd_rollback(void);
 void upd_boot_check(void);
+void upd_loader(void);
+void efi_bootcat_reset(void);
 int efi_available(void); /* started by UEFI, variables can be set */
 int efi_add_boot(int idx, u64 start, u64 len, const u8 *guid);
 unsigned int net_rand(void);
@@ -276,6 +278,11 @@ const char *fs_status(void);
 int fs_grow_info(u64 *now, u64 *after);
 int fs_grow(void (*prog)(u64, u64));
 void fs_grow_offer(int asked); /* the question; asked = 1 from the command: also says why not */
+int fs_part(u64 *lba, u64 *n);                       /* the running VioFS partition */
+int fs_grow_part(u64 n, void (*prog)(u64, u64));     /* its partition is now n sectors */
+int fs_grow_pending(void);                           /* the partition is larger than VioFS */
+void fs_grow_auto(void);                             /* grows it, with a progress bar */
+void app_parts(void);                                /* parts.c: Partitions */
 u32 fs_now(void);
 void fs_detach(void);
 int fs_live(void);

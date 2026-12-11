@@ -590,7 +590,9 @@ void kmain(void) {
     net_init();
     STEP("Logo");
     ui_splash();
+    upd_loader();     /* Boot-Cat on the boot partition, up to date */
     upd_boot_check(); /* after an update: the boot menu goes away again */
+    fs_grow_auto();   /* the partition was expanded: the data area follows */
     if (!cfg_grow && fs_ok() && fs_device()->usb) { /* a stick with free space: asked once */
         u64 a_, b_;
         if (!fs_grow_info(&a_, &b_)) {

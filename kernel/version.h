@@ -1,3 +1,3 @@
 #pragma once
 /* The one place for the version number: kernel and system programs */
-#define VERSION "0.4.2"
+#define VERSION "0.5.0"

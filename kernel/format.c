@@ -102,11 +102,20 @@ static int check(const vfs_dev *d) {
 }
 
 /* ---------- FAT32 ---------- */
-int fmt_fat32(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64, u64)) {
-    int r = check(d);
-    if (r)
-        return r;
-    u64 pn = d->sectors - PSTART, bytes = pn * 512;
+/* Clears what is left of an earlier file system in a partition: its start and its last sectors */
+static int pwipe(wr_t *w, u64 head) {
+    u64 n = w->d->sectors;
+    if (head > n)
+        head = n;
+    if (zeros(w, 0, head))
+        return VE_IO;
+    return n > head + 8 ? zeros(w, n - 8, 8) : 0;
+}
+static int fat32_part(const vfs_dev *d, u64 hidden, const char *label, u32 serial,
+                      void (*prog)(u64, u64)) {
+    u64 pn = d->sectors, bytes = pn * 512;
+    if (pn > 0xFFFFFFFFull)
+        return VE_INVAL;
     /* Cluster sizes as Windows chooses them */
     u32 spc = bytes <= (260ull << 20)  ? 1
               : bytes <= (8ull << 30)  ? 8
@@ -131,10 +140,10 @@ int fmt_fat32(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     if (cl < 65525 || cl > 0x0FFFFFF5)
         return VE_NOSPC; /* below 65525 clusters it would count as FAT16 */
     u32 data = rsvd + 2 * fz;
-    wr_t w = {d, 0, PSTART + 34 + 2ull * fz + spc + 8, prog};
-    if (wipe(&w))
+    wr_t w = {d, 0, rsvd + 16 + 2ull * fz + spc + 8, prog};
+    if (pwipe(&w, rsvd))
         return VE_IO;
-    u64 P = PSTART;
+    u64 P = 0;
     static u8 b[512];
     char lab[11];
     memset(lab, ' ', 11);
@@ -187,7 +196,7 @@ int fmt_fat32(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     b[21] = 0xF8;
     W16(b, 24, 63);
     W16(b, 26, 255);
-    W32(b, 28, PSTART);
+    W32(b, 28, hidden > 0xFFFFFFFFull ? 0 : (u32)hidden);
     W32(b, 32, (u32)pn);
     W32(b, 36, fz);
     W32(b, 44, 2);
@@ -207,10 +216,35 @@ int fmt_fat32(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     d->fl();
     if (put(&w, P, b))
         return VE_IO;
+    d->fl();
+    return 0;
+}
+/* The part of the drive behind the MBR */
+static vfs_dev behind(const vfs_dev *d) {
+    vfs_dev p = *d;
+    p.start += PSTART;
+    p.sectors -= PSTART;
+    return p;
+}
+int fmt_fat32(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64, u64)) {
+    int r = check(d);
+    if (r)
+        return r;
+    wr_t w = {d, 0, PSTART + 34, 0};
+    if (wipe(&w))
+        return VE_IO;
+    vfs_dev p = behind(d);
+    r = fat32_part(&p, PSTART, label, serial, prog);
+    if (r)
+        return r;
     if (mbr(&w, 0x0C, serial))
         return VE_IO;
     d->fl();
     return 0;
+}
+int fmtp_fat32(const vfs_dev *p, uint64_t hidden, const char *label, uint32_t serial,
+               void (*prog)(uint64_t, uint64_t)) {
+    return fat32_part(p, hidden, label, serial, prog);
 }
 
 /* ---------- exFAT ---------- */
@@ -219,11 +253,9 @@ static u32 bootsum(const u8 *s, int n, u32 c) {
         c = ((c & 1) ? 0x80000000u : 0) + (c >> 1) + s[i];
     return c;
 }
-int fmt_exfat(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64, u64)) {
-    int r = check(d);
-    if (r)
-        return r;
-    u64 pn = d->sectors - PSTART, bytes = pn * 512;
+static int exfat_part(const vfs_dev *d, u64 hidden, const char *label, u32 serial,
+                      void (*prog)(u64, u64)) {
+    u64 pn = d->sectors, bytes = pn * 512;
     u32 sh = bytes <= (256ull << 20) ? 3 : bytes <= (32ull << 30) ? 6 : 8; /* 4K, 32K, 128K */
     u32 spc = 1u << sh, cs = 512u << sh;
     u32 fo = pn >= (64u << 11) ? 2048 : 128, fl = 1, heap = 0, cl = 0;
@@ -242,10 +274,10 @@ int fmt_exfat(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     if (cl < 16 || nb + nu + 1 >= cl)
         return VE_NOSPC;
     u32 cup = 2 + nb, croot = cup + nu, used = nb + nu + 1;
-    wr_t w = {d, 0, PSTART + 34 + fl + ((u64)(nb + nu + 1) << sh) + 24, prog};
-    if (wipe(&w))
+    wr_t w = {d, 0, fo + 16 + fl + ((u64)(nb + nu + 1) << sh) + 24, prog};
+    if (pwipe(&w, fo))
         return VE_IO;
-    u64 P = PSTART;
+    u64 P = 0;
     static u8 b[512];
     /* FAT: the chains of bitmap, up-case table and root directory */
     for (u32 s = 0; s < fl; s++) {
@@ -323,7 +355,7 @@ int fmt_exfat(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     s0[1] = 0x76;
     s0[2] = 0x90;
     memcpy(s0 + 3, "EXFAT   ", 8);
-    W64(s0, 64, PSTART);
+    W64(s0, 64, hidden);
     W64(s0, 72, pn);
     W32(s0, 80, fo);
     W32(s0, 84, fl);
@@ -355,8 +387,77 @@ int fmt_exfat(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64,
     for (int i = 11; i >= 0; i--)
         if (put(&w, P + i, boot[i]))
             return VE_IO;
+    d->fl();
+    return 0;
+}
+int fmt_exfat(const vfs_dev *d, const char *label, u32 serial, void (*prog)(u64, u64)) {
+    int r = check(d);
+    if (r)
+        return r;
+    wr_t w = {d, 0, PSTART + 34, 0};
+    if (wipe(&w))
+        return VE_IO;
+    vfs_dev p = behind(d);
+    r = exfat_part(&p, PSTART, label, serial, prog);
+    if (r)
+        return r;
     if (mbr(&w, 0x07, serial))
         return VE_IO;
     d->fl();
+    return 0;
+}
+int fmtp_exfat(const vfs_dev *p, uint64_t hidden, const char *label, uint32_t serial,
+               void (*prog)(uint64_t, uint64_t)) {
+    return exfat_part(p, hidden, label, serial, prog);
+}
+
+/* ---------- VioFS ----------
+ * The same layout vfs_format writes, here without mounting it: bitmap, inode table, an empty
+ * root folder; the superblock last. */
+int fmtp_viofs(const vfs_dev *p, uint32_t now, void (*prog)(uint64_t, uint64_t)) {
+    u64 blocks = p->sectors / 8;
+    if (blocks < 256)
+        return VE_NOSPC;
+    if (blocks > 0xFFFFFFF0ull)
+        blocks = 0xFFFFFFF0ull;
+    u64 ni = blocks / 8;
+    if (ni < 64)
+        ni = 64;
+    if (ni > 65536)
+        ni = 65536;
+    u32 bmap_n = (u32)((blocks + 32767) / 32768), ino_n = (u32)((ni * 128 + 4095) / 4096);
+    u32 data = 1 + bmap_n + ino_n;
+    if (data + 16 >= blocks)
+        return VE_NOSPC;
+    wr_t w = {p, 0, (u64)data * 8 + 16, prog};
+    if (pwipe(&w, 8) || zeros(&w, 8, (u64)(bmap_n + ino_n) * 8))
+        return VE_IO;
+    static u8 b[512];
+    for (u32 x = 0; x < data; x += 4096) { /* the bits of superblock, bitmap and inode table */
+        memset(b, 0, 512);
+        for (u32 k = 0; k < 4096 && x + k < data; k++)
+            b[k / 8] |= (u8)(1 << (k % 8));
+        if (put(&w, 8 + x / 8 / 512, b)) /* 4096 bits are one sector */
+            return VE_IO;
+    }
+    memset(b, 0, 512);
+    W32(b, 128, 2); /* inode 1: the root folder */
+    W32(b, 132, now);
+    if (put(&w, (u64)(1 + bmap_n) * 8, b))
+        return VE_IO;
+    p->fl();
+    memset(b, 0, 512);
+    memcpy(b, "VIOFS2\0\0", 8);
+    W32(b, 8, 2);
+    W32(b, 12, (u32)blocks);
+    W32(b, 16, 1);
+    W32(b, 20, bmap_n);
+    W32(b, 24, 1 + bmap_n);
+    W32(b, 28, ino_n);
+    W32(b, 32, data);
+    W32(b, 36, (u32)ni);
+    if (put(&w, 0, b))
+        return VE_IO;
+    p->fl();
     return 0;
 }

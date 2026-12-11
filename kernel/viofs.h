@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-/* VioFS 2: a self-contained file system, also testable on the host. Block size 4 KiB, inodes with
+/* VioFS: a self-contained file system, also testable on the host. Block size 4 KiB, inodes with
  * direct and indirect blocks, directories with fixed-size entries. */
 #define VFS_NAME 250
 #define VFS_PATH 512

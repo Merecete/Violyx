@@ -519,6 +519,33 @@ ICONS["sysinfo"] = """
 ........................
 """
 
+ICONS["partitions"] = """
+........................
+........................
+..kkkkkkkkkkkkkkkkkkkk..
+.k99999999999999999999k.
+.k77777777777777777777k.
+.k7kkkkkkkkkkkkkkkkkk7k.
+.k7kPPPPPPkCCCCkHHHHk7k.
+.k7kVVVVVVkcccckhhhhk7k.
+.k7kVVVVVVkcccckhhhhk7k.
+.k7kVVVVVVkcccckhhhhk7k.
+.k7kVVVVVVkcccckhhhhk7k.
+.k7kkkkkkkkkkkkkkkkkk7k.
+.k77777777777777777777k.
+.k66666666666666666666k.
+.k66666666666666666666k.
+.k66666666666666666666k.
+.k6622222222222266nn66k.
+.k6688888888888866NN66k.
+.k66666666666666666666k.
+.k66666666666666666666k.
+.k44444444444444444444k.
+..kkkkkkkkkkkkkkkkkkkk..
+........................
+........................
+"""
+
 ICONS["help"] = """
 ........................
 .........kkkkkk.........
@@ -718,7 +745,7 @@ def png(path, px):
 
 BUILTIN = ["write", "internet", "files", "commands", "calc", "calendar", "clock", "voice", "paint",
            "pong", "invaders", "chomp", "mines", "snake", "bricks", "novastrike", "settings",
-           "sysinfo", "help"]
+           "sysinfo", "partitions", "help"]
 
 if __name__ == "__main__":
     check()

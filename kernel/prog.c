@@ -409,6 +409,14 @@ static int upath(proc_t *p, u64 a, char *o) {
     return prefix(o, p->base) || prefix(o, "/home") || prefix(o, "/downloads") ||
            prefix(o, "/drives");
 }
+/* The system files Boot-Cat starts (/system/boot): only the kernel changes them, during an
+ * update. No program may write, delete or move them, nor move or delete a folder above them. */
+static int bootfiles(const char *o) {
+    return prefix(o, "/system/boot");
+}
+static int above_boot(const char *o) {
+    return bootfiles(o) || prefix("/system/boot", o);
+}
 /* Folders a normal program may fill, but not delete or move: its own folder and the shared ones */
 static int keep(proc_t *p, const char *o) {
     return !p->sys && (!strcmp(o, p->base) || !strcmp(o, "/home") || !strcmp(o, "/downloads"));
@@ -850,7 +858,7 @@ void proc_syscall(regs *r) {
             v = upath(p, a, pa) ? fsx_free(pa) : VE_DENIED;
             break;
         case 31: /* append to the end of an existing file, in parts of up to 1 MB */
-            if (!upath(p, a, pa)) {
+            if (!upath(p, a, pa) || bootfiles(pa)) {
                 v = VE_DENIED;
                 break;
             }
@@ -1097,7 +1105,7 @@ void proc_syscall(regs *r) {
             __asm__("cli");
             break;
         case 12:
-            if (!upath(p, a, pa)) {
+            if (!upath(p, a, pa) || bootfiles(pa)) {
                 v = VE_DENIED;
                 break;
             }
@@ -1129,7 +1137,7 @@ void proc_syscall(regs *r) {
             break;
         }
         case 14:
-            if (!upath(p, a, pa)) {
+            if (!upath(p, a, pa) || bootfiles(pa)) {
                 v = VE_DENIED;
                 break;
             }
@@ -1142,7 +1150,7 @@ void proc_syscall(regs *r) {
                 v = VE_DENIED;
                 break;
             }
-            if (!strcmp(pa, p->base) || keep(p, pa)) {
+            if (!strcmp(pa, p->base) || keep(p, pa) || above_boot(pa)) {
                 v = VE_DENIED;
                 break;
             }
@@ -1155,7 +1163,8 @@ void proc_syscall(regs *r) {
                 v = VE_DENIED;
                 break;
             }
-            if (!strcmp(pa, p->base) || keep(p, pa) || keep(p, pb)) {
+            if (!strcmp(pa, p->base) || keep(p, pa) || keep(p, pb) || above_boot(pa) ||
+                bootfiles(pb)) {
                 v = VE_DENIED;
                 break;
             }

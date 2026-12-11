@@ -1,4 +1,3 @@
-LIMINE ?= third_party/limine
 FONT   ?= third_party/spleen/spleen-8x16-ibm-437.bdf
 CC      = gcc
 CFLAGS  = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -mno-red-zone \
@@ -12,7 +11,10 @@ MBSRC   = $(wildcard $(MB)/library/*.c)
 MBOBJ   = $(patsubst $(MB)/library/%.c,build/mb/%.o,$(MBSRC))
 CACERTS ?= third_party/cacert/cacert.pem
 INC     = -Ikernel/lwip_port -Ikernel/libc -I$(LW)/include -I$(MB)/include -Ikernel/mbed_port -DMBEDTLS_CONFIG_FILE='"violyx_tls_config.h"'
-OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/shot.o build/rec.o build/usb2.o build/update.o $(LWOBJ)
+# the parts of Mbed TLS the kernel needs to check the signature of an update (kernel/sig.c)
+KMB     = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
+KMBOBJ  = $(patsubst %,build/mb/%.o,$(KMB))
+OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o $(LWOBJ) $(KMBOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
 build/font.h: tools/mkfont.py
 	@mkdir -p build
@@ -180,10 +182,10 @@ build/fat.o: build/cp437.h kernel/fat.h kernel/viofs.h
 build/iso9660.o: build/cp437.h kernel/iso9660.h kernel/viofs.h
 build/cdda.o: build/cp437.h kernel/cdda.h kernel/viofs.h
 # the licence texts, shown under System > About Violyx > L
-LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/limine/LICENSE third_party/limine/3RDPARTY.md third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE system/cc/chibicc/LICENSE third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
+LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE system/cc/chibicc/LICENSE third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
 build/licdata.h: $(LICFILES) tools/mkccdata.py
 	@mkdir -p build
-	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'Limine=third_party/limine/LICENSE' 'Limine: included parts=third_party/limine/3RDPARTY.md' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'chibicc=system/cc/chibicc/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
+	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'chibicc=system/cc/chibicc/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
 build/ui.o: build/licdata.h
 build/drives.o: kernel/iso9660.h
 build/exfat.o: build/cp437.h kernel/exfat.h kernel/viofs.h
@@ -193,10 +195,16 @@ build/clock.o: kernel/clockface.h kernel/sintab.h
 build/%.o: kernel/%.c $(wildcard kernel/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild $(INC) -c $< -o $@
+build/mb/%.o: $(MB)/library/%.c kernel/mbed_port/violyx_tls_config.h
+	@mkdir -p build/mb
+	$(CC) $(CFLAGS) -w $(INC) -c $< -o $@
 build/lw/%.o: $(LW)/%.c kernel/lwip_port/lwipopts.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -w $(INC) -c $< -o $@
 build/entry.o: kernel/entry.asm
+	@mkdir -p build
+	nasm -f elf64 $< -o $@
+build/bootcat.o: kernel/bootcat.asm build/boot/BOOTX64.EFI
 	@mkdir -p build
 	nasm -f elf64 $< -o $@
 build/intro.o: kernel/intro.asm system/sounds/intro.raw
@@ -204,21 +212,29 @@ build/intro.o: kernel/intro.asm system/sounds/intro.raw
 	nasm -f elf64 $< -o $@
 build/violyx.elf: $(OBJ) kernel/link.ld
 	ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T kernel/link.ld -o $@ $(OBJ)
-build/base.img: build/violyx.elf tools/mkimage.py limine-base.conf
-	python3 tools/mkimage.py build/violyx.elf $(LIMINE) limine-base.conf $@
-	$(MAKE) -C $(LIMINE) limine >/dev/null
-	$(LIMINE)/limine bios-install $@ --quiet
+# Boot-Cat, the boot loader of Violyx (UEFI, see boot/README.md)
+BCC = clang -target x86_64-unknown-windows -ffreestanding -fno-stack-protector -fshort-wchar \
+      -mno-red-zone -mgeneral-regs-only -mno-stack-arg-probe -O2 -Wall -Wno-unused-function -Ibuild -Iboot
+build/boot/BOOTX64.EFI: boot/bootcat.c boot/efi.h kernel/limine.h kernel/viofs.c kernel/viofs.h build/font.h
+	@mkdir -p build/boot
+	$(BCC) -c boot/bootcat.c -o build/boot/bootcat.o
+	$(BCC) -c kernel/viofs.c -o build/boot/viofs.o
+	lld-link -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ build/boot/bootcat.o build/boot/viofs.o
+build/boot/efi.img: build/boot/BOOTX64.EFI tools/mkefiimg.py
+	python3 tools/mkefiimg.py $< $@
+build/base.img: build/violyx.elf build/boot/BOOTX64.EFI tools/mkimage.py
+	python3 tools/mkimage.py build/violyx.elf build/boot/BOOTX64.EFI $@
 build/install.bin: build/base.img tools/mksparse.py
 	python3 tools/mksparse.py $< $@
-build/violyx.img: build/violyx.elf build/install.bin tools/mkimage.py limine.conf
-	python3 tools/mkimage.py build/violyx.elf $(LIMINE) limine.conf $@ build/install.bin
-	$(LIMINE)/limine bios-install $@ --quiet
-build/violyx.iso: build/violyx.elf build/install.bin tools/mkiso.py limine.conf
-	python3 tools/mkiso.py build/violyx.elf $(LIMINE) limine.conf $@ build/install.bin
+build/violyx.img: build/violyx.elf build/install.bin build/boot/BOOTX64.EFI tools/mkimage.py
+	python3 tools/mkimage.py build/violyx.elf build/boot/BOOTX64.EFI $@ build/install.bin
+build/violyx.iso: build/violyx.elf build/install.bin build/boot/efi.img tools/mkiso.py
+	python3 tools/mkiso.py build/violyx.elf build/boot/efi.img build/boot/BOOTX64.EFI $@ build/install.bin
 build/violyx.vdi: build/violyx.img tools/mkvdi.py
 	python3 tools/mkvdi.py $< $@
+OVMF ?= /usr/share/OVMF/OVMF_CODE_4M.fd
 run: all
-	$(QEMU) -drive file=build/violyx.img,format=raw -m 256
+	$(QEMU) -drive if=pflash,format=raw,readonly=on,file=$(OVMF) -drive file=build/violyx.img,format=raw -m 512
 clean:
 	rm -rf build
 .PHONY: all run clean

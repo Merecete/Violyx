@@ -315,9 +315,9 @@ static int write_all(blkdev *d) {
 }
 /* ---------- next to another system: into one partition or free space (GPT, UEFI) ----------
  * The chosen area gets a small boot partition of its own ("Violyx Boot", an EFI system partition
- * with Limine and the kernel) and behind it the Violyx data. The partitions around it and the EFI
+ * with Boot-Cat and the kernel) and behind it the Violyx data. The partitions around it and the EFI
  * system partition of the other system are not touched. A start entry "Violyx" in the firmware
- * makes it selectable; the other system stays the one that starts by itself. */
+ * comes first; Boot-Cat lists the other systems at every start. */
 static const u8 T_ESP[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
                              0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B};
 static const u8 T_MSR[16] = {0x16, 0xE3, 0xC9, 0xE3, 0x5C, 0x0B, 0xB8, 0x4D,
@@ -874,6 +874,7 @@ static void install_area(blkdev *d) {
     }
     if (!fs_device() && !fs_attach(d))
         cfg_save();
+    efi_bootcat_reset(); /* the first start after the installation: Violyx */
     if (efi_add_boot(ie + 1, S, esp_n, ge))
         note(TR("Installiert", "Installed"),
              TR("Violyx ist installiert, aber der Starteintrag konnte nicht",
@@ -949,6 +950,7 @@ static void install_run(void) {
     else {
         fs_attach(d);
         cfg_save();
+        efi_bootcat_reset(); /* the first start after the installation: Violyx */
     }
     if (!r &&
         dlg_confirm(TR("Fertig", "Done"), TR("Installiert. Medium entfernen, dann neu starten?",

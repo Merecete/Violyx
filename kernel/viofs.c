@@ -58,6 +58,8 @@ static int mounted;
 static u64 freeblk;
 static u32 hint = 1, ihint = 2;
 static int rawr(u32 b, void *p) {
+    if (dev.rdn) /* the whole block in one command */
+        return dev.rdn(dev.start + (u64)b * 8, 8, p) ? VE_IO : 0;
     for (int i = 0; i < 8; i++)
         if (dev.rd(dev.start + (u64)b * 8 + i, (u8 *)p + i * 512))
             return VE_IO;
@@ -854,6 +856,17 @@ int64_t vfs_read_at(const char *path, void *buf, u64 off, u64 max) {
         u64 at = off + o, in = at % BS;
         u32 b = bmap(&i, at / BS, 0);
         u64 c = BS - in < sz - o ? BS - in : sz - o;
+        if (b && !in && c == BS && dev.rdn) {
+            /* whole blocks one after the other on the disk: up to 16 straight into the buffer
+             * (the cache writes through, so the disk is always current) */
+            u32 k = 1;
+            while (k < 16 && o + (u64)(k + 1) * BS <= sz && bmap(&i, at / BS + k, 0) == b + k)
+                k++;
+            if (rawrn(b, k, (u8 *)buf + o))
+                return VE_IO;
+            o += (u64)k * BS;
+            continue;
+        }
         if (!b)
             memset((u8 *)buf + o, 0, c);
         else {

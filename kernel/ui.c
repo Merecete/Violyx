@@ -569,6 +569,7 @@ static const mi m_sys[] = {{"Hilfe", "Help", app_help, "F1", "F1"},
                            {"Systeminfo", "System info", app_info, 0, 0},
                            {"Aktualisieren", "Update", a_update, 0, 0},
                            {"Installieren", "Install", app_install, 0, 0},
+                           {"Partitionen", "Partitions", app_parts, 0, 0},
                            {"Neustart", "Restart", a_reboot, "Strg+Alt+Entf", "Ctrl+Alt+Del"},
                            {"Ausschalten", "Shut down", a_off, 0, 0},
                            {0, 0, 0, 0, 0}};

@@ -1,0 +1,1211 @@
+/* Boot-Cat: the boot loader of Violyx (UEFI).
+ *
+ * It finds the system of an installed Violyx in VioFS (/system/boot, with boot.conf), or on a
+ * live medium on its FAT partition or the ISO 9660 file system of a CD; lists other systems of
+ * the computer as a boot manager; shows the menu of the new and the previous version after an
+ * update; and starts the kernel. Kernel and Boot-Cat speak the Limine boot protocol (the
+ * definitions in kernel/limine.h, 0BSD): framebuffer, memory map, HHDM, RSDP, kernel file,
+ * modules, EFI system table and EFI memory map, base revision 3.
+ *
+ * Copyright (c) 2026, Merecete
+ * SPDX-License-Identifier: BSD-3-Clause */
+#include "efi.h"
+#define LIMINE_API_REVISION 0
+#include "../kernel/limine.h"
+#include "font.h"
+#include "../kernel/viofs.h"
+
+#define HHDM      0xffff800000000000ull
+#define PAGE      4096ull
+#define BIG       0x200000ull
+#define MAXENT    8
+#define MAXMOD    4
+#define MAXMAP    1024
+
+static system_table *ST;
+static boot_services *BS;
+static handle IMG;
+static handle self_dev; /* the partition Boot-Cat was started from */
+
+/* ---------- small helpers ---------- */
+void *memset(void *d, int c, size_t n) {
+    u8 *p = d;
+    while (n--)
+        *p++ = (u8)c;
+    return d;
+}
+void *memcpy(void *d, const void *s, size_t n) {
+    u8 *a = d;
+    const u8 *b = s;
+    while (n--)
+        *a++ = *b++;
+    return d;
+}
+/* what the VioFS code (kernel/viofs.c, built in) needs */
+size_t strlen(const char *s) {
+    size_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const u8 *x = a, *y = b;
+    for (; n; n--, x++, y++)
+        if (*x != *y)
+            return *x - *y;
+    return 0;
+}
+int strcmp(const char *a, const char *b) {
+    for (; *a && *a == *b; a++, b++)
+        ;
+    return (u8)*a - (u8)*b;
+}
+int strncmp(const char *a, const char *b, size_t n) {
+    for (; n && *a && *a == *b; n--, a++, b++)
+        ;
+    return n ? (u8)*a - (u8)*b : 0;
+}
+void *kmalloc(size_t n) {
+    void *p;
+    return BS->alloc_pool(M_LOADER_DATA, n, &p) ? 0 : p;
+}
+void kfree(void *p) {
+    if (p)
+        BS->free_pool(p);
+}
+static int memeq(const void *a, const void *b, size_t n) {
+    const u8 *x = a, *y = b;
+    while (n--)
+        if (*x++ != *y++)
+            return 0;
+    return 1;
+}
+static size_t slen(const char *s) {
+    size_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+static int lower(int c) {
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+static void say(const char *s) { /* a line on the firmware's text console (errors only) */
+    u16 b[160];
+    int i = 0;
+    while (*s && i < 157)
+        b[i++] = (u8)*s++;
+    b[i++] = '\r';
+    b[i++] = '\n';
+    b[i] = 0;
+    ST->con_out->out(ST->con_out, b);
+}
+/* how Violyx recognises Boot-Cat on its boot partition (and keeps it up to date) */
+__attribute__((used)) static const char marker[] = "BOOT-CAT-LOADER " "1";
+static void fail(const char *s) {
+    ST->con_out->clear(ST->con_out);
+    say("Boot-Cat");
+    say("");
+    say(s);
+    for (;;)
+        BS->stall(1000000);
+}
+/* pages below 4 GB when it matters (page tables, stack: they must be reachable while switching) */
+static u64 pages(u64 n, u32 type, int low) {
+    u64 a = low ? 0xFFFFFFFFull : 0;
+    if (BS->alloc_pages(low ? MAX_ADDRESS : ANY_PAGES, type, n, &a))
+        fail("Out of memory");
+    memset((void *)a, 0, n * PAGE);
+    return a;
+}
+
+/* ---------- files: the FAT partition, or ISO 9660 on a CD ---------- */
+static file *root;
+static block_io *disk; /* the whole disk or CD Boot-Cat came from */
+static int optical;
+
+static int disk_read(u64 off, u64 n, void *dst) {
+    u32 bs = disk->media->block_size;
+    u64 first = off / bs, last = (off + n + bs - 1) / bs;
+    if ((off % bs) == 0 && (n % bs) == 0)
+        return !disk->read(disk, disk->media->media_id, first, n, dst);
+    u64 len = (last - first) * bs;
+    u8 *tmp;
+    if (BS->alloc_pool(M_LOADER_DATA, len, (void **)&tmp))
+        return 0;
+    int ok = !disk->read(disk, disk->media->media_id, first, len, tmp);
+    if (ok)
+        memcpy(dst, tmp + off % bs, n);
+    BS->free_pool(tmp);
+    return ok;
+}
+/* finds a path like /boot/violyx.elf on the CD: position and size */
+static int iso_find(const char *path, u64 *pos, u64 *size) {
+    u8 pvd[2048];
+    if (!disk || !disk_read(16 * 2048ull, 2048, pvd) || !memeq(pvd + 1, "CD001", 5))
+        return 0;
+    u64 ext = *(u32 *)(pvd + 156 + 2), len = *(u32 *)(pvd + 156 + 10);
+    while (*path == '/')
+        path++;
+    while (*path) {
+        const char *e = path;
+        while (*e && *e != '/')
+            e++;
+        size_t nl = (size_t)(e - path);
+        u8 *dir;
+        if (BS->alloc_pool(M_LOADER_DATA, len + 2048, (void **)&dir) || !disk_read(ext * 2048, len, dir))
+            return 0;
+        int found = 0;
+        for (u64 o = 0; o < len;) {
+            u8 rl = dir[o];
+            if (!rl) { /* the rest of this sector is empty */
+                o = (o / 2048 + 1) * 2048;
+                continue;
+            }
+            u8 n = dir[o + 32];
+            const u8 *nm = dir + o + 33;
+            u8 l = n;
+            for (u8 i = 0; i < n; i++)
+                if (nm[i] == ';')
+                    l = i; /* "VIOLYX.ELF;1" */
+            if (l && nm[l - 1] == '.')
+                l--;
+            int same = l == nl;
+            for (u8 i = 0; same && i < l; i++)
+                same = lower(nm[i]) == lower(path[i]);
+            if (same) {
+                ext = *(u32 *)(dir + o + 2);
+                len = *(u32 *)(dir + o + 10);
+                found = 1;
+                break;
+            }
+            o += rl;
+        }
+        BS->free_pool(dir);
+        if (!found)
+            return 0;
+        path = *e ? e + 1 : e;
+    }
+    *pos = ext * 2048;
+    *size = len;
+    return 1;
+}
+/* VioFS: the system files of an installed Violyx live in /system/boot there. The partition is
+ * found by its type in the GPT of the disk Boot-Cat came from; it is only read. */
+static int vio_on;
+/* the VioFS code asks for sectors of the whole disk (it adds the start of the partition itself) */
+static int v_rd(uint64_t sec, void *b) {
+    return !disk_read(sec * 512, 512, b);
+}
+static int v_rdn(uint64_t sec, uint32_t n, void *b) {
+    return !disk_read(sec * 512, (u64)n * 512, b);
+}
+static int v_wr(uint64_t sec, const void *b) {
+    (void)sec;
+    (void)b;
+    return -1; /* Boot-Cat never writes */
+}
+static int v_fl(void) {
+    return 0;
+}
+static void vio_mount(void) {
+    if (!disk || optical || disk->media->block_size != 512)
+        return;
+    u8 h[512];
+    if (!disk_read(512, 512, h) || !memeq(h, "EFI PART", 8))
+        return;
+    u64 el = *(u64 *)(h + 72);
+    u32 cnt = *(u32 *)(h + 80), esz = *(u32 *)(h + 84);
+    if (esz < 128 || esz > 512 || cnt > 256)
+        return;
+    u8 e[512];
+    for (u32 i = 0; i < cnt; i++) {
+        if (!disk_read(el * 512 + (u64)i * esz, esz, e))
+            return;
+        if (!memeq(e, "VIOLYXFSPARTITN1", 16))
+            continue;
+        u64 a = *(u64 *)(e + 32), b = *(u64 *)(e + 40);
+        if (b <= a)
+            return;
+        vfs_dev d = {v_rd, v_wr, v_fl, a, b - a + 1, v_rdn, 0};
+        vio_on = !vfs_mount(&d);
+        return;
+    }
+}
+/* reads a whole file into fresh pages of the given type; size in *n */
+static u8 *load(const char *path, u32 type, u64 *n) {
+    if (memeq(path, "/system/", 8)) { /* from VioFS */
+        vfs_ent e;
+        if (!vio_on || vfs_stat(path, &e) || e.dir || !e.size)
+            return 0;
+        u8 *b = (u8 *)pages((e.size + PAGE - 1) / PAGE + 1, type, 0);
+        if (vfs_read(path, b, e.size) != (int64_t)e.size)
+            return 0;
+        *n = e.size;
+        return b;
+    }
+    if (root) {
+        u16 w[200];
+        int i = 0;
+        for (const char *p = path; *p && i < 199; p++)
+            w[i++] = *p == '/' ? '\\' : (u8)*p;
+        w[i] = 0;
+        file *f;
+        if (!root->open(root, &f, w, 1, 0)) {
+            u8 info[512];
+            u64 is = sizeof info;
+            if (!f->info(f, &G_FILE_INFO, &is, info)) {
+                u64 size = *(u64 *)(info + 8);
+                u8 *b = (u8 *)pages((size + PAGE - 1) / PAGE + 1, type, 0);
+                u64 got = size;
+                if (!f->read(f, &got, b) && got == size) {
+                    f->close(f);
+                    *n = size;
+                    return b;
+                }
+            }
+            f->close(f);
+        }
+    }
+    u64 pos, size;
+    if (iso_find(path, &pos, &size)) {
+        u8 *b = (u8 *)pages((size + PAGE - 1) / PAGE + 1, type, 0);
+        if (disk_read(pos, (size + 2047) / 2048 * 2048, b)) {
+            *n = size;
+            return b;
+        }
+    }
+    return 0;
+}
+
+/* ---------- where Boot-Cat came from ---------- */
+static u32 part_index, mbr_id;
+static u8 disk_guid[16], part_guid[16];
+static void boot_device(void) {
+    loaded_image *li;
+    if (BS->handle_proto(IMG, &G_LOADED_IMAGE, (void **)&li))
+        fail("No loaded image");
+    self_dev = li->device;
+    fs *v;
+    if (!BS->handle_proto(li->device, &G_FS, (void **)&v))
+        v->open_volume(v, &root);
+    dev_path *dp;
+    if (BS->handle_proto(li->device, &G_DEVICE_PATH, (void **)&dp))
+        return;
+    /* copy the path up to the partition (hard disk) or boot image (CD) node and look for the
+     * block device of the whole disk there */
+    u8 cut[1024];
+    u64 o = 0;
+    for (dev_path *n = dp; n->type != 0x7F && o + n->len + 4 < sizeof cut; n = (dev_path *)((u8 *)n + n->len)) {
+        if (n->len < 4)
+            break;
+        if (n->type == 4 && n->sub == 1) { /* hard disk: partition number and signature */
+            const u8 *h = (const u8 *)n;
+            part_index = *(const u32 *)(h + 4);
+            if (h[41] == 1)
+                mbr_id = *(const u32 *)(h + 24);
+            else if (h[41] == 2)
+                memcpy(part_guid, h + 24, 16);
+            break;
+        }
+        if (n->type == 4 && n->sub == 2) { /* El Torito boot image on a CD */
+            optical = 1;
+            break;
+        }
+        memcpy(cut + o, n, n->len);
+        o += n->len;
+    }
+    dev_path *end = (dev_path *)(cut + o);
+    end->type = 0x7F;
+    end->sub = 0xFF;
+    end->len = 4;
+    void *p = cut;
+    handle h;
+    if (!BS->locate_device_path(&G_BLOCK_IO, &p, &h) && ((dev_path *)p)->type == 0x7F &&
+        !BS->handle_proto(h, &G_BLOCK_IO, (void **)&disk)) {
+        if (disk->media->block_size == 2048)
+            optical = 1;
+        if (!optical) {
+            u8 b[4096];
+            if (disk->media->block_size <= sizeof b && disk_read(disk->media->block_size, 512, b) &&
+                memeq(b, "EFI PART", 8))
+                memcpy(disk_guid, b + 56, 16);
+        }
+    }
+}
+
+/* ---------- the configuration (boot.conf, the same form as limine.conf of earlier versions) ---------- */
+typedef struct {
+    char name[48], path[128], mods[MAXMOD][128];
+    int nmods;
+} entry;
+static entry ents[MAXENT];
+static int nent, timeout;
+
+static const char *strip_boot(const char *v) { /* boot():/boot/x -> /boot/x */
+    if (memeq(v, "boot():", 7))
+        return v + 7;
+    return v;
+}
+static void copy_val(char *d, const char *v, size_t max) {
+    size_t i = 0;
+    while (v[i] && v[i] != '\n' && v[i] != '\r' && i < max - 1) {
+        d[i] = v[i];
+        i++;
+    }
+    d[i] = 0;
+}
+static void parse_conf(const char *c, u64 n) {
+    entry *e = 0;
+    for (u64 i = 0; i < n;) {
+        const char *l = c + i;
+        u64 ll = 0;
+        while (i + ll < n && l[ll] != '\n')
+            ll++;
+        char line[256];
+        copy_val(line, l, ll + 1 < sizeof line ? ll + 1 : sizeof line);
+        i += ll + 1;
+        const char *s = line;
+        while (*s == ' ' || *s == '\t')
+            s++;
+        if (*s == '/') { /* a new entry */
+            if (nent < MAXENT) {
+                e = &ents[nent++];
+                memset(e, 0, sizeof *e);
+                copy_val(e->name, s + 1, sizeof e->name);
+            } else
+                e = 0;
+            continue;
+        }
+        const char *colon = s;
+        while (*colon && *colon != ':')
+            colon++;
+        if (!*colon)
+            continue;
+        size_t kl = (size_t)(colon - s);
+        const char *v = colon + 1;
+        while (*v == ' ')
+            v++;
+        if (kl == 7 && memeq(s, "timeout", 7) && !e) {
+            timeout = 0;
+            for (; *v >= '0' && *v <= '9'; v++)
+                timeout = timeout * 10 + *v - '0';
+        } else if (e && kl == 4 && memeq(s, "path", 4))
+            copy_val(e->path, strip_boot(v), sizeof e->path);
+        else if (e && kl == 11 && memeq(s, "module_path", 11) && e->nmods < MAXMOD)
+            copy_val(e->mods[e->nmods++], strip_boot(v), sizeof e->mods[0]);
+    }
+}
+
+/* ---------- the screen ---------- */
+static gop *G;
+static u32 *fb, fbw, fbh, fbs;
+static int rgb_order; /* 0: red in the lowest byte, 1: blue in the lowest byte */
+static u32 rgb(u32 c) {
+    return rgb_order ? c : ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
+}
+static void screen_init(void) {
+    if (BS->locate_proto(&G_GOP, 0, (void **)&G) || !G->mode)
+        fail("No graphics (GOP)");
+    /* the monitor's own resolution from its EDID, else the current one; small ones grow */
+    u32 want_w = 0, want_h = 0;
+    edid_active *ed;
+    if (!BS->locate_proto(&G_EDID, 0, (void **)&ed) && ed->size >= 128 && ed->edid) {
+        const u8 *d = ed->edid + 54;
+        want_w = d[2] | (u32)(d[4] & 0xF0) << 4;
+        want_h = d[5] | (u32)(d[7] & 0xF0) << 4;
+    }
+    u32 best = G->mode->mode, bw = G->mode->info->w, bh = G->mode->info->h;
+    for (u32 m = 0; m < G->mode->max; m++) {
+        gop_info *in;
+        u64 sz;
+        if (G->query(G, m, &sz, &in) || in->format > 2)
+            continue;
+        int exact = want_w && in->w == want_w && in->h == want_h;
+        int bigger = !want_w && bw < 1024 && in->w <= 1920 && in->h <= 1200 &&
+                     (u64)in->w * in->h > (u64)bw * bh;
+        if (exact || bigger) {
+            best = m;
+            bw = in->w;
+            bh = in->h;
+            if (exact)
+                break;
+        }
+    }
+    if (best != G->mode->mode)
+        G->set(G, best);
+    gop_info *i = G->mode->info;
+    fb = (u32 *)G->mode->fb;
+    fbw = i->w;
+    fbh = i->h;
+    fbs = i->scan;
+    rgb_order = i->format == 1 || (i->format == 2 && i->bmask == 0xFF);
+}
+static void rect(int x, int y, int w, int h, u32 c) {
+    if (!fb)
+        return;
+    c = rgb(c);
+    for (int j = y; j < y + h; j++)
+        if (j >= 0 && (u32)j < fbh)
+            for (int i = x; i < x + w; i++)
+                if (i >= 0 && (u32)i < fbw)
+                    fb[(u64)j * fbs + i] = c;
+}
+static int SC = 1; /* scale of the font: 2 on big screens */
+static void glyph(int x, int y, u8 ch, u32 fg, u32 bg) {
+    fg = rgb(fg);
+    bg = rgb(bg);
+    for (int r = 0; r < 16 * SC; r++) {
+        u8 bits = font[ch][r / SC];
+        u32 *p = fb + (u64)(y + r) * fbs + x;
+        for (int c = 0; c < 8 * SC; c++)
+            p[c] = (bits & (0x80 >> (c / SC))) ? fg : bg;
+    }
+}
+static void str(int col, int row, const char *s, u32 fg, u32 bg) {
+    for (; *s; s++, col++)
+        glyph(col * 8 * SC, row * 16 * SC, (u8)*s, fg, bg);
+}
+/* the colours of Violyx */
+#define C_DESK 0x08060F
+#define C_BOX  0x1C1230
+#define C_LINE 0xE040FF
+#define C_TEXT 0xDCCCFF
+#define C_SEL  0x4A2C8A
+#define C_GLOW 0xF4ECFF
+#define C_DIM  0x9A7AE0
+#define C_HOT  0xFF5CC8
+
+static int menu(void) {
+    SC = fbw >= 1600 && fbh >= 900 ? 2 : 1;
+    int cols = (int)(fbw / (8 * SC)), rows = (int)(fbh / (16 * SC));
+    int bw = 52, bh = nent + 8, bx = (cols - bw) / 2, by = (rows - bh) / 2;
+    int sel = 0, left = timeout * 100;
+    ST->con_in->reset(ST->con_in, 0);
+    rect(0, 0, (int)fbw, (int)fbh, C_DESK);
+    int cw = 8 * SC, chh = 16 * SC;
+    rect(bx * cw, by * chh, bw * cw, bh * chh, C_BOX);
+    /* the frame: one thin line, like the windows of Violyx */
+    int x0 = bx * cw + cw / 2, y0 = by * chh + chh / 2, x1 = (bx + bw) * cw - cw / 2,
+        y1 = (by + bh) * chh - chh / 2;
+    rect(x0, y0, x1 - x0, SC, C_LINE);
+    rect(x0, y1, x1 - x0 + SC, SC, C_LINE);
+    rect(x0, y0, SC, y1 - y0, C_LINE);
+    rect(x1, y0, SC, y1 - y0, C_LINE);
+    const char *ti = " Boot-Cat ";
+    str(bx + (bw - (int)slen(ti)) / 2, by, ti, C_GLOW, C_BOX);
+    str(bx + 3, by + 2, "Violyx", C_HOT, C_BOX);
+    for (;;) {
+        for (int i = 0; i < nent; i++) {
+            u32 bg = i == sel ? C_SEL : C_BOX;
+            rect((bx + 2) * cw, (by + 4 + i) * chh, (bw - 4) * cw, chh, bg);
+            str(bx + 3, by + 4 + i, ents[i].name, i == sel ? C_GLOW : C_TEXT, bg);
+        }
+        char h[60] = "\x18\x19  Enter";
+        if (left >= 0) {
+            int s = (left + 99) / 100;
+            size_t k = slen(h);
+            memcpy(h + k, "   ", 3);
+            k += 3;
+            if (s >= 10)
+                h[k++] = (char)('0' + s / 10);
+            h[k++] = (char)('0' + s % 10);
+            h[k++] = ' ';
+            h[k++] = 's';
+            h[k] = 0;
+        }
+        rect((bx + 2) * cw, (by + bh - 2) * chh, (bw - 4) * cw, chh, C_BOX);
+        str(bx + 3, by + bh - 2, h, C_DIM, C_BOX);
+        key_in k;
+        for (int w = 0; w < 4; w++) {
+            if (!ST->con_in->read(ST->con_in, &k)) {
+                left = -1; /* a key: no more counting down */
+                if (k.scan == 1)
+                    sel = (sel + nent - 1) % nent;
+                else if (k.scan == 2)
+                    sel = (sel + 1) % nent;
+                else if (k.ch == '\r' || k.ch == '\n')
+                    return sel;
+                break;
+            }
+            BS->stall(10000);
+            if (left > 0 && --left == 0)
+                return sel;
+        }
+    }
+}
+
+/* ---------- the boot manager: other systems on this computer ----------
+ * They come from the start entries of the firmware (Windows and Linux add theirs when they are
+ * installed) and from a look onto every EFI partition for the Windows Boot Manager. When there
+ * is at least one, Boot-Cat lists them on black, each in its own colour, Violyx in violet. The
+ * one started last is chosen; after 10 seconds it starts, unless a key was pressed. */
+typedef struct {
+    char name[64];
+    u32 color;
+    handle h;
+    u16 path[160];
+} os_t;
+#define MAXOS 12
+static os_t oss[MAXOS];
+static int nos;
+
+static int ci_has(const char *s, const char *w) { /* contains, ignoring case */
+    size_t n = slen(w);
+    for (; *s; s++) {
+        size_t i = 0;
+        while (i < n && s[i] && lower(s[i]) == lower(w[i]))
+            i++;
+        if (i == n)
+            return 1;
+    }
+    return 0;
+}
+static u32 os_color(const char *n) {
+    static const struct {
+        const char *w;
+        u32 c;
+    } t[] = {{"windows", 0x4CC2FF}, {"ubuntu", 0xF26D3D}, {"fedora", 0x5AA9E6}, {"debian", 0xE8336E},
+             {"mint", 0x8BD346},    {"arch", 0x1BA0E6},   {"suse", 0x73BA25},   {"manjaro", 0x35BF5C},
+             {"pop", 0x48B9C7},     {"elementary", 0x64BAFF}, {"zorin", 0x15A6F0}, {"freebsd", 0xEB0028},
+             {"linux", 0xF2C14E},   {"grub", 0xF2C14E}};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
+        if (ci_has(n, t[i].w))
+            return t[i].c;
+    return 0xD0D0D0;
+}
+static const dev_path *hd_node(const dev_path *d, u64 max) {
+    for (u64 o = 0; o + 4 <= max && d->type != 0x7F && d->len >= 4; o += d->len, d = (const dev_path *)((const u8 *)d + d->len))
+        if (d->type == 4 && d->sub == 1)
+            return d;
+    return 0;
+}
+static int same_hd(const dev_path *a, const dev_path *b) { /* the same partition */
+    const u8 *x = (const u8 *)a, *y = (const u8 *)b;
+    if (x[41] != y[41] || *(const u32 *)(x + 4) != *(const u32 *)(y + 4))
+        return 0;
+    return memeq(x + 24, y + 24, x[41] == 1 ? 4 : 16);
+}
+static int ci_path_eq(const u16 *a, const u16 *b) {
+    for (; *a && *b; a++, b++)
+        if (lower(*a == '/' ? '\\' : *a) != lower(*b == '/' ? '\\' : *b))
+            return 0;
+    return *a == *b;
+}
+static void os_add(const char *name, handle h, const u16 *path) {
+    for (int i = 0; i < nos; i++)
+        if (oss[i].h == h && ci_path_eq(oss[i].path, path))
+            return; /* the same loader under another entry */
+    if (nos >= MAXOS)
+        return;
+    os_t *o = &oss[nos++];
+    size_t i = 0;
+    while (name[i] && i < sizeof o->name - 1) {
+        o->name[i] = name[i];
+        i++;
+    }
+    o->name[i] = 0;
+    o->color = os_color(name);
+    o->h = h;
+    for (i = 0; path[i] && i < 159; i++)
+        o->path[i] = path[i];
+    o->path[i] = 0;
+}
+static handle *fs_handles;
+static u64 nfs;
+static void os_from_firmware(void) {
+    runtime_services *rt = ST->rt;
+    u16 order[128];
+    u64 sz = sizeof order;
+    if (rt->get_var(u"BootOrder", &G_GLOBAL, 0, &sz, order))
+        return;
+    for (u64 k = 0; k < sz / 2; k++) {
+        static const char hx[] = "0123456789ABCDEF";
+        u16 vn[9] = {'B', 'o', 'o', 't', hx[order[k] >> 12 & 15], hx[order[k] >> 8 & 15], hx[order[k] >> 4 & 15], hx[order[k] & 15], 0};
+        u8 b[2048];
+        u64 bs = sizeof b;
+        if (rt->get_var(vn, &G_GLOBAL, 0, &bs, b) || bs < 8)
+            continue;
+        u32 attr = *(u32 *)b;
+        u16 fl = *(u16 *)(b + 4);
+        if (!(attr & 1) || (attr & 8) || (attr & 0x1F00))
+            continue; /* inactive, hidden, or a firmware application */
+        char name[64];
+        u64 o = 6;
+        int n = 0;
+        while (o + 1 < bs && *(u16 *)(b + o)) {
+            u16 c = *(u16 *)(b + o);
+            if (n < 63)
+                name[n++] = c < 128 ? (char)c : '?';
+            o += 2;
+        }
+        name[n] = 0;
+        o += 2;
+        if (o + fl > bs || !n)
+            continue;
+        const dev_path *dp = (const dev_path *)(b + o), *hd = hd_node(dp, fl);
+        if (!hd)
+            continue; /* no partition: a network, a USB slot, a firmware tool */
+        u16 path[160];
+        int pl = 0;
+        u64 q = 0;
+        for (const dev_path *d = dp; q + 4 <= fl && d->type != 0x7F && d->len >= 4; q += d->len, d = (const dev_path *)((const u8 *)d + d->len))
+            if (d->type == 4 && d->sub == 4)
+                for (const u16 *c = (const u16 *)((const u8 *)d + 4); *c && pl < 158 && (const u8 *)c < (const u8 *)d + d->len; c++) {
+                    if (pl && path[pl - 1] == '\\' && *c == '\\')
+                        continue;
+                    path[pl++] = *c;
+                }
+        path[pl] = 0;
+        if (!pl)
+            continue;
+        for (u64 i = 0; i < nfs; i++) {
+            dev_path *fp;
+            if (BS->handle_proto(fs_handles[i], &G_DEVICE_PATH, (void **)&fp))
+                continue;
+            const dev_path *fh = hd_node(fp, 4096);
+            if (fh && same_hd(fh, hd)) {
+                if (fs_handles[i] != self_dev)
+                    os_add(name, fs_handles[i], path);
+                break;
+            }
+        }
+    }
+}
+static void os_scan(void) { /* the Windows Boot Manager without a firmware entry */
+    static const u16 win[] = u"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+    for (u64 i = 0; i < nfs; i++) {
+        if (fs_handles[i] == self_dev)
+            continue;
+        fs *v;
+        file *r, *f;
+        if (BS->handle_proto(fs_handles[i], &G_FS, (void **)&v) || v->open_volume(v, &r))
+            continue;
+        if (!r->open(r, &f, win, 1, 0)) {
+            f->close(f);
+            os_add("Windows", fs_handles[i], win);
+        }
+        r->close(r);
+    }
+}
+static void os_start(os_t *o) {
+    dev_path *dp;
+    if (BS->handle_proto(o->h, &G_DEVICE_PATH, (void **)&dp))
+        return;
+    u8 full[2048];
+    u64 n = 0;
+    for (dev_path *d = dp; d->type != 0x7F && d->len >= 4 && n + d->len < 1500; d = (dev_path *)((u8 *)d + d->len)) {
+        memcpy(full + n, d, d->len);
+        n += d->len;
+    }
+    u64 pl = 0;
+    while (o->path[pl])
+        pl++;
+    dev_path *f = (dev_path *)(full + n);
+    f->type = 4;
+    f->sub = 4;
+    f->len = (u16)(4 + (pl + 1) * 2);
+    memcpy(full + n + 4, o->path, (pl + 1) * 2);
+    n += f->len;
+    dev_path *e = (dev_path *)(full + n);
+    e->type = 0x7F;
+    e->sub = 0xFF;
+    e->len = 4;
+    handle img;
+    if (BS->load_image(0, IMG, full, 0, 0, &img))
+        return;
+    rect(0, 0, (int)fbw, (int)fbh, 0);
+    BS->start_image(img, 0, 0);
+}
+static int manager(void) {
+    /* the system started last, else Violyx */
+    char last[64] = "";
+    u64 ls = sizeof last - 1;
+    if (ST->rt->get_var(u"BootCatLast", &G_BOOTCAT, 0, &ls, last))
+        ls = 0;
+    last[ls] = 0;
+    int n = nos + 1, sel = 0; /* 0: Violyx, then the others */
+    for (int i = 0; i < nos; i++)
+        if (ls && memeq(oss[i].name, last, ls + 1))
+            sel = i + 1;
+    int NS = fbh >= 1000 ? 3 : 2, cw = 8 * NS, chh = 16 * NS, gap = chh * 2;
+    int top = (int)fbh / 2 - (n * gap) / 2, left = 500; /* 5 seconds */
+    ST->con_in->reset(ST->con_in, 0);
+    rect(0, 0, (int)fbw, (int)fbh, 0);
+    for (;;) {
+        for (int i = 0; i < n; i++) {
+            const char *nm = i ? oss[i - 1].name : "Violyx";
+            u32 c = i ? oss[i - 1].color : 0xB070FF;
+            if (i != sel) /* the others a little darker */
+                c = ((c >> 16 & 255) * 5 / 9) << 16 | ((c >> 8 & 255) * 5 / 9) << 8 | (c & 255) * 5 / 9;
+            int w = (int)slen(nm) * cw, x = ((int)fbw - w) / 2, y = top + i * gap;
+            rect(0, y - chh / 4, (int)fbw, chh + chh / 2, 0);
+            for (int k = 0; nm[k]; k++) {
+                int sv = SC;
+                SC = NS;
+                glyph(x + k * cw, y, (u8)nm[k], c, 0);
+                SC = sv;
+            }
+            if (i == sel) /* a line under the chosen one */
+                rect(x, y + chh + NS, w, NS, c);
+        }
+        /* the seconds, small and grey, at the bottom */
+        int sv = SC;
+        SC = NS > 2 ? 2 : 1;
+        int sy = (int)fbh - 16 * SC * 3;
+        rect(0, sy, (int)fbw, 16 * SC, 0);
+        if (left > 0) {
+            char t[4] = {0};
+            int s = (left + 99) / 100, k = 0;
+            if (s >= 10)
+                t[k++] = (char)('0' + s / 10);
+            t[k++] = (char)('0' + s % 10);
+            str(((int)fbw / (8 * SC) - k) / 2, sy / (16 * SC), t, 0x6A6A78, 0);
+        }
+        SC = sv;
+        key_in k;
+        int moved = 0;
+        for (int w = 0; w < 4 && !moved; w++) {
+            if (!ST->con_in->read(ST->con_in, &k)) {
+                if (k.scan == 1 || k.scan == 2) {
+                    sel = (sel + (k.scan == 1 ? n - 1 : 1)) % n;
+                    left = -1; /* chosen by hand: wait for Enter */
+                    moved = 1;
+                } else if (k.ch == '\r' || k.ch == '\n')
+                    left = 0;
+            }
+            if (left == 0)
+                break;
+            BS->stall(10000);
+            if (left > 0)
+                left--;
+        }
+        if (left == 0) {
+            const char *nm = sel ? oss[sel - 1].name : "Violyx";
+            if (!(ls == slen(nm) && memeq(last, nm, ls)))
+                ST->rt->set_var(u"BootCatLast", &G_BOOTCAT, 7, slen(nm), nm);
+            return sel;
+        }
+    }
+}
+
+/* ---------- the kernel ---------- */
+typedef struct {
+    u8 ident[16];
+    u16 type, machine;
+    u32 version;
+    u64 entry, phoff, shoff;
+    u32 flags;
+    u16 ehsize, phentsize, phnum, shentsize, shnum, shstrndx;
+} elf_hdr;
+typedef struct {
+    u32 type, flags;
+    u64 offset, vaddr, paddr, filesz, memsz, align;
+} elf_ph;
+
+static u64 k_virt, k_phys, k_size, k_entry;
+static void load_kernel(const u8 *f, u64 n) {
+    const elf_hdr *e = (const elf_hdr *)f;
+    if (n < sizeof *e || !memeq(e->ident, "\x7f" "ELF", 4) || e->ident[4] != 2 || e->machine != 62)
+        fail("The kernel is not a 64-bit ELF file");
+    u64 lo = ~0ull, hi = 0;
+    for (int i = 0; i < e->phnum; i++) {
+        const elf_ph *p = (const elf_ph *)(f + e->phoff + (u64)i * e->phentsize);
+        if (p->type != 1)
+            continue;
+        if (p->vaddr < lo)
+            lo = p->vaddr;
+        if (p->vaddr + p->memsz > hi)
+            hi = p->vaddr + p->memsz;
+    }
+    if (hi <= lo)
+        fail("The kernel has nothing to load");
+    lo &= ~(PAGE - 1);
+    hi = (hi + PAGE - 1) & ~(PAGE - 1);
+    /* one piece of memory for all of it, 2 MB aligned so big pages could map it */
+    k_size = hi - lo;
+    k_phys = pages(k_size / PAGE, M_LOADER_CODE, 0);
+    k_virt = lo;
+    for (int i = 0; i < e->phnum; i++) {
+        const elf_ph *p = (const elf_ph *)(f + e->phoff + (u64)i * e->phentsize);
+        if (p->type == 1 && p->offset + p->filesz <= n)
+            memcpy((u8 *)(k_phys + p->vaddr - lo), f + p->offset, p->filesz);
+    }
+    k_entry = e->entry;
+}
+
+/* ---------- page tables ---------- */
+static u64 *pml4;
+static u64 table(void) {
+    return pages(1, M_LOADER_DATA, 1);
+}
+static u64 *next(u64 *t, int i) {
+    if (!(t[i] & 1))
+        t[i] = table() | 3;
+    return (u64 *)(t[i] & 0x000FFFFFFFFFF000ull);
+}
+/* virtual v -> physical p, n bytes, in 2 MB pages (fl: extra flags of the big page) */
+static void map_big(u64 v, u64 p, u64 n, u64 fl) {
+    for (u64 o = 0; o < n; o += BIG) {
+        u64 va = v + o;
+        u64 *pd = next(next(pml4, (va >> 39) & 511), (va >> 30) & 511);
+        u64 *e = &pd[(va >> 21) & 511];
+        if (!(*e & 1))
+            *e = (p + o) | 3 | (1 << 7) | fl;
+    }
+}
+static void map_small(u64 v, u64 p, u64 n) {
+    for (u64 o = 0; o < n; o += PAGE) {
+        u64 va = v + o;
+        u64 *pt = next(next(next(pml4, (va >> 39) & 511), (va >> 30) & 511), (va >> 21) & 511);
+        pt[(va >> 12) & 511] = (p + o) | 3;
+    }
+}
+static void map_range(u64 phys, u64 len, u64 fl) {
+    u64 a = phys & ~(BIG - 1), b = (phys + len + BIG - 1) & ~(BIG - 1);
+    map_big(HHDM + a, a, b - a, fl);
+    if (b <= 0x10000000000ull)
+        map_big(a, a, b - a, fl); /* the same one to one, for the switch (the kernel drops it) */
+}
+
+/* ---------- start ---------- */
+static u64 memmap_type(u32 t) {
+    switch (t) {
+        case M_BS_CODE:
+        case M_BS_DATA:
+        case M_CONVENTIONAL:
+            return LIMINE_MEMMAP_USABLE;
+        case M_LOADER_CODE:
+            return LIMINE_MEMMAP_KERNEL_AND_MODULES;
+        case M_LOADER_DATA:
+            return LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE;
+        case M_ACPI_RECLAIM:
+            return LIMINE_MEMMAP_ACPI_RECLAIMABLE;
+        case M_ACPI_NVS:
+            return LIMINE_MEMMAP_ACPI_NVS;
+        case M_UNUSABLE:
+            return LIMINE_MEMMAP_BAD_MEMORY;
+        default:
+            return LIMINE_MEMMAP_RESERVED;
+    }
+}
+/* a request of the kernel: its four ID words somewhere in the loaded image */
+static u64 *find_req(const u64 id[4]) {
+    for (u64 o = 0; o + 48 <= k_size; o += 8) {
+        u64 *q = (u64 *)(k_phys + o);
+        if (q[0] == id[0] && q[1] == id[1] && q[2] == id[2] && q[3] == id[3])
+            return q;
+    }
+    return 0;
+}
+static const u64 R_HHDM[4] = LIMINE_HHDM_REQUEST, R_FB[4] = LIMINE_FRAMEBUFFER_REQUEST,
+                 R_RSDP[4] = LIMINE_RSDP_REQUEST, R_KFILE[4] = LIMINE_KERNEL_FILE_REQUEST,
+                 R_MOD[4] = LIMINE_MODULE_REQUEST, R_EST[4] = LIMINE_EFI_SYSTEM_TABLE_REQUEST,
+                 R_EMAP[4] = LIMINE_EFI_MEMMAP_REQUEST, R_MAP[4] = LIMINE_MEMMAP_REQUEST;
+#define V(x) ((u64)(x) + HHDM) /* what the kernel sees of a physical address */
+
+__attribute__((noreturn)) static void jump(u64 cr3, u64 rsp, u64 entry, void *gdtr) {
+    __asm__ volatile(
+        "cli\n"
+        /* PAT: 0 WB, 1 WT, 2 UC-, 3 UC, 4 WP, 5 WC, 6 UC-, 7 UC */
+        "mov $0x277, %%ecx\n"
+        "mov $0x00070406, %%eax\n"
+        "mov $0x00070105, %%edx\n"
+        "wrmsr\n"
+        /* NX on (the kernel marks program pages not executable) */
+        "mov $0xC0000080, %%ecx\n"
+        "rdmsr\n"
+        "or $0x800, %%eax\n"
+        "wrmsr\n"
+        "lgdt (%3)\n"
+        "mov %0, %%cr3\n"
+        "mov %1, %%rsp\n"
+        "mov $0x30, %%ax\n"
+        "mov %%ax, %%ds\n"
+        "mov %%ax, %%es\n"
+        "mov %%ax, %%ss\n"
+        "mov %%ax, %%fs\n"
+        "mov %%ax, %%gs\n"
+        "pushq $0x28\n"
+        "pushq %2\n"
+        "xor %%rbp, %%rbp\n"
+        "lretq\n" ::"r"(cr3),
+        "r"(rsp), "r"(entry), "r"(gdtr)
+        : "rax", "rcx", "rdx", "memory");
+    __builtin_unreachable();
+}
+
+/* the answers for the kernel come one after the other from one block of bootloader memory */
+static u8 *rp;
+static void *take(u64 n) {
+    void *r = rp;
+    rp += (n + 15) & ~15ull;
+    return r;
+}
+#define TAKE(T) ((T *)take(sizeof(T)))
+/* A system file from VioFS, or else its copy on the boot partition (/system/boot/x -> /boot/x):
+ * a damaged or deleted file in VioFS does not stop Violyx from starting */
+static u8 *load_any(const char *path, u32 type, u64 *n) {
+    u8 *b = load(path, type, n);
+    if (b || !memeq(path, "/system/boot/", 13))
+        return b;
+    char alt[140];
+    memcpy(alt, "/boot/", 6);
+    int i = 0;
+    for (; path[13 + i] && i < 120; i++)
+        alt[6 + i] = path[13 + i];
+    alt[6 + i] = 0;
+    return load(alt, type, n);
+}
+status API efi_main(handle image, system_table *st) {
+    ST = st;
+    BS = st->bs;
+    IMG = image;
+    BS->set_watchdog(0, 0, 0, 0);
+    boot_device();
+
+    /* the configuration: entries and how long the menu waits */
+    u64 cn;
+    vio_mount();
+    u8 *conf = load("/system/boot/boot.conf", M_LOADER_DATA, &cn); /* an installed Violyx */
+    if (!conf)
+        conf = load("/boot/boot.conf", M_LOADER_DATA, &cn);
+    if (!conf) /* written by the updater of Violyx 0.4 */
+        conf = load("/limine.conf", M_LOADER_DATA, &cn);
+    if (conf)
+        parse_conf((const char *)conf, cn);
+    if (!nent) { /* no configuration: the usual place */
+        nent = 1;
+        memcpy(ents[0].name, "Violyx", 7);
+        memcpy(ents[0].path, "/boot/violyx.elf", 17);
+        memcpy(ents[0].mods[0], "/boot/install.bin", 18);
+        ents[0].nmods = 1;
+    }
+    screen_init();
+    /* other systems: the boot manager; it comes back only for Violyx (or when one fails) */
+    {
+        BS->locate_handle_buffer(2, &G_FS, 0, &nfs, &fs_handles);
+        os_from_firmware();
+        os_scan();
+        while (nos) {
+            int m = manager();
+            if (!m)
+                break;
+            os_start(&oss[m - 1]); /* returns only when it could not start */
+        }
+        if (nos)
+            rect(0, 0, (int)fbw, (int)fbh, 0);
+    }
+    int pick = 0;
+    if (timeout > 0 && nent > 1)
+        pick = menu();
+    entry *e = &ents[pick];
+
+    u64 kn;
+    u8 *kf = load_any(e->path, M_LOADER_DATA, &kn);
+    if (!kf)
+        fail("The kernel was not found");
+    load_kernel(kf, kn);
+
+    /* answers for the kernel: one block of bootloader memory */
+    rp = (u8 *)pages(16, M_LOADER_DATA, 0);
+    struct limine_file *kfile = TAKE(struct limine_file), *mfile[MAXMOD];
+    char *kpath = (char *)take(128);
+    memcpy(kpath, e->path, slen(e->path) + 1);
+    kfile->revision = 0;
+    kfile->address = (void *)V(kf);
+    kfile->size = kn;
+    kfile->path = (char *)V(kpath);
+    kfile->cmdline = (char *)V(kpath + slen(kpath));
+    kfile->media_type = optical ? LIMINE_MEDIA_TYPE_OPTICAL : LIMINE_MEDIA_TYPE_GENERIC;
+    kfile->partition_index = part_index;
+    kfile->mbr_disk_id = mbr_id;
+    memcpy(&kfile->gpt_disk_uuid, disk_guid, 16);
+    memcpy(&kfile->gpt_part_uuid, part_guid, 16);
+    int nm = 0;
+    for (int i = 0; i < e->nmods; i++) {
+        u64 mn;
+        u8 *m = load_any(e->mods[i], M_LOADER_CODE, &mn);
+        if (!m)
+            continue;
+        struct limine_file *f = TAKE(struct limine_file);
+        char *mp = (char *)take(128);
+        memcpy(mp, e->mods[i], slen(e->mods[i]) + 1);
+        *f = *kfile;
+        f->address = (void *)V(m);
+        f->size = mn;
+        f->path = (char *)V(mp);
+        f->cmdline = (char *)V(mp + slen(mp));
+        mfile[nm++] = f;
+    }
+    struct limine_file **mlist = (struct limine_file **)take(8 * MAXMOD);
+    for (int i = 0; i < nm; i++)
+        mlist[i] = (struct limine_file *)V(mfile[i]);
+
+    struct limine_framebuffer *lf = TAKE(struct limine_framebuffer);
+    struct limine_framebuffer **lfl = (struct limine_framebuffer **)take(8);
+    gop_info *gi = G->mode->info;
+    lf->address = (void *)V(G->mode->fb);
+    lf->width = gi->w;
+    lf->height = gi->h;
+    lf->pitch = (u64)gi->scan * 4;
+    lf->bpp = 32;
+    lf->memory_model = LIMINE_FRAMEBUFFER_RGB;
+    lf->red_mask_size = lf->green_mask_size = lf->blue_mask_size = 8;
+    lf->red_mask_shift = rgb_order ? 16 : 0;
+    lf->green_mask_shift = 8;
+    lf->blue_mask_shift = rgb_order ? 0 : 16;
+    *lfl = (struct limine_framebuffer *)V(lf);
+
+    u64 rsdp = 0;
+    for (u64 i = 0; i < ST->ntables; i++)
+        if (memeq(&ST->tables[i].g, &G_ACPI20, 16) || (!rsdp && memeq(&ST->tables[i].g, &G_ACPI10, 16)))
+            rsdp = (u64)ST->tables[i].table;
+
+    /* stack, GDT and room for the memory maps, all before the last memory map */
+    u64 stack = pages(16, M_LOADER_DATA, 1);
+    u64 *gdt = (u64 *)pages(1, M_LOADER_DATA, 1);
+    gdt[5] = 0x00AF9A000000FFFFull; /* 0x28: 64-bit code */
+    gdt[6] = 0x00CF92000000FFFFull; /* 0x30: data */
+    struct __attribute__((packed)) {
+        u16 lim;
+        u64 base;
+    } *gdtr = (void *)(gdt + 8);
+    gdtr->lim = 7 * 8 - 1;
+    gdtr->base = (u64)gdt; /* reloaded by the kernel soon; until then one to one and HHDM */
+    struct limine_memmap_entry *ment = (struct limine_memmap_entry *)pages(MAXMAP * 24 / PAGE + 1, M_LOADER_DATA, 0);
+    struct limine_memmap_entry **mptr = (struct limine_memmap_entry **)pages(MAXMAP * 8 / PAGE + 1, M_LOADER_DATA, 0);
+    u64 msize = 0, mkey, dsize;
+    u32 dver;
+    BS->get_memory_map(&msize, 0, &mkey, &dsize, &dver);
+    u64 mcap = msize + 64 * dsize + PAGE;
+    u8 *emap = (u8 *)pages(mcap / PAGE + 1, M_LOADER_DATA, 0);
+
+    /* page tables: HHDM over all memory the firmware lists (not the device windows), the
+     * framebuffer write-combining, the kernel at its address; made from a map taken now,
+     * the page tables themselves come from memory that is listed already */
+    pml4 = (u64 *)table();
+    msize = mcap;
+    if (BS->get_memory_map(&msize, (mem_desc *)emap, &mkey, &dsize, &dver))
+        fail("No memory map");
+    map_range(0, 0x100000000ull, 0); /* the first 4 GB always */
+    for (u64 o = 0; o + dsize <= msize; o += dsize) {
+        mem_desc *d = (mem_desc *)(emap + o);
+        if (d->type == M_MMIO || d->type == M_MMIO_PORT || d->type == M_RESERVED)
+            continue;
+        map_range(d->phys, d->pages * PAGE, 0);
+    }
+    u64 fbp = G->mode->fb, fbn = G->mode->fb_size;
+    /* write-combining for the screen: PAT 5 (PAT bit of big pages = bit 12, and PWT) */
+    for (u64 a = fbp & ~(BIG - 1); a < fbp + fbn; a += BIG) {
+        u64 va = HHDM + a;
+        u64 *pd = next(next(pml4, (va >> 39) & 511), (va >> 30) & 511);
+        pd[(va >> 21) & 511] = a | 3 | (1 << 7) | (1 << 12) | (1 << 3);
+    }
+    map_small(k_virt, k_phys, k_size);
+    /* Boot-Cat itself: wherever the firmware put it, it must stay reachable for the switch */
+    loaded_image *li;
+    if (!BS->handle_proto(IMG, &G_LOADED_IMAGE, (void **)&li))
+        map_big((u64)li->base & ~(BIG - 1), (u64)li->base & ~(BIG - 1), li->size + BIG, 0);
+
+    /* answer the requests in the kernel */
+    u64 *q;
+    u64 *base = 0;
+    for (u64 o = 0; o + 24 <= k_size; o += 8) {
+        u64 *b = (u64 *)(k_phys + o);
+        if (b[0] == 0xf9562b2d5c95a6c8ull && b[1] == 0x6a7b384944536bdcull) {
+            base = b;
+            break;
+        }
+    }
+    if (base) {
+        if (base[2] > 3)
+            fail("The kernel needs a newer boot protocol");
+        base[1] = base[2]; /* the revision used */
+        base[2] = 0;       /* supported */
+    }
+    struct limine_hhdm_response *hh = TAKE(struct limine_hhdm_response);
+    hh->offset = HHDM;
+    if ((q = find_req(R_HHDM)))
+        q[5] = V(hh);
+    struct limine_framebuffer_response *fr = TAKE(struct limine_framebuffer_response);
+    fr->framebuffer_count = 1;
+    fr->framebuffers = (struct limine_framebuffer **)V(lfl);
+    if ((q = find_req(R_FB)))
+        q[5] = V(fr);
+    struct limine_rsdp_response *rr = TAKE(struct limine_rsdp_response);
+    rr->address = (void *)rsdp;
+    if (rsdp && (q = find_req(R_RSDP)))
+        q[5] = V(rr);
+    struct limine_kernel_file_response *kr = TAKE(struct limine_kernel_file_response);
+    kr->kernel_file = (struct limine_file *)V(kfile);
+    if ((q = find_req(R_KFILE)))
+        q[5] = V(kr);
+    struct limine_module_response *mr = TAKE(struct limine_module_response);
+    mr->module_count = (u64)nm;
+    mr->modules = (struct limine_file **)V(mlist);
+    if ((q = find_req(R_MOD)))
+        q[5] = V(mr);
+    struct limine_efi_system_table_response *sr = TAKE(struct limine_efi_system_table_response);
+    sr->address = (void *)ST;
+    if ((q = find_req(R_EST)))
+        q[5] = V(sr);
+    struct limine_efi_memmap_response *er = TAKE(struct limine_efi_memmap_response);
+    u64 *qe = find_req(R_EMAP);
+    struct limine_memmap_response *mm = TAKE(struct limine_memmap_response);
+    u64 *qm = find_req(R_MAP);
+
+    /* the last memory map, and goodbye to the firmware */
+    for (int tries = 0;; tries++) {
+        msize = mcap;
+        if (BS->get_memory_map(&msize, (mem_desc *)emap, &mkey, &dsize, &dver))
+            fail("No memory map");
+        if (!BS->exit_boot_services(IMG, mkey)) {
+            break;
+        }
+        if (tries > 4)
+            fail("The firmware does not let go");
+    }
+    /* the map for the kernel: sorted by the firmware already, neighbours of one kind merged */
+    u64 n = 0;
+    for (u64 o = 0; o + dsize <= msize && n < MAXMAP; o += dsize) {
+        mem_desc *d = (mem_desc *)(emap + o);
+        u64 t = memmap_type(d->type), b = d->phys, l = d->pages * PAGE;
+        if (d->type == M_MMIO || d->type == M_MMIO_PORT)
+            continue;
+        if (b >= fbp && b < fbp + fbn)
+            continue;
+        if (n && ment[n - 1].type == t && ment[n - 1].base + ment[n - 1].length == b) {
+            ment[n - 1].length += l;
+            continue;
+        }
+        ment[n].base = b;
+        ment[n].length = l;
+        ment[n].type = t;
+        n++;
+    }
+    if (n < MAXMAP) {
+        ment[n].base = fbp;
+        ment[n].length = (fbn + PAGE - 1) & ~(PAGE - 1);
+        ment[n].type = LIMINE_MEMMAP_FRAMEBUFFER;
+        n++;
+    }
+    /* keep it sorted: the framebuffer entry goes to its place */
+    for (u64 i = n - 1; i > 0 && ment[i].base < ment[i - 1].base; i--) {
+        struct limine_memmap_entry t = ment[i];
+        ment[i] = ment[i - 1];
+        ment[i - 1] = t;
+    }
+    for (u64 i = 0; i < n; i++)
+        mptr[i] = (struct limine_memmap_entry *)V(&ment[i]);
+    mm->entry_count = n;
+    mm->entries = (struct limine_memmap_entry **)V(mptr);
+    if (qm)
+        qm[5] = V(mm);
+    er->memmap = (void *)V(emap);
+    er->memmap_size = msize;
+    er->desc_size = dsize;
+    er->desc_version = dver;
+    if (qe)
+        qe[5] = V(er);
+    jump((u64)pml4, V(stack + 16 * PAGE), k_entry, gdtr);
+}

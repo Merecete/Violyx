@@ -14,18 +14,16 @@ included when Violyx is redistributed, also as a prebuilt image.
 Component                License
   What it does, where the license text is
 ------------------------------------------------------------------
-Limine 9.x               BSD-2-Clause
-  BIOS and UEFI bootloader, third_party/limine/LICENSE
-Limine dependencies      BSD, MIT, Zlib, Apache-2.0 WITH
-                         LLVM-exception and others
-  inside the Limine binaries, third_party/limine/3RDPARTY.md
 kernel/limine.h          0BSD
-  Limine boot protocol, in the file header
+  definitions of the Limine boot protocol, the way Boot-Cat
+  hands the kernel what it needs (no code of the Limine boot
+  loader is in Violyx), in the file header
 lwIP 2.2.1               BSD-3-Clause
   TCP/IP stack, third_party/lwip/COPYING
 Mbed TLS 3.6.7           Apache-2.0 (chosen from
                          Apache-2.0 OR GPL-2.0-or-later)
-  TLS and certificates, third_party/mbedtls/LICENSE
+  TLS and certificates in the browser; in the kernel the signature
+  check of updates (SHA-256, ECDSA), third_party/mbedtls/LICENSE
 stb_image 2.30           MIT or Public Domain
   images and gzip in sdk/helpers/vxdec.c,
   third_party/stb/LICENSE
@@ -55,7 +53,8 @@ OpenBSD rge driver       ISC
   Realtek RTL8125/8126 (kernel/rge.c, kernel/rge_reg.h,
   adapted, no Realtek firmware), third_party/rge/LICENSE
 Spleen 8x16              BSD-2-Clause
-  system font, third_party/spleen/LICENSE
+  system font, also in the boot loader Boot-Cat,
+  third_party/spleen/LICENSE
 chibicc                  MIT
   the C compiler cc (system/cc/chibicc, adapted, and
   system/cc/include-cc), system/cc/chibicc/LICENSE

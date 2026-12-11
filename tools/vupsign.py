@@ -151,8 +151,9 @@ def pack(keyfile, outdir, notes=None):
     if pub_bytes(q) != pub_bytes(header_pub()):
         sys.exit("this key does not belong to system/update_key.h")
     ver = re.search(r'"(.*)"', open(os.path.join(ROOT, "kernel", "version.h")).read()).group(1)
-    files = [("boot/violyx.elf", os.path.join(ROOT, "build", "violyx.elf"))]
-    ins = os.path.join(ROOT, "build", "install.bin")
+    # the Boot-Cat variant packs its own kernel and installer image (VUP_ELF, VUP_INSTALL)
+    files = [("boot/violyx.elf", os.environ.get("VUP_ELF") or os.path.join(ROOT, "build", "violyx.elf"))]
+    ins = os.environ.get("VUP_INSTALL") or os.path.join(ROOT, "build", "install.bin")
     if os.path.exists(ins):
         files.append(("boot/install.bin", ins))
     data = [open(p, "rb").read() for _, p in files]
@@ -164,7 +165,7 @@ def pack(keyfile, outdir, notes=None):
     body = h.encode() + b"".join(data)
     vup = body + sign(d, body)
     os.makedirs(outdir, exist_ok=True)
-    name = "Violyx_v%s.vup" % ver
+    name = "Violyx_v%s%s.vup" % (ver, "_" + os.environ["VUP_NAME"] if os.environ.get("VUP_NAME") else "")
     open(os.path.join(outdir, name), "wb").write(vup)
     m = "violyx-update 1\nversion %s\nfile %s\nsize %d\nsha256 %s\nnotes\n" % (
         ver, name, len(vup), hashlib.sha256(vup).hexdigest())

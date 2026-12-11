@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Builds an ISO with El Torito for BIOS and UEFI (without xorriso)."""
+"""Builds an ISO with El Torito for UEFI (without xorriso): the firmware starts Boot-Cat from a
+small FAT image, Boot-Cat reads the kernel from the ISO 9660 file system.
+
+mkiso.py KERNEL EFI.IMG BOOTX64.EFI OUT [INSTALL.BIN]
+"""
 
 import os, struct, sys, time
 
-kernel, lim, conf, out = sys.argv[1:5]
+kernel, efiimg, bootx64, out = sys.argv[1:5]
 module = sys.argv[5] if len(sys.argv) > 5 else None
 S = 2048
-rd = lambda n: open(os.path.join(lim, n), "rb").read()
 root = {
-    "limine-bios-cd.bin": bytearray(rd("limine-bios-cd.bin")),
-    "limine-uefi-cd.bin": rd("limine-uefi-cd.bin"),
-    "limine-bios.sys": rd("limine-bios.sys"),
-    "limine.conf": open(conf, "rb").read(),
+    "efi.img": open(efiimg, "rb").read(),  # what the UEFI firmware starts: Boot-Cat
     "boot": dict(
         {"violyx.elf": open(kernel, "rb").read()},
         **({"install.bin": open(module, "rb").read()} if module else {})
     ),
-    "EFI": {"BOOT": {"BOOTX64.EFI": rd("BOOTX64.EFI")}},
+    "EFI": {"BOOT": {"BOOTX64.EFI": open(bootx64, "rb").read()}},
 }
 secs = lambda n: max(1, (n + S - 1) // S)
 both16 = lambda v: struct.pack("<H", v) + struct.pack(">H", v)
@@ -111,17 +111,7 @@ for i, d in enumerate(dirs):
     be += bytes([len(n), 0]) + struct.pack(">IH", d["lba"], d["parent"] + 1) + n + pad
 img[PL * S : PL * S + len(le)] = le
 img[PM * S : PM * S + len(be)] = be
-bios_lba = dirs[0]["f"]["limine-bios-cd.bin"]
-efi_lba = dirs[0]["f"]["limine-uefi-cd.bin"]
-bin_ = root["limine-bios-cd.bin"]
-ck = (
-    sum(
-        struct.unpack_from("<I", bytes(bin_).ljust((len(bin_) + 3) & ~3, b"\0"), o)[0]
-        for o in range(64, (len(bin_) + 3) & ~3, 4)
-    )
-    & 0xFFFFFFFF
-)
-struct.pack_into("<IIII", bin_, 8, 16, bios_lba, len(bin_), ck)
+efi_lba = dirs[0]["f"]["efi.img"]
 for d, k, v, l in files:
     img[l * S : l * S + len(v)] = v
 pvd = bytearray(S)
@@ -158,24 +148,15 @@ term[0:7] = b"\xffCD001\x01"
 img[18 * S : 19 * S] = term
 c = bytearray(S)
 c[0] = 1
-c[1] = 0
+c[1] = 0xEF  # platform: UEFI
 c[4:28] = b"VIOLYX".ljust(24, b"\0")
 c[30] = 0x55
 c[31] = 0xAA
 w = sum(struct.unpack_from("<H", c, o)[0] for o in range(0, 32, 2)) & 0xFFFF
 struct.pack_into("<H", c, 28, (-w) & 0xFFFF)
-c[32] = 0x88
+c[32] = 0x88  # bootable, no emulation: the FAT image with Boot-Cat
 c[33] = 0
-struct.pack_into("<HBBHI", c, 34, 0, 0, 0, 4, bios_lba)
-c[64] = 0x91
-c[65] = 0xEF
-struct.pack_into("<H", c, 66, 1)
-c[68:92] = b"UEFI".ljust(24, b"\0")
-c[96] = 0x88
-c[97] = 0
-struct.pack_into(
-    "<HBBHI", c, 98, 0, 0, 0, min(len(root["limine-uefi-cd.bin"]) // 512, 0xFFFF), efi_lba
-)
+struct.pack_into("<HBBHI", c, 34, 0, 0, 0, min(len(root["efi.img"]) // 512, 0xFFFF), efi_lba)
 img[CAT * S : CAT * S + S] = c
 open(out, "wb").write(img)
 print(out, len(img) // 1024, "KiB")

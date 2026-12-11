@@ -4,9 +4,14 @@
 import socket, subprocess, sys, time, os
 from PIL import Image
 
-QEMU = os.environ.get("QEMU", "/root/tools/qemu/build64/qemu-system-x86_64")
-FW = os.environ.get("VIOLYX_FW", "/root/tools/fw/code.fd")
-BIOS = os.environ.get("QEMU_BIOS", "/root/tools/qemu/pc-bios")
+def _first(*paths):
+    return next((p for p in paths if os.path.exists(p)), paths[0])
+
+
+# an own build of QEMU if there is one, else the one of the system (Ubuntu: qemu-system-x86, ovmf)
+QEMU = os.environ.get("QEMU", _first("/root/tools/qemu/build64/qemu-system-x86_64", "/usr/bin/qemu-system-x86_64"))
+FW = os.environ.get("VIOLYX_FW", _first("/root/tools/fw/code.fd", "/usr/share/OVMF/OVMF_CODE_4M.fd"))
+BIOS = os.environ.get("QEMU_BIOS", _first("/root/tools/qemu/pc-bios", "/usr/share/qemu"))
 
 
 class VM:
