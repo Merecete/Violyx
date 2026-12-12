@@ -1942,9 +1942,13 @@ void ui_run(void) {
             }
             idle();
         }
+        /* programs in the background also run while keys come quickly one after the other (a game
+         * held down), still with the held keys free as between two keys: a game asking for them
+         * must not see them let go at every repeat */
+        ui_keys_free = 1;
+        prog_bg();
         ui_keys_free = 0; /* menus and dialogs of the system: no program sees the keys */
         input = ticks;
-        prog_bg(); /* also while keys come quickly one after the other (a game held down) */
         if (k.key == K_REBOOT) {
             a_reboot();
             continue;
