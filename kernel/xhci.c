@@ -21,7 +21,15 @@ typedef struct ud {
     ring ep0;
     struct ud *kid[16];
     u8 ktr[16];
+    u8 kre[16];   /* how often the device at a hub port was tried again */
+    int retry;    /* root port: how often tried again */
+    u64 again;    /* not before this tick */
 } ud_t;
+/* A device that does not answer when it is first asked (some keyboards right after the firmware
+ * let go of them, or while they still wake up) is asked again twice, 1.5 seconds apart, instead of
+ * staying dead until it is plugged in again. */
+#define RETRIES 2
+#define RETRY_T 150
 #define MAXP  64
 #ifdef BOOTDIAG
 #define XD(...)                                                                                    \
@@ -1929,7 +1937,16 @@ static void hub_poll(ud_t *q) {
             q->kid[p] = 0;
         }
         if (csc || !(st & 1))
+            q->ktr[p] = q->kre[p] = 0;
+        if ((st & 1) && q->ktr[p] && q->kid[p] && !q->kid[p]->kind && q->kre[p] < RETRIES &&
+            ticks >= q->kid[p]->again) { /* it did not answer: once more */
+            ud_t *k = q->kid[p];
+            dev_gone(k);
+            kid_used[k - kids] = 0;
+            q->kid[p] = 0;
             q->ktr[p] = 0;
+            q->kre[p]++;
+        }
         if (!(st & 1) || q->ktr[p])
             continue;
         q->ktr[p] = 1;
@@ -1972,16 +1989,18 @@ static void hub_poll(ud_t *q) {
             ttp = p;
         }
         dev_attach(k, q->rport, sp, rt_, tts, ttp, q->depth + 1);
+        k->again = ticks + RETRY_T;
     }
     for (int p = 1; p <= q->hn; p++)
         if (q->kid[p] && q->kid[p]->kind == 3)
             hub_poll(q->kid[p]);
 }
-static void port_attach(int n) {
+static void port_attach(int n, int again) {
     u32 s = PS(n);
+    pt[n].again = ticks + RETRY_T;
     if (!(s & 1) || s == 0xFFFFFFFFu || UH->stuck)
         return;
-    if (!(s & 2)) {
+    if (!(s & 2) || again) {
         PS(n) = (s & 0x0E00C200) | (1 << 4);
         for (int i = 0; i < 200000 && !(PS(n) & (1 << 21)); i++)
             udelay(5);
@@ -2025,10 +2044,13 @@ void usb_hotplug(void) {
             if ((csc || !(s & 1)) && pt[n].slot)
                 dev_gone(&pt[n]);
             if (csc || !(s & 1))
-                pt[n].tried = 0;
+                pt[n].tried = pt[n].retry = 0;
             if ((s & 1) && !pt[n].tried) {
                 pt[n].tried = 1;
-                port_attach(n);
+                port_attach(n, 0);
+            } else if ((s & 1) && !pt[n].kind && pt[n].retry < RETRIES && ticks >= pt[n].again) {
+                pt[n].retry++;
+                port_attach(n, 1);
             } else if (pt[n].kind == 3)
                 hub_poll(&pt[n]);
         }
@@ -2249,7 +2271,7 @@ static void xhci_init2(const pci_t *c) {
             continue;
         XD("  xHCI: Port %d belegt (%08x), melde an", n + 1, s);
         pt[n].tried = 1;
-        port_attach(n);
+        port_attach(n, 0);
         XD("  xHCI: Port %d: Art %d, Schritt %d, %04x:%04x%s", n + 1, pt[n].kind, pt[n].step,
            pt[n].vid, pt[n].pid, UH->stuck ? ", Controller antwortet nicht" : "");
     }
@@ -2257,7 +2279,8 @@ static void xhci_init2(const pci_t *c) {
     nhc++;
 }
 /* HID usage code -> set 1 scan code, 0x100 = E0 prefix */
-static const u16 map[101] = {[4] = 0x1E,
+static const u16 map[102] = {[0x65] = 0x15D, /* the menu key */
+                             [4] = 0x1E,
                              0x30,
                              0x2E,
                              0x20,
@@ -2373,7 +2396,7 @@ static void report(hidkb_t *k, const u8 *r) {
     }
     for (int i = 2; i < 8; i++) {
         u8 u = k->last[i];
-        if (u && u <= 100 && map[u] && !has(r, u)) {
+        if (u && u <= 101 && map[u] && !has(r, u)) {
             sc(map[u], 1);
             if (rep_sc == map[u])
                 rep_sc = 0;
@@ -2381,7 +2404,7 @@ static void report(hidkb_t *k, const u8 *r) {
     }
     for (int i = 2; i < 8; i++) {
         u8 u = r[i];
-        if (u && u <= 100 && map[u] && !has(k->last, u)) {
+        if (u && u <= 101 && map[u] && !has(k->last, u)) {
             sc(map[u], 0);
             rep_sc = map[u];
             rep_at = ticks + 50;

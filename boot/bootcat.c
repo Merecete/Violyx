@@ -544,6 +544,7 @@ typedef struct {
     u32 color;
     handle h;
     u16 path[160];
+    int rem; /* on a stick, a card or a CD: never chosen by itself */
 } os_t;
 #define MAXOS 12
 static os_t oss[MAXOS];
@@ -604,6 +605,16 @@ static int ci_path_eq(const u16 *a, const u16 *b) {
             return 0;
     return *a == *b;
 }
+/* a stick, a card or a CD: on USB, an SD/eMMC reader, or a medium that can be taken out */
+static int is_removable(handle h) {
+    dev_path *dp;
+    block_io *b;
+    if (!BS->handle_proto(h, &G_DEVICE_PATH, (void **)&dp))
+        for (int k = 0; k < 32 && dp->type != 0x7F && dp->len >= 4; k++, dp = (dev_path *)((u8 *)dp + dp->len))
+            if (dp->type == 3 && (dp->sub == 5 || dp->sub == 15 || dp->sub == 16 || dp->sub == 0x1A))
+                return 1;
+    return !BS->handle_proto(h, &G_BLOCK_IO, (void **)&b) && b->media && b->media->removable;
+}
 static void os_add(const char *name, handle h, const u16 *path) {
     for (int i = 0; i < nos; i++)
         if (oss[i].h == h && ci_path_eq(oss[i].path, path))
@@ -627,9 +638,13 @@ static void os_add(const char *name, handle h, const u16 *path) {
     } else
         o->color = 0xD0D0D0;
     o->h = h;
-    for (i = 0; path[i] && i < 159; i++)
-        o->path[i] = path[i];
-    o->path[i] = 0;
+    int j = 0; /* always from the root: \\EFI\\... */
+    if (path[0] != '\\' && path[0] != '/')
+        o->path[j++] = '\\';
+    for (i = 0; path[i] && j < 159; i++)
+        o->path[j++] = path[i];
+    o->path[j] = 0;
+    o->rem = is_removable(h);
 }
 static handle *fs_handles;
 static u64 nfs;
@@ -692,18 +707,152 @@ static void os_from_firmware(void) {
         }
     }
 }
-static void os_scan(void) { /* the Windows Boot Manager without a firmware entry */
+/* ---------- systems without a firmware entry ----------
+ * Every other volume is looked at: the Windows Boot Manager, the loaders of Linux, BSD and rEFInd
+ * in \EFI\<name>\, and last the standard file \EFI\BOOT\BOOTX64.EFI that every bootable stick,
+ * card or disk has. That one only counts on a volume nothing else was found on, since installed
+ * systems keep a copy of their loader there. */
+static const guid G_FSINFO = {0x09576E93, 0x6D3F, 0x11D2, {0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
+static int has_file(file *r, const u16 *p) {
+    file *f;
+    if (r->open(r, &f, p, 1, 0))
+        return 0;
+    f->close(f);
+    return 1;
+}
+/* an entry from this volume already, in this folder (0: anywhere) */
+static int vol_has(handle h, const u16 *dir, int dl) {
+    for (int i = 0; i < nos; i++) {
+        if (oss[i].h != h)
+            continue;
+        if (!dir)
+            return 1;
+        int k = 0;
+        while (k < dl && oss[i].path[k] && lower(oss[i].path[k] == '/' ? '\\' : oss[i].path[k]) == lower(dir[k]))
+            k++;
+        if (k == dl)
+            return 1;
+    }
+    return 0;
+}
+static void u16cat(u16 *d, const u16 *a, int max) {
+    int n = 0;
+    while (d[n])
+        n++;
+    while (*a && n < max - 1)
+        d[n++] = *a++;
+    d[n] = 0;
+}
+static int ci_eq16(const u16 *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if (lower(*a) != lower(*b))
+            return 0;
+    return !*a && !*b;
+}
+/* the label of a volume, unless it is one of the usual ones that say nothing */
+static void vol_label(file *r, char *o, int max) {
+    static u8 b[512];
+    u64 sz = sizeof b - 2;
+    o[0] = 0;
+    if (r->info(r, &G_FSINFO, &sz, b) || sz < 38)
+        return;
+    b[sz] = b[sz + 1] = 0;
+    const u16 *l = (const u16 *)(b + 36);
+    int n = 0;
+    for (; l[n] && n < max - 1; n++)
+        o[n] = l[n] >= 32 && l[n] < 127 ? (char)l[n] : '?';
+    while (n && o[n - 1] == ' ')
+        n--;
+    o[n] = 0;
+    static const char *const dull[] = {"NO NAME", "EFI", "ESP", "SYSTEM", "BOOT", "EFI SYSTEM", "EFISYS"};
+    for (unsigned i = 0; i < sizeof dull / sizeof dull[0]; i++)
+        if (n == (int)slen(dull[i]) && ci_has(o, dull[i]))
+            o[0] = 0;
+}
+/* Boot-Cat itself in a BOOTX64.EFI: another Violyx */
+static int is_bootcat(file *r, const u16 *p) {
+    static u8 b[128 * 1024];
+    file *f;
+    if (r->open(r, &f, p, 1, 0))
+        return 0;
+    u64 n = sizeof b;
+    int ok = !f->read(f, &n, b);
+    f->close(f);
+    for (u64 i = 0; ok && i + 17 <= n; i++)
+        if (b[i] == 'B' && memeq(b + i, "BOOT-CAT-LOADER 1", 17))
+            return 1;
+    return 0;
+}
+static void os_scan(void) {
     static const u16 win[] = u"\\EFI\\Microsoft\\Boot\\bootmgfw.efi";
+    static const u16 dflt[] = u"\\EFI\\BOOT\\BOOTX64.EFI";
+    static const u16 *const ld[] = {u"shimx64.efi", u"grubx64.efi", u"loader.efi", u"refind_x64.efi",
+                                    u"systemd-bootx64.efi"};
     for (u64 i = 0; i < nfs; i++) {
-        if (fs_handles[i] == self_dev)
+        handle h = fs_handles[i];
+        if (h == self_dev)
             continue;
         fs *v;
-        file *r, *f;
-        if (BS->handle_proto(fs_handles[i], &G_FS, (void **)&v) || v->open_volume(v, &r))
+        file *r, *d;
+        if (BS->handle_proto(h, &G_FS, (void **)&v) || v->open_volume(v, &r))
             continue;
-        if (!r->open(r, &f, win, 1, 0)) {
-            f->close(f);
-            os_add("Windows", fs_handles[i], win);
+        if (has_file(r, win) && !vol_has(h, u"\\EFI\\Microsoft\\", 15))
+            os_add("Windows", h, win);
+        /* \EFI\<name>\: Linux, BSD, rEFInd */
+        if (!r->open(r, &d, u"\\EFI", 1, 0)) {
+            static u8 e[1024];
+            for (int guard = 0; guard < 64; guard++) {
+                u64 n = sizeof e - 2;
+                if (d->read(d, &n, e) || !n)
+                    break;
+                e[n] = e[n + 1] = 0;
+                if (!(*(u64 *)(e + 72) & 0x10) || n < 84)
+                    continue; /* not a folder */
+                const u16 *nm = (const u16 *)(e + 80);
+                if (nm[0] == '.' || ci_eq16(nm, "BOOT") || ci_eq16(nm, "Microsoft"))
+                    continue;
+                u16 dir[80] = u"\\EFI\\";
+                u16cat(dir, nm, 70);
+                u16cat(dir, u"\\", 80);
+                int dl = 0;
+                while (dir[dl])
+                    dl++;
+                if (vol_has(h, dir, dl))
+                    continue;
+                for (unsigned k = 0; k < sizeof ld / sizeof ld[0]; k++) {
+                    u16 p[160] = {0};
+                    u16cat(p, dir, 160);
+                    u16cat(p, ld[k], 160);
+                    if (!has_file(r, p))
+                        continue;
+                    char name[64];
+                    int q = 0;
+                    for (; nm[q] && q < 40; q++)
+                        name[q] = nm[q] < 128 ? (char)nm[q] : '?';
+                    name[q] = 0;
+                    if (ci_eq16(nm, "refind"))
+                        memcpy(name, "rEFInd", 7);
+                    else if (ci_eq16(nm, "freebsd"))
+                        memcpy(name, "FreeBSD", 8);
+                    os_add(name, h, p);
+                    break;
+                }
+            }
+            d->close(d);
+        }
+        /* the standard file, on a volume nothing else came from */
+        if (!vol_has(h, 0, 0) && has_file(r, dflt)) {
+            char name[64], lb[40];
+            vol_label(r, lb, sizeof lb);
+            int rem = is_removable(h);
+            const char *base = is_bootcat(r, dflt) ? "Violyx" : lb[0] ? lb : rem ? "USB / SD" : "Other system";
+            int q = 0;
+            for (; base[q] && q < 40; q++)
+                name[q] = base[q];
+            name[q] = 0;
+            if (memeq(base, "Violyx", 7)) /* not to be mixed up with this one */
+                memcpy(name + q, rem ? " (USB)" : " (2)", rem ? 7 : 5);
+            os_add(name, h, dflt);
         }
         r->close(r);
     }
@@ -746,7 +895,7 @@ static int manager(void) {
     last[ls] = 0;
     int n = nos + 1, sel = 0; /* 0: Violyx, then the others */
     for (int i = 0; i < nos; i++)
-        if (ls && memeq(oss[i].name, last, ls + 1))
+        if (ls && !oss[i].rem && memeq(oss[i].name, last, ls + 1))
             sel = i + 1;
     int NS = fbh >= 1000 ? 3 : 2, cw = 8 * NS, chh = 16 * NS, gap = chh * 2;
     int top = (int)fbh / 2 - (n * gap) / 2, left = 500; /* 5 seconds */
@@ -802,7 +951,8 @@ static int manager(void) {
         }
         if (left == 0) {
             const char *nm = sel ? oss[sel - 1].name : "Violyx";
-            if (!(ls == slen(nm) && memeq(last, nm, ls)))
+            /* a stick is not remembered: next time it may be gone */
+            if (!(sel && oss[sel - 1].rem) && !(ls == slen(nm) && memeq(last, nm, ls)))
                 ST->rt->set_var(u"BootCatLast", &G_BOOTCAT, 7, slen(nm), nm);
             return sel;
         }

@@ -1963,7 +1963,7 @@ void ui_run(void) {
                 continue;
             }
         }
-        if (k.key == K_F10) {
+        if (k.key == K_F10 && !(k.mods & M_SHIFT)) { /* Shift+F10 is the program's context menu */
             menu(0);
             continue;
         }

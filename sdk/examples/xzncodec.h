@@ -2866,7 +2866,14 @@ static int xd_open(xdec *d, const char *path) {
 /* ---------- WAV in parts: big files and the tracks of audio CDs ---------- */
 /* ISO 8859-1 (the usual text of WAV tags) to the characters of Violyx */
 static void wav_latin(char *o, const xu8 *p, long l) {
-    int k = 0;
+    int k = 0, u8 = 0;
+    for (long i = 0; i + 1 < l && p[i]; i++) /* newer files have UTF-8 */
+        if ((p[i] & 0xE0) == 0xC0 && (p[i + 1] & 0xC0) == 0x80)
+            u8 = 1;
+    if (u8) {
+        mka_str(o, p, l);
+        return;
+    }
     for (long i = 0; i < l && k < 69 && p[i]; i++) {
         int c = p[i];
         c = c < 0x80    ? c

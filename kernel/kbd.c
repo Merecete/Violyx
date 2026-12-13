@@ -131,6 +131,13 @@ void kbd_in(u8 s) {
         push(K_PRINT);
         return;
     }
+    if (e && c == 0x5D) { /* the menu key: like Shift+F10, the context menu of a program */
+        int sv = shift;
+        shift = 1;
+        push(K_F10);
+        shift = sv;
+        return;
+    }
     if (e) {
         u16 k = nav(c);
         if (k) {

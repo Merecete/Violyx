@@ -5,7 +5,7 @@
    The player runs on in the background while other windows are on top.
    Space play/pause, Left/Right seek, Up/Down volume, N next, P previous, S stop, M mute,
    R repeat, Z shuffle, B/V balance, E equalizer, C colours, W mini player, I info,
-   A add files, Tab playlist, F1 or H shows all keys. */
+   A add files, Tab playlist, T or Shift+F10 edit tags, F1 or H shows all keys. */
 #include "violyx.h"
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +86,8 @@ void qsort(void *b, size_t n, size_t s,
 #include "xznlogo.h"
 #include "xznflac.h" /* CD rips */
 #include "xznogg.h"
+#define tg_alloc(n) vx_alloc(n)
+#include "xzntags.h" /* Edit tags: MP3, FLAC, OGG and WAV */
 #include "vxhttps.h" /* MusicBrainz lookups for CDs without CD-Text */
 
 __asm__(
@@ -148,7 +150,9 @@ enum {
     O_FIND,
     O_ABOUT,
     O_LIC,
-    O_CD
+    O_CD,
+    O_TAGS, /* Edit tags */
+    O_CTX   /* the context menu of a track (Shift+F10, the menu key) */
 };
 static const char *errmsg = 0;
 static char title[140], artist[70], song[70];
@@ -2708,6 +2712,8 @@ static void draw_help(void) {
                                      "Umschalt+Hoch/Runter  Titel verschieben",
                                      "X  Liste leeren",
                                      "/  Suchen",
+                                     "T  Tags bearbeiten",
+                                     "Umschalt+F10  Kontextmenue",
                                      "AUDIO-CD",
                                      "D  CD-Fenster: spielen, rippen",
                                      0};
@@ -2734,6 +2740,8 @@ static void draw_help(void) {
                                      "Shift+Up/Down  Move track",
                                      "X  Clear list",
                                      "/  Search",
+                                     "T  Edit tags",
+                                     "Shift+F10  Context menu",
                                      "AUDIO CD",
                                      "D  CD window: play, rip",
                                      0};
@@ -3014,8 +3022,11 @@ static void draw_vol(int y) {
     tx(W - 15, y, presets[st.preset].n, S->dim, S->panel, 9);
     tx(W - 5, y, st.mute ? "MUTE" : "", S->top, S->panel, 4);
 }
+static int list_y, list_rows; /* where the tracks are on screen, for the context menu */
 static void draw_list(int y, int rows) {
     char b[10];
+    list_y = y + 1;
+    list_rows = rows;
     fillr(0, y, W, 1, S->raised);
     tx(1, y, "PLAYLIST", focus_list ? S->hi : S->lcd, S->raised, 10);
     numtxt(b, nt);
@@ -3050,6 +3061,10 @@ static void draw_list(int y, int rows) {
         }
     }
 }
+static void draw_ctx(void);
+static void draw_tags(void);
+static const char *tg_note;
+static long tg_note_until;
 static void draw(long t) {
     W = vx_cols();
     H = vx_rows();
@@ -3125,7 +3140,10 @@ static void draw(long t) {
                 b[n++] = *ch_;
         }
         b[n] = 0;
-        tx(1, y, b, S->dim, S->raised, W / 2);
+        if (tg_note && vx_ms() < tg_note_until)
+            tx(1, y, tg_note, S->hi, S->raised, W / 2);
+        else
+            tx(1, y, b, S->dim, S->raised, W / 2);
         const char *h = vx_english() ? "F1 keys  A add  D CD  Tab list  E EQ"
                                      : "F1 Tasten  A hinzu  D CD  Tab Liste  E EQ";
         tx(W - (int)strlen(h) - 1, y, h, S->dim, S->raised, W);
@@ -3144,6 +3162,10 @@ static void draw(long t) {
         draw_picker();
     if (overlay == O_CD)
         draw_cd();
+    if (overlay == O_CTX)
+        draw_ctx();
+    if (overlay == O_TAGS)
+        draw_tags();
     vx_show();
 }
 static void set_overlay(int o) {
@@ -3224,10 +3246,368 @@ static int open_arg(void) {
         play(i, 0, 0);
     return 1;
 }
+/* ---------- Edit tags: the window of the original, for the keyboard ----------
+ * Shift+F10 (or the menu key) on a track opens its context menu with "Edit tags...", T opens the
+ * window right away. Six fields, Tab or Up/Down go from one to the next, Enter saves, Esc
+ * cancels. Saving writes a new copy of the file next to it, piece by piece while the music goes
+ * on, and only then puts it in place of the old one: if the power goes off in between, the old
+ * file is still there. Fields that were not touched stay in the file exactly as they were. */
+#define TGW 120 /* characters per field */
+static tg_plan tgp;
+static tg_vals tgv;
+static int tg_track = -1, tg_focus, tg_cur, tg_ro, tg_saving, tg_resume;
+static char tg_ed[TG_N][TGW + 1], tg_path[PATHN], tg_tmp[PATHN + 12], tg_old[PATHN + 12];
+static const char *tg_msg;
+static int ctx_item;
+static long tg_rd_(void *c, void *b, long off, long n) {
+    long k = vx_read_at((const char *)c, b, (unsigned long)off, (size_t)n);
+    return k < 0 ? 0 : k;
+}
+static int tg_wr_(void *c, const void *b, long n, int first) {
+    long r = first ? vx_write((const char *)c, b, (size_t)n) : vx_append((const char *)c, b, (size_t)n);
+    return r < 0 ? -1 : 0;
+}
+/* UTF-8 of the file <-> the characters of Violyx */
+static void tg_to437(const char *s, char *o, int max) {
+    int k = 0, c;
+    while ((c = tg_u8get(&s)) && k < max) {
+        int x = c < 127 && c >= 32 ? c : '?';
+        if (c >= 128)
+            for (int i = 0; i < 128; i++)
+                if (xf_cp437[i] == c)
+                    x = 128 + i;
+        o[k++] = (char)x;
+    }
+    o[k] = 0;
+}
+static void tg_from437(const char *s, char *o, int max) {
+    int k = 0;
+    for (; *s && k < max - 5; s++) {
+        int c = (unsigned char)*s;
+        k += tg_u8put(o + k, c < 128 ? c : xf_cp437[c - 128]);
+    }
+    o[k] = 0;
+}
+static int tg_writable(const char *p) {
+    static const char *const ok[3] = {"/home/", "/downloads/", "/drives/"};
+    if (!memcmp(p, "/drives/cd", 10))
+        return 0;
+    for (int i = 0; i < 3; i++)
+        if (!memcmp(p, ok[i], strlen(ok[i])))
+            return 1;
+    return 0;
+}
+static void tg_open(int i) {
+    int en = vx_english();
+    if (i < 0 || i >= nt)
+        return;
+    if (st.mini)
+        set_mini(0);
+    tg_track = i;
+    tg_focus = tg_cur = tg_saving = 0;
+    tg_msg = 0;
+    tg_ro = 1;
+    memset(tg_ed, 0, sizeof tg_ed);
+    tg_cpy(tg_path, list[i].path);
+    set_overlay(O_TAGS);
+    vx_stat_t s;
+    int k = tg_kind(tg_path);
+    if (tg_path[0] != '/' || vx_stat(tg_path, &s) < 0 || s.dir) {
+        tg_msg = en ? "This track is not a file that can be changed."
+                    : "Dieser Titel ist keine Datei, die man aendern kann.";
+        return;
+    }
+    if (!k) {
+        tg_msg = en ? "Tags can be changed in MP3, FLAC, OGG and WAV files."
+                    : "Tags lassen sich in MP3-, FLAC-, OGG- und WAV-Dateien aendern.";
+        return;
+    }
+    int r = tg_load(&tgp, k, (long)s.size, tg_rd_, tg_path, &tgv);
+    if (r) {
+        tg_msg = r == TG_EBIG ? (en ? "The tags of this file are too big." : "Die Tags dieser Datei sind zu gross.")
+                 : r == TG_EIO ? (en ? "The file could not be read." : "Die Datei liess sich nicht lesen.")
+                               : (en ? "The tags of this file are not understood."
+                                     : "Die Tags dieser Datei sind unbekannt.");
+        return;
+    }
+    for (int f = 0; f < TG_N; f++)
+        tg_to437(tgv.v[f], tg_ed[f], TGW);
+    if (!tg_writable(tg_path)) {
+        tg_msg = en ? "Only files in /home, /downloads or on USB drives can be changed."
+                    : "Nur Dateien in /home, /downloads oder auf USB-Laufwerken lassen sich aendern.";
+        return;
+    }
+    tg_ro = 0;
+    tg_cur = (int)strlen(tg_ed[0]);
+}
+static void tg_close(void) {
+    if (tg_saving) /* cancelled while saving: the old file stays, the copy goes */
+        vx_remove(tg_tmp);
+    tg_saving = 0;
+    set_overlay(O_NONE);
+}
+static void tg_fail(const char *de, const char *en) {
+    if (tg_saving)
+        vx_remove(tg_tmp);
+    tg_saving = 0;
+    tg_msg = vx_english() ? en : de;
+}
+static void tg_save(void) {
+    int changed = 0;
+    for (int f = 0; f < TG_N; f++) {
+        char o[TGW + 1];
+        tg_to437(tgv.v[f], o, TGW);
+        tgv.ch[f] = strcmp(o, tg_ed[f]) != 0; /* only what was really changed */
+        if (tgv.ch[f])
+            tg_from437(tg_ed[f], tgv.nv[f], TG_LEN);
+        changed |= tgv.ch[f];
+    }
+    if (!changed) {
+        tg_close();
+        return;
+    }
+    size_t n = strlen(tg_path);
+    if (n + 10 >= sizeof tg_tmp) {
+        tg_fail("Der Dateiname ist zu lang.", "The file name is too long.");
+        return;
+    }
+    if (tg_make(&tgp, &tgv)) {
+        tg_fail("Die neuen Tags passen nicht in den Speicher.", "The new tags do not fit into memory.");
+        return;
+    }
+    long fr = vx_free(tg_path);
+    if (fr >= 0 && fr < tgp.total + (1 << 20)) {
+        tg_fail("Nicht genug Platz fuer die neue Datei.", "Not enough space for the new file.");
+        return;
+    }
+    memcpy(tg_tmp, tg_path, n);
+    memcpy(tg_tmp + n, ".xzn-neu", 9);
+    memcpy(tg_old, tg_path, n);
+    memcpy(tg_old + n, ".xzn-alt", 9);
+    vx_remove(tg_tmp);
+    tg_msg = 0;
+    tg_saving = 1;
+    tg_resume = tg_track == cur && playing && !cdmode && fmt;
+}
+/* one piece per turn of the main loop, so the music does not stop */
+static void tg_tick(void) {
+    if (!tg_saving)
+        return;
+    long t = vx_ms();
+    int r = 0;
+    while (!r && vx_ms() - t < 25) /* a little at a time, the sound must not run dry */
+        r = tg_step(&tgp, tg_rd_, tg_path, tg_wr_, tg_tmp);
+    if (!r)
+        return;
+    vx_stat_t s;
+    if (r < 0 || vx_stat(tg_tmp, &s) < 0 || (long)s.size != tgp.total) {
+        tg_fail("Die neue Datei liess sich nicht schreiben.", "The new file could not be written.");
+        return;
+    }
+    /* the new file is complete: now it takes the place of the old one */
+    vx_remove(tg_old);
+    if (vx_rename(tg_path, tg_old) < 0) {
+        tg_fail("Die Datei liess sich nicht ersetzen.", "The file could not be replaced.");
+        return;
+    }
+    if (vx_rename(tg_tmp, tg_path) < 0) {
+        vx_rename(tg_old, tg_path);
+        tg_fail("Die Datei liess sich nicht ersetzen.", "The file could not be replaced.");
+        return;
+    }
+    vx_remove(tg_old);
+    tg_saving = 0;
+    if (tg_resume && cur == tg_track && playing) { /* on at the same place, from the new file */
+        int was = paused;
+        play(cur, now_ms(), 0);
+        if (was) {
+            paused = 1;
+            au_pause(1);
+        }
+    }
+    tg_note = vx_english() ? "Tags saved" : "Tags gespeichert";
+    tg_note_until = vx_ms() + 3000;
+    set_overlay(O_NONE);
+}
+static void tg_key(int k, int sh) {
+    if (tg_saving) {
+        if (k == VK_ESC)
+            tg_close();
+        return;
+    }
+    int nf = tg_ro ? 0 : TG_N; /* fields, then Save and Cancel */
+    if (tg_ro) {
+        if (k == VK_ESC || k == VK_ENTER)
+            tg_close();
+        return;
+    }
+    char *e = tg_focus < nf ? tg_ed[tg_focus] : 0;
+    int n = e ? (int)strlen(e) : 0;
+    switch (k) {
+        case VK_ESC:
+            tg_close();
+            return;
+        case VK_ENTER:
+            if (tg_focus == nf + 1)
+                tg_close();
+            else
+                tg_save();
+            return;
+        case VK_TAB:
+        case VK_DOWN:
+        case VK_UP:
+            tg_focus = (tg_focus + ((k == VK_UP || (k == VK_TAB && sh)) ? nf + 1 : 1)) % (nf + 2);
+            tg_cur = tg_focus < nf ? (int)strlen(tg_ed[tg_focus]) : 0;
+            return;
+        case VK_LEFT:
+            if (e && tg_cur)
+                tg_cur--;
+            else if (!e)
+                tg_focus = nf;
+            return;
+        case VK_RIGHT:
+            if (e && tg_cur < n)
+                tg_cur++;
+            else if (!e)
+                tg_focus = nf + 1;
+            return;
+        case VK_HOME:
+            tg_cur = 0;
+            return;
+        case VK_END:
+            tg_cur = n;
+            return;
+        case VK_BS:
+            if (e && tg_cur) {
+                memmove(e + tg_cur - 1, e + tg_cur, (size_t)(n - tg_cur + 1));
+                tg_cur--;
+            }
+            return;
+        case VK_DEL:
+            if (e && tg_cur < n)
+                memmove(e + tg_cur, e + tg_cur + 1, (size_t)(n - tg_cur));
+            return;
+    }
+    if (e && k >= 32 && k < 255 && k != 127 && n < TGW) {
+        memmove(e + tg_cur + 1, e + tg_cur, (size_t)(n - tg_cur + 1));
+        e[tg_cur++] = (char)k;
+    }
+}
+static void draw_tags(void) {
+    int en = vx_english();
+    static const char *const lde[TG_N] = {"Titel:", "Interpret:", "Album:", "Genre:", "Jahr:", "Track:"};
+    static const char *const len_[TG_N] = {"Title:", "Artist:", "Album:", "Genre:", "Year:", "Track:"};
+    const char *const *lb = en ? len_ : lde;
+    int gap = H >= 26 ? 2 : 1; /* a free line between the fields, like the original, if there is room */
+    int fe = 6 + (TG_N - 1) * gap; /* the last field */
+    int bw = W - 4 < 72 ? W - 4 : 72, bh = fe + 6, x = (W - bw) / 2, y = (H - bh) / 2;
+    if (y < 0)
+        y = 0;
+    fillr(x, y, bw, bh, S->panel);
+    fillr(x, y, bw, 1, S->bar1);
+    const char *t = en ? "EDIT TAGS" : "TAGS BEARBEITEN";
+    tx(x + (bw - (int)strlen(t)) / 2, y, t, 231, S->bar1, bw);
+    tx(x + bw - 4, y, "\xFE", 231, S->bar1, 1); /* the close box of the original: Esc */
+    tx(x + 3, y + 2, t, S->lcd, S->panel, bw - 6);
+    char nm[NAMEN];
+    base_name(tg_path, nm, NAMEN);
+    tx(x + 3, y + 3, nm, S->hi, S->panel, bw - 6);
+    for (int i = 2; i < bw - 2; i++) {
+        vx_paint(x + i, y + 4, (char)0xC4, S->lcd, S->panel);
+        vx_paint(x + i, y + fe + 2, (char)0xC4, S->lcd, S->panel);
+    }
+    int lx = x + 3, fx = x + 16, fw = bw - 19;
+    for (int f = 0; f < TG_N; f++) {
+        int fy = y + 6 + f * gap, on = !tg_ro && !tg_saving && tg_focus == f;
+        tx(lx, fy, lb[f], on ? S->hi : S->text, S->panel, 12);
+        fillr(fx, fy, fw, 1, S->bg);
+        const char *v = tg_ed[f];
+        int n = (int)strlen(v), from = 0;
+        if (on && tg_cur >= fw) /* long text: the part with the cursor */
+            from = tg_cur - fw + 1;
+        else if (!on && n > fw)
+            from = 0;
+        tx(fx, fy, v + from, tg_ro ? S->dim : S->hi, S->bg, fw);
+        if (on) {
+            int cx = fx + tg_cur - from;
+            char c = tg_cur < n ? v[tg_cur] : ' ';
+            vx_paint(cx, fy, c, S->bg, S->lcd); /* the cursor */
+        }
+    }
+    int by = y + fe + 3; /* the buttons, below them a line of help */
+    if (tg_saving) {
+        long pc = tgp.total ? tgp.done * 100 / tgp.total : 0;
+        char b[48];
+        const char *s = en ? "Saving ... " : "Speichern ... ";
+        int k = (int)strlen(s);
+        memcpy(b, s, (size_t)k);
+        numtxt(b + k, pc);
+        k = (int)strlen(b);
+        memcpy(b + k, " %", 3);
+        int bar = bw - 6, fill = (int)(bar * pc / 100);
+        for (int i = 0; i < bar; i++)
+            vx_paint(x + 3 + i, by, i < fill ? (char)0xDB : (char)0xB0, S->lcd, S->panel);
+        tx(x + 3, by + 1, b, S->hi, S->panel, bw - 6);
+        return;
+    }
+    if (tg_msg)
+        tx(x + 3, by + 1, tg_msg, S->top, S->panel, bw - 6);
+    else
+        tx(x + 3, by + 1,
+           en ? "Tab/Up/Down: next field   Enter: save   Esc: cancel"
+              : "Tab/Hoch/Runter: naechstes Feld   Enter: speichern   Esc: abbrechen",
+           S->dim, S->panel, bw - 6);
+    const char *sv = en ? "Save" : "Speichern", *cc = en ? "Cancel" : "Abbrechen";
+    if (!tg_ro)
+        button(x + 3, by, sv, tg_focus == TG_N);
+    button(x + bw - (int)strlen(cc) - 6, by, cc, tg_ro || tg_focus == TG_N + 1);
+}
+/* the context menu at the selected track */
+static void draw_ctx(void) {
+    const char *it = vx_english() ? " Edit tags...   T " : " Tags bearbeiten...   T ";
+    int w = (int)strlen(it), r = sel - top_;
+    if (r < 0 || r >= list_rows)
+        r = 0;
+    int x = 6, y = list_y + r + 1;
+    if (y + 3 > H)
+        y = list_y + r - 3;
+    fillr(x, y, w + 2, 3, S->raised);
+    for (int i = 0; i < w + 2; i++) {
+        vx_paint(x + i, y, (char)0xC4, S->lcd, S->raised);
+        vx_paint(x + i, y + 2, (char)0xC4, S->lcd, S->raised);
+    }
+    vx_paint(x, y, (char)0xDA, S->lcd, S->raised);
+    vx_paint(x + w + 1, y, (char)0xBF, S->lcd, S->raised);
+    vx_paint(x, y + 2, (char)0xC0, S->lcd, S->raised);
+    vx_paint(x + w + 1, y + 2, (char)0xD9, S->lcd, S->raised);
+    vx_paint(x, y + 1, (char)0xB3, S->lcd, S->raised);
+    vx_paint(x + w + 1, y + 1, (char)0xB3, S->lcd, S->raised);
+    tx(x + 1, y + 1, it, 16, S->bar2, w);
+}
+static void ctx_open(void) {
+    if (!nt)
+        return;
+    if (st.mini)
+        set_mini(0);
+    focus_list = 1;
+    if (sel >= nt)
+        sel = nt - 1;
+    ctx_item = 0;
+    set_overlay(O_CTX);
+}
 static void key(int full) {
     int k = full & 0xFFFF, sh = (full >> 16) & 1;
     if (k == 0x1BE) { /* Files sent another music file */
         open_arg();
+        return;
+    }
+    if (overlay == O_TAGS) { /* the tag window has every key, also the menu */
+        if (k < VK_MENU || k > VK_MENU + 8)
+            tg_key(k, sh);
+        return;
+    }
+    if (k == VK_MENU + 4) { /* Edit tags */
+        tg_open(focus_list ? sel : shown >= 0 && shown < nt ? shown : sel);
         return;
     }
     if (k >= VK_MENU && k < VK_MENU + 4) { /* the XZN menu in the menu bar */
@@ -3285,6 +3665,12 @@ static void key(int full) {
         cd_key(k);
         return;
     }
+    if (overlay == O_CTX) {
+        set_overlay(O_NONE);
+        if (k == VK_ENTER || k == 't' || k == 'T')
+            tg_open(sel);
+        return;
+    }
     if (overlay == O_ABOUT && (k == 'l' || k == 'L')) {
         lic_top = 0;
         set_overlay(O_LIC);
@@ -3301,6 +3687,14 @@ static void key(int full) {
     }
     if (overlay != O_NONE) {
         set_overlay(O_NONE);
+        return;
+    }
+    if (k == VK_F10 && sh) { /* Shift+F10 or the menu key: the context menu, like a right click */
+        ctx_open();
+        return;
+    }
+    if (k == 't' || k == 'T') {
+        tg_open(focus_list ? sel : shown >= 0 && shown < nt ? shown : sel);
         return;
     }
     if (focus_list) {
@@ -3513,8 +3907,8 @@ int main(void) {
     load_list();
     vx_sys(23, 2, 0, 0); /* keep running while other windows are on top */
     vx_sys(23, 8, 1, 0); /* F1 shows the XZN keys, like in the original */
-    vx_menu(vx_english() ? "Info|Keys (F1)|Colour scheme (C)|Mini player (W)"
-                         : "Info|Tasten (F1)|Farbschema (C)|Mini-Player (W)");
+    vx_menu(vx_english() ? "Info|Keys (F1)|Colour scheme (C)|Mini player (W)|Edit tags (T)"
+                         : "Info|Tasten (F1)|Farbschema (C)|Mini-Player (W)|Tags bearbeiten (T)");
     vx_sys(23, 5, 0, 0);
     if (st.mini)
         vx_sys(23, 4, 50, 4);
@@ -3536,6 +3930,7 @@ int main(void) {
         while ((full = vx_sys(3, 0, 0, 0)) >= 0)
             key((int)full);
         pump();
+        tg_tick();
         if (rp_state == R_RUN)
             rp_step();
         cd_tick();
@@ -3550,7 +3945,7 @@ int main(void) {
             if (playing)
                 save_state();
         }
-        vx_wait(rp_state == R_RUN ? 1 : playing ? 20 : 60);
+        vx_wait(rp_state == R_RUN || tg_saving ? 1 : playing ? 20 : 60);
     }
 }
 #ifdef HOSTTEST
