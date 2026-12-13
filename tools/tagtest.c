@@ -81,6 +81,12 @@ int main(int argc, char **argv) {
         printf("fuzz %d runs, %d written\n", n, ok);
         return 0;
     }
+    if (!strcmp(argv[1], "peek")) { /* only the first N bytes, like the playlist names */
+        long n = argc > 3 ? atol(argv[3]) : 262144;
+        int r2 = tg_peek(&p, k, m.b, n < m.n ? n : m.n, &v);
+        printf("peek %d: %s - %s\n", r2, v.v[TG_ARTIST], v.v[TG_TITLE]);
+        return 0;
+    }
     int r = tg_load(&p, k, m.n, rd, &m, &v);
     if (r) {
         printf("load error %d\n", r);

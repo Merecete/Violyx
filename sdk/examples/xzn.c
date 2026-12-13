@@ -124,6 +124,7 @@ typedef struct {
 } track;
 static track list[MAXT + 1]; /* list[MAXT]: the CD track playing from the CD window */
 static int nt, cur = -1, sel, top_, shown = -1;
+static int nm_next; /* the next track whose name is looked up in its tags */
 static int cdmode, cd_play = -1; /* playing from the CD window, its track */
 static int cd_next(int dir);
 static long resume_ms; /* where the remembered track goes on after starting XZN */
@@ -1042,6 +1043,8 @@ static void add_track(const char *path, const char *name) {
     for (int i = 0; i < nt; i++)
         if (!strcmp(list[i].path, path))
             return;
+    if (nm_next > nt)
+        nm_next = nt;
     track *t = &list[nt++];
     memcpy(t->path, path, strlen(path) + 1);
     int i = 0;
@@ -3297,6 +3300,7 @@ static int tg_writable(const char *p) {
             return 1;
     return 0;
 }
+static void nm_set(int i, const tg_vals *v);
 static void tg_open(int i) {
     int en = vx_english();
     if (i < 0 || i >= nt)
@@ -3417,6 +3421,13 @@ static void tg_tick(void) {
     }
     vx_remove(tg_old);
     tg_saving = 0;
+    if (tg_track < nt && !strcmp(list[tg_track].path, tg_path)) { /* the new name in the list */
+        for (int f = 0; f < TG_N; f++)
+            if (tgv.ch[f])
+                memcpy(tgv.v[f], tgv.nv[f], TG_LEN);
+        nm_set(tg_track, &tgv);
+        save_list();
+    }
     if (tg_resume && cur == tg_track && playing) { /* on at the same place, from the new file */
         int was = paused;
         play(cur, now_ms(), 0);
@@ -3594,6 +3605,63 @@ static void ctx_open(void) {
         sel = nt - 1;
     ctx_item = 0;
     set_overlay(O_CTX);
+}
+/* The playlist shows "Artist - Title" from the tags, like the original; without tags the file
+ * name. One track per turn of the main loop is looked at (the first 256 KB of the file), so a
+ * long list does not hold up the music; the names are kept in the saved playlist. */
+static int tg_name(const tg_vals *v, char *o) {
+    const char *a = v->v[TG_ARTIST], *t = v->v[TG_TITLE];
+    if (!t[0])
+        return 0;
+    char u[2 * TG_LEN + 4];
+    int k = 0;
+    if (a[0]) {
+        while (*a)
+            u[k++] = *a++;
+        memcpy(u + k, " - ", 3);
+        k += 3;
+    }
+    while (*t)
+        u[k++] = *t++;
+    u[k] = 0;
+    tg_to437(u, o, NAMEN - 1);
+    return 1;
+}
+static void nm_set(int i, const tg_vals *v) {
+    char n[NAMEN];
+    if (!tg_name(v, n))
+        base_name(list[i].path, n, NAMEN);
+    if (strcmp(n, list[i].name)) {
+        memcpy(list[i].name, n, strlen(n) + 1);
+        if (i == shown && !playing)
+            set_title(i);
+    }
+}
+static void nm_tick(void) {
+    static tg_plan np;
+    static tg_vals nv;
+    static uint8_t *b;
+    static int dirty;
+    if (nm_next >= nt) {
+        if (dirty)
+            save_list();
+        dirty = 0;
+        return;
+    }
+    int i = nm_next++;
+    const char *p = list[i].path;
+    int k = tg_kind(p);
+    if (!k || p[0] != '/' || !memcmp(p, "/drives/cd", 10))
+        return;
+    if (!b && !(b = vx_alloc(256 << 10)))
+        return;
+    long n = vx_read_at(p, b, 0, 256 << 10);
+    if (n <= 0 || tg_peek(&np, k, b, n, &nv))
+        return;
+    char old[NAMEN];
+    memcpy(old, list[i].name, NAMEN);
+    nm_set(i, &nv);
+    dirty |= strcmp(old, list[i].name) != 0;
 }
 static void key(int full) {
     int k = full & 0xFFFF, sh = (full >> 16) & 1;
@@ -3931,6 +3999,8 @@ int main(void) {
             key((int)full);
         pump();
         tg_tick();
+        if (!tg_saving && rp_state != R_RUN)
+            nm_tick();
         if (rp_state == R_RUN)
             rp_step();
         cd_tick();

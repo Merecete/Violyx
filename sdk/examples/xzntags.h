@@ -36,7 +36,7 @@ typedef struct {
 } tg_seg;
 
 typedef struct {
-    int fmt;
+    int fmt, peek; /* peek: only the beginning of the file is there, take what it has */
     long size;
     /* what tg_load found */
     uint8_t *h;
@@ -369,7 +369,9 @@ static int tg_mp3_load(tg_plan *p, tg_rd rd, void *c, tg_vals *v) {
         p->ver = h[3];
         p->v2flags = h[5];
         p->tag_end = 10 + n + (p->ver == 4 && (h[5] & 0x10) ? 10 : 0);
-        if (n > TG_MAXH || p->tag_end > p->size)
+        if (p->peek && 10 + n > p->size)
+            n = p->size - 10;
+        if (n > TG_MAXH || (!p->peek && p->tag_end > p->size))
             return TG_EBIG;
         if (!tg_room(&p->h, &p->hcap, n + 1) || tg_get(rd, c, 10, p->h, n))
             return TG_EIO;
@@ -380,7 +382,7 @@ static int tg_mp3_load(tg_plan *p, tg_rd rd, void *c, tg_vals *v) {
     }
     p->body_end = p->size;
     p->has_v1 = 0;
-    if (p->size - p->tag_end >= 128 && !tg_get(rd, c, p->size - 128, p->v1, 128) &&
+    if (!p->peek && p->size - p->tag_end >= 128 && !tg_get(rd, c, p->size - 128, p->v1, 128) &&
         !memcmp(p->v1, "TAG", 3)) {
         p->has_v1 = 1;
         p->body_end = p->size - 128;
@@ -691,6 +693,10 @@ static int tg_flac_load(tg_plan *p, tg_rd rd, void *c, tg_vals *v) {
             return TG_EFMT;
         long l = (long)h[1] << 16 | h[2] << 8 | h[3];
         e += 4 + l;
+        if (p->peek && e > p->size) {
+            e = p->size;
+            break;
+        }
         if (e > p->size || e - o > TG_MAXH)
             return TG_EBIG;
         if (h[0] & 0x80)
@@ -703,6 +709,8 @@ static int tg_flac_load(tg_plan *p, tg_rd rd, void *c, tg_vals *v) {
     p->hn = n;
     for (long q = 4; q + 4 <= n;) {
         long l = (long)p->h[q + 1] << 16 | p->h[q + 2] << 8 | p->h[q + 3];
+        if (q + 4 + l > n)
+            break;
         if ((p->h[q] & 0x7F) == 4)
             return tg_vc_read(p->h + q + 4, l, v);
         if (p->h[q] & 0x80)
@@ -1096,9 +1104,9 @@ static int tg_kind(const char *path) {
         return TGF_WAV;
     return TGF_NONE;
 }
-/* reads the tags of a file of size bytes */
-static int tg_load(tg_plan *p, int fmt, long size, tg_rd rd, void *c, tg_vals *v) {
+static int tg_load_(tg_plan *p, int peek, int fmt, long size, tg_rd rd, void *c, tg_vals *v) {
     memset(v, 0, sizeof *v);
+    p->peek = peek;
     p->fmt = fmt;
     p->size = size;
     p->hn = 0;
@@ -1113,6 +1121,32 @@ static int tg_load(tg_plan *p, int fmt, long size, tg_rd rd, void *c, tg_vals *v
             return tg_wav_load(p, rd, c, v);
     }
     return TG_EFMT;
+}
+/* reads the tags of a file of size bytes */
+static int tg_load(tg_plan *p, int fmt, long size, tg_rd rd, void *c, tg_vals *v) {
+    return tg_load_(p, 0, fmt, size, rd, c, v);
+}
+/* the tags from the first n bytes of a file, only for showing them: a plan from here is never
+ * used for writing */
+typedef struct {
+    const uint8_t *b;
+    long n;
+} tg_mem;
+static long tg_rdmem(void *c, void *o, long off, long k) {
+    tg_mem *m = (tg_mem *)c;
+    if (off < 0 || off >= m->n)
+        return 0;
+    if (k > m->n - off)
+        k = m->n - off;
+    memcpy(o, m->b + off, (size_t)k);
+    return k;
+}
+static int tg_peek(tg_plan *p, int fmt, const uint8_t *b, long n, tg_vals *v) {
+    tg_mem m = {b, n};
+    int r = tg_load_(p, 1, fmt, n, tg_rdmem, &m, v);
+    p->peek = 0;
+    p->fmt = TGF_NONE; /* so tg_make refuses it */
+    return r;
 }
 /* works out the new file; then tg_step copies it */
 static int tg_make(tg_plan *p, tg_vals *v) {
