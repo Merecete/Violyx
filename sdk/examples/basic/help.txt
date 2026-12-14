@@ -1,0 +1,101 @@
+VIOLYX BASIC
+A program is a text file ending in .bas. In Write, F8 starts the program,
+Esc closes its window. Write shows errors at the right line. Every command
+exists in English and German, also mixed (German here in brackets).
+Upper and lower case do not matter.
+
+BASICS
+  ' text or REM text         a comment (BEM)
+  Number = 5                 a number into a variable
+  Name$ = "Lea"              text: names ending in $
+  DIM A(10), B$(5, 5)        arrays (FELD), A(3) = 7
+  A = 1 : B = 2              several commands in one line
+
+OUTPUT AND INPUT
+  PRINT a; b, c        (DRUCKE)  ; writes right behind, , in the next
+                                 column, ; at the end: no new line
+  INPUT "Name"; N$     (FRAGE)   asks and waits for Enter
+  CLS                  (LEERE)   clears the screen
+  COLOR 15, 0          (FARBE)   text and background, 0 to 255
+  LOCATE x, y          (POSITION) where to write, top left is 1, 1
+  PLOT x, y, "*"       (SETZE)   one character; colours may follow
+  BOX x1,y1,x2,y2      (RAHMEN)  a box of lines
+  FILL x1,y1,x2,y2,"#" (FÜLLE)   fills an area
+  SCREEN 60, 20        (FENSTER) the size of the window in characters
+  TITLE "Game"         (TITEL)   the title of the window
+  CURSOR ON / OFF      (CURSOR AN / AUS)
+
+DECISIONS
+  IF x > 3 THEN                (WENN ... DANN)
+    ...
+  ELSEIF x = 3 THEN            (SONSTWENN)
+    ...
+  ELSE                         (SONST)
+    ...
+  END IF                       (ENDE WENN)
+  IF x = 1 THEN PRINT "one" ELSE PRINT "other"   (in one line)
+  Compare: = <> < > <= >=, joined with AND OR NOT (UND ODER NICHT)
+
+LOOPS
+  FOR I = 1 TO 10 STEP 2 ... NEXT I           (FÜR BIS SCHRITT ... WEITER)
+  DO ... LOOP UNTIL x = 0                     (WIEDERHOLE ... SCHLEIFE BIS)
+  DO WHILE x < 5 ... LOOP                     (WIEDERHOLE SOLANGE)
+  WHILE x < 5 ... WEND                        (SOLANGE ... ENDE SOLANGE)
+  DO ... LOOP                                 runs until Esc
+  EXIT FOR / DO / WHILE                       (VERLASSE)
+  GOTO Label ... Label:                       (SPRINGE)
+  END                                         the program ends (ENDE)
+
+YOUR OWN COMMANDS AND FUNCTIONS
+  SUB Line(N)                  (PROZEDUR)   call it with: Line 5
+    PRINT STRING$(N, "-")
+  END SUB                      (ENDE PROZEDUR)
+  FUNCTION Double(X)           (FUNKTION)   use it: Y = Double(4)
+    RETURN X * 2               (ZURÜCK)
+  END FUNCTION                 (ENDE FUNKTION)
+  LOCAL A, B$                  (LOKAL)  variables only inside the SUB
+  All other variables are the same in the whole program.
+
+ARITHMETIC
+  + - * /   \ whole-number division   ^ power   MOD (REST)
+  Joining text: A$ + B$ or A$ & B$
+  ABS  INT (GANZ)  SQR (WURZEL)  SIN  COS  TAN  ATN  LOG  EXP
+  SGN (VORZEICHEN)  ROUND(x, digits) (RUNDE)  MIN(a, b)  MAX(a, b)  PI
+  RANDOM(6) from 1 to 6, RANDOM(10, 20) from 10 to 20 (ZUFALL)
+  RND  a number from 0 to below 1
+
+TEXT
+  LEN(A$) (LAENGE)   LEFT$(A$, n) (LINKS$)   RIGHT$(A$, n) (RECHTS$)
+  MID$(A$, from, n) (TEIL$)   UCASE$ (GROSS$)   LCASE$ (KLEIN$)
+  STR$(number) (TEXT$)   VAL(A$) (WERT)   CHR$(65) (ZEICHEN$)   ASC(A$) (CODE)
+  INSTR(A$, "x") (FINDE)   TRIM$ (KUERZE$)   SPACE$(n) (LEER$)
+  STRING$(n, "x") (REIHE$)
+
+KEYS
+  INKEY$ (TASTE$)         the next key or "", does not wait
+  WAITKEY$ (WARTETASTE$)  waits for a key
+  Special keys: "UP" "DOWN" "LEFT" "RIGHT" "ENTER" "BACKSPACE"
+  (with TASTE$ and WARTETASTE$ in German: "HOCH" "RUNTER" "LINKS"...)
+  KEYDOWN("LEFT") (GEDRUECKT)  1 while the key is held down;
+  also for "SPACE", "CTRL", "SHIFT" and letters like "A"
+
+TIME AND SOUND
+  WAIT 500 (WARTE)        waits 500 milliseconds, the picture appears
+  TIMER (ZEIT) seconds    TIME$ (UHRZEIT$)   DATE$ (DATUM$)
+  SOUND 440, 200, 50 (TON)  Hz, milliseconds, volume 1 to 100;
+  tones play one after the other, the program goes on. BEEP (PIEP)
+
+FILES (in the folder of the program, or /home/...)
+  SAVE "list.txt", T$        (SPEICHERE)  APPEND "list.txt", T$ (ANHAENGE)
+  T$ = LOAD$("list.txt")     (LADE$)      EXISTS("list.txt")    (EXISTIERT)
+  LINES(T$) (ZEILENZAHL)     LINE$(T$, 2) (ZEILE$)  the second line
+
+SCREEN
+  COLS (SPALTEN)  ROWS (ZEILEN)  POSX  POSY  RGB(255, 128, 0)
+  Colours 0 to 15 follow the colour scheme (9 violet, 10 neon, 12 pink,
+  14 orchid, 15 bright), 16 to 255 are fixed colours.
+
+INSTALL AS A PROGRAM
+  In Write, in the menu (F10): "Install as program". Then it is in the
+  Programs overview (F2). Violyx takes the window size and the title from
+  SCREEN and TITLE at the start of the program.

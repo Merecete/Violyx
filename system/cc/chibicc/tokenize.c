@@ -13,9 +13,18 @@ static bool at_bol;
 static bool has_space;
 
 // Reports an error and exit.
+// Violyx: errors also go to the result file of Write (-E), "ERR line<TAB>message"
+__attribute__((weak)) void cc_report_error(char *filename, int line_no, char *fmt, va_list ap) {
+  (void)filename, (void)line_no, (void)fmt, (void)ap; // the compiler of Violyx has its own
+}
+
 void error(char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
+  va_list ap2;
+  va_copy(ap2, ap);
+  cc_report_error(0, 0, fmt, ap2);
+  va_end(ap2);
   vfprintf(stderr, fmt, ap);
   fprintf(stderr, "\n");
   exit(1);
@@ -27,6 +36,10 @@ void error(char *fmt, ...) {
 //               ^ <error message here>
 static void verror_at(char *filename, char *input, int line_no,
                       char *loc, char *fmt, va_list ap) {
+  va_list ap2;
+  va_copy(ap2, ap);
+  cc_report_error(filename, line_no, fmt, ap2);
+  va_end(ap2);
   // Find a line containing `loc`.
   char *line = loc;
   while (input < line && line[-1] != '\n')

@@ -277,7 +277,7 @@ enum {
 #define IMGMAX (24u << 20)
 #define NGRANT 8
 typedef struct {
-    u64 root, brk, wake;
+    u64 root, brk, wake, hbase, stk; /* hbase, stk: where heap and stack start, by chance */
     regs r;
     u8 fxraw[528];
     u8 *fx;
@@ -302,6 +302,7 @@ typedef struct {
     int cl_n; /* refused requests to close, for the forced end */
     u64 cl_t;
     int net;                      /* 1 may use the network, -1 refused for this run */
+    int mic;                      /* the same for the microphone */
     int bi;                       /* index in the built-in table or -1 */
     int lw, lh;                   /* window size at the last drawing */
     int ccur, ccx, ccy;           /* text cursor */
@@ -329,6 +330,7 @@ u64 proc_stack_top(void) {
 void proc_enter(regs *, u64 *);
 void proc_back(u64);
 extern u64 *kpml4(void);
+extern int smap_on;
 static void cr3_flush(void) {
     u64 c;
     __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(c));
@@ -351,6 +353,8 @@ static void proc_run(proc_t *p) {
     *f = p->r;
     slice_end = ticks + 2;
     proc_enter(f, &kctx);
+    if (smap_on) /* back from a system call that waits: program memory closed again */
+        __asm__ volatile("clac" ::: "memory");
     kpml4()[SLOT] = 0;
     cr3_flush();
     cur = 0;
@@ -563,6 +567,35 @@ static int net_allowed(proc_t *p) {
         netok[netokn++] = p->hash;
     return y;
 }
+/* The microphone: like the internet, a program asks once; the answer holds for this run, a yes
+ * for the package until Violyx is shut down. System programs (Voice notes) need not ask. */
+static u64 micok[16];
+static int micokn;
+static int mic_allowed(proc_t *p) {
+    if (p->sys || p->mic > 0)
+        return 1;
+    if (p->mic < 0)
+        return 0;
+    for (int i = 0; i < micokn; i++)
+        if (micok[i] == p->hash) {
+            p->mic = 1;
+            return 1;
+        }
+    char m[120];
+    ksnprintf(m, 120,
+              TR("\"%s\" möchte das Mikrofon benutzen. Erlauben?",
+                 "\"%s\" wants to use the microphone. Allow?"),
+              p->w ? p->w->title : p->name);
+    u64 t0 = ticks;
+    __asm__("sti");
+    int y = dlg_confirm(TR("Mikrofon", "Microphone"), m);
+    __asm__("cli");
+    dlg_ticks += ticks - t0;
+    p->mic = y ? 1 : -1;
+    if (y && micokn < 16)
+        micok[micokn++] = p->hash;
+    return y;
+}
 static int net_mine(proc_t *p) {
     if (net_owner && net_owner != p)
         return 0;
@@ -740,6 +773,12 @@ void proc_syscall(regs *r) {
     switch (r->rax) {
         case 0:
             p->state = P_DONE;
+            if (a == 134) { /* the stack guard of the program found damage */
+                p->state = P_DEAD;
+                ksnprintf(p->msg, 70,
+                          TR("Programmfehler: Stapel beschädigt, beendet.",
+                             "Program error: stack damaged, stopped."));
+            }
             leave_(r);
             break;
         case 1: {
@@ -824,6 +863,10 @@ void proc_syscall(regs *r) {
                     v = VE_INVAL;
                     break;
                 }
+                if (!mic_allowed(p)) {
+                    v = VE_DENIED;
+                    break;
+                }
                 int r = 0;
                 char nm[40];
                 memset(nm, 0, sizeof nm); /* nothing of the kernel's stack to the program */
@@ -893,16 +936,16 @@ void proc_syscall(regs *r) {
             break;
         }
         case 25: { /* program menu in the menu bar: "item|item|item" */
-            static char t[200];
+            static char t[320];
             if (!p->w)
                 break;
-            if (ustr(p, a, t, 200)) {
+            if (ustr(p, a, t, (p->sys || p->lim) ? sizeof t : 200)) {
                 t[119] = 0;
                 for (char *q = t; *q; q++)
                     if ((u8)*q < 32 || (u8)*q > 126)
                         *q = '?';
                 strlcpy_(p->w->amenu, t, 120); /* programs keep the old limit */
-                if ((p->sys || p->lim) && ustr(p, a, p->w->amenu, 200)) /* built-in: UTF-8 */
+                if ((p->sys || p->lim) && ustr(p, a, p->w->amenu, sizeof p->w->amenu)) /* built-in: UTF-8 */
                     for (char *q = p->w->amenu; *q; q++)
                         if ((u8)*q < 32)
                             *q = '?';
@@ -1070,7 +1113,7 @@ void proc_syscall(regs *r) {
             break;
         case 8: {
             u64 inc = (a + 4095) & ~4095ull;
-            if (inc > MAXHEAP || p->brk - UHEAP + inc > MAXHEAP) {
+            if (inc > MAXHEAP || p->brk - p->hbase + inc > MAXHEAP) {
                 v = -1;
                 break;
             }
@@ -1411,10 +1454,15 @@ static int load(const u8 *b, u64 n, const char *base) {
             }
         }
     }
+    /* Stack and heap start at places chosen by chance (ASLR), so an attack cannot know in advance
+     * where the data of a program lies: the stack somewhere in 496 MB below its old place, the
+     * heap up to 16 MB later, and the stack pointer anywhere in the first 4 KB */
+    p->stk = USTACK - (u64)(net_rand() % 0x1F000u) * 4096;
     for (u64 o = 0; o < USTKSZ; o += 4096)
-        if (!map_page(p->root, USTACK + o, PTE_W | PTE_NX))
+        if (!map_page(p->root, p->stk + o, PTE_W | PTE_NX))
             goto oom;
-    p->brk = UHEAP;
+    p->hbase = UHEAP + (u64)(net_rand() % 4096u) * 4096;
+    p->brk = p->hbase;
     p->fx = (u8 *)(((u64)p->fxraw + 15) & ~15ull);
     memset(p->fx, 0, 512);
     p->fx[0] = 0x7F;
@@ -1422,7 +1470,7 @@ static int load(const u8 *b, u64 n, const char *base) {
     p->fx[24] = 0x80;
     p->fx[25] = 0x1F;
     p->r.rip = entry;
-    p->r.rsp = UEND - 16;
+    p->r.rsp = p->stk + USTKSZ - 16 - (u64)(net_rand() % 256u) * 16;
     p->r.cs = 0x23;
     p->r.ss = 0x1B;
     p->r.rflags = 0x202;
@@ -1529,6 +1577,7 @@ static const struct {
                {"chomp", pkg_chomp, sizeof pkg_chomp, 0, 0, 0},
                {"mines", pkg_mines, sizeof pkg_mines, 0, 0, 0},
                {"cc", pkg_cc, sizeof pkg_cc, 0, 0, L_LIM | L_ARGS | L_RUN},
+               {"basic", pkg_basic, sizeof pkg_basic, 0, 0, L_LIM | L_ARGS},
                {"calc", pkg_calc, sizeof pkg_calc, 1, 0, 0},
                {"calendar", pkg_calendar, sizeof pkg_calendar, 1, 1, 0},
                {"clock", pkg_clock, sizeof pkg_clock, 1, 1, 0},
@@ -1630,6 +1679,9 @@ int prog_open(const char *name, const char *arg) {
 }
 void app_snake(void) {
     prog_open("snake", 0);
+}
+void app_basic(void) {
+    prog_open("basic", 0);
 }
 void app_bricks(void) {
     prog_open("bricks", 0);
@@ -1782,6 +1834,149 @@ int prog_install(const char *path) {
                    "Installed. You find it in the settings under Screen saver."));
     return 1;
 }
+/* A BASIC program as a program of its own: the interpreter (the built-in package "basic") with
+ * the name, title and size of the program in its header and marked as installed, and the
+ * program itself as main.bas in its data folder, where the interpreter finds it when it starts.
+ * Title and size come from TITLE/TITEL "..." and SCREEN/FENSTER c, r in the program. */
+static int word_at(const char *s, const char *w) { /* w at s, upper or lower case, then not a letter */
+    for (; *w; s++, w++)
+        if ((*s >= 'a' && *s <= 'z' ? *s - 32 : *s) != *w)
+            return 0;
+    return !((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || *s == '$');
+}
+int prog_install_basic(const char *path) {
+    if (!fs_ok())
+        return VE_NOFS;
+    vfs_ent e;
+    int r = fsx_stat(path, &e);
+    if (r)
+        return r;
+    if (e.dir || e.size > (2u << 20))
+        return VE_INVAL;
+    char *src = kmalloc(e.size + 1);
+    if (!src)
+        return VE_NOSPC;
+    int64_t n = fsx_read(path, src, e.size);
+    if (n < 0) {
+        kfree(src);
+        return (int)n;
+    }
+    src[n] = 0;
+    /* the name: the file name without .bas, small, only a-z 0-9 - _ */
+    const char *b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+    char nm[24], title[24];
+    int k = 0;
+    for (const char *q = b; *q && *q != '.' && k < 19; q++) {
+        char c = *q >= 'A' && *q <= 'Z' ? *q + 32 : *q;
+        nm[k++] = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ? c : '-';
+    }
+    nm[k] = 0;
+    if (!k || is_builtin(nm)) { /* "snake.bas" may not take the place of the built-in Snake */
+        char t2[24];
+        ksnprintf(t2, 24, "bas-%s", k ? nm : "prog");
+        strlcpy_(nm, t2, 24);
+    }
+    k = 0;
+    for (const char *q = b; *q && *q != '.' && k < 23; q++)
+        title[k++] = (u8)*q < 32 ? ' ' : *q;
+    title[k] = 0;
+    int cols = 60, rows = 18;
+    for (const char *l = src; *l;) { /* TITLE and SCREEN at the start of a line */
+        const char *q = l;
+        while (*q == ' ' || *q == '	')
+            q++;
+        if (word_at(q, "TITLE") || word_at(q, "TITEL")) {
+            const char *a = strchr(q, '"');
+            const char *nl = strchr(q, '\n');
+            if (a && (!nl || a < nl)) {
+                k = 0;
+                for (a++; *a && *a != '"' && *a != '\n' && k < 23; a++)
+                    title[k++] = (u8)*a < 32 ? ' ' : *a;
+                title[k] = 0;
+            }
+        } else if (word_at(q, "SCREEN") || word_at(q, "FENSTER")) {
+            q += word_at(q, "SCREEN") ? 6 : 7;
+            int c = 0, rr = 0;
+            while (*q == ' ')
+                q++;
+            while (*q >= '0' && *q <= '9')
+                c = c * 10 + *q++ - '0';
+            while (*q == ' ' || *q == ',')
+                q++;
+            while (*q >= '0' && *q <= '9')
+                rr = rr * 10 + *q++ - '0';
+            if (c && rr) {
+                cols = c < 20 ? 20 : c > 76 ? 76 : c;
+                rows = rr < 5 ? 5 : rr > 20 ? 20 : rr;
+            }
+        }
+        while (*l && *l != '\n')
+            l++;
+        if (*l)
+            l++;
+    }
+    int bi = 0;
+    while (bi < NBUILT && strcmp(builtin[bi].name, "basic"))
+        bi++;
+    if (bi == NBUILT || !title[0]) {
+        kfree(src);
+        return VE_FORMAT;
+    }
+    u64 pn = builtin[bi].n;
+    u8 *pk = kmalloc(pn);
+    if (!pk) {
+        kfree(src);
+        return VE_NOSPC;
+    }
+    memcpy(pk, builtin[bi].d, pn);
+    vpk_h *h = (vpk_h *)pk;
+    memset(h->name, 0, 24);
+    strlcpy_(h->name, nm, 24);
+    memset(h->title, 0, 24);
+    strlcpy_(h->title, title, 24);
+    h->cols = (u16)cols;
+    h->rows = (u16)rows;
+    /* the program of the user: version 1.0 and no author of Violyx in its Info window */
+    memset(h->version, 0, 12);
+    strlcpy_(h->version, "1.0", 12);
+    memset(h->author, 0, 32);
+    char ic[5] = "    ";
+    for (int i = 0; i < 4 && title[i]; i++)
+        ic[i] = title[i] >= 'a' && title[i] <= 'z' ? title[i] - 32 : title[i];
+    memcpy(h->icon[0], "\xDA\xC4\xC4\xC4\xC4\xBF", 7);
+    ksnprintf(h->icon[1], 7, "\xB3%s\xB3", ic);
+    memcpy(h->icon[2], "\xC0\xC4\xC4\xC4\xC4\xD9", 7);
+    for (u64 i = 0; i + 15 <= pn; i++) /* marked: it runs main.bas from its folder */
+        if (!memcmp(pk + i, "VXBASIC:BUILTIN", 15)) {
+            memcpy(pk + i + 8, "INSTALL", 7);
+            break;
+        }
+    char t[VFS_PATH], a[VFS_PATH], q2[80];
+    ksnprintf(t, VFS_PATH, "/programs/%s", nm);
+    ksnprintf(q2, 80, TR("\"%s\" als Programm installieren?", "Install \"%s\" as a program?"), title);
+    vfs_ent v;
+    if (!dlg_confirm(!fsx_stat(t, &v) ? TR("Programm ersetzen", "Replace program")
+                                      : TR("BASIC-Programm installieren", "Install BASIC program"),
+                     q2)) {
+        kfree(pk);
+        kfree(src);
+        return VE_DENIED;
+    }
+    fsx_mkdir("/programs", fs_now());
+    fsx_mkdir(t, fs_now());
+    ksnprintf(a, VFS_PATH, "%s/app.vpk", t);
+    r = fsx_write(a, pk, pn, fs_now());
+    if (!r) {
+        ksnprintf(a, VFS_PATH, "%s/data", t);
+        fsx_mkdir(a, fs_now());
+        ksnprintf(a, VFS_PATH, "%s/data/main.bas", t);
+        r = fsx_write(a, src, (u64)n, fs_now());
+    }
+    kfree(pk);
+    kfree(src);
+    return r;
+}
 int prog_uninstall(const char *name) {
     if (!safe_name(name))
         return VE_INVAL;
@@ -1919,7 +2114,11 @@ static long sys_service(proc_t *p, u64 op, u64 b, u64 c) {
                 }
                 /* only the browser takes an address, everything else is a file and goes through
                  * the access check: "x://../../system/..." is a path too */
-                if (!strcmp(nm, "web")) {
+                if (p->sys && (!strcmp(nm, "cc") || !strcmp(nm, "basic"))) {
+                    /* a command line ("path" -E file) from Write or the Console, not one path:
+                     * the programs check every file they open themselves */
+                    strlcpy_(pa, pb, VFS_PATH);
+                } else if (!strcmp(nm, "web")) {
                     strlcpy_(pa, pb, VFS_PATH);
                     /* the browser may go online without asking: for another program it would
                      * be a way out with data, so that program needs the permission itself */
@@ -2109,6 +2308,9 @@ static long sys_service(proc_t *p, u64 op, u64 b, u64 c) {
             break;
         case 21: /* back to the previous version */
             v = upd_rollback();
+            break;
+        case 23: /* a BASIC program as a program of its own */
+            v = sys_path(p, b, pa) ? prog_install_basic(pa) : VE_INVAL;
             break;
         case 22: { /* can an update go in? b receives the previous version (24 bytes) */
             static char al[24];

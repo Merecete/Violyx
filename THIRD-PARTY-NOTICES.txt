@@ -23,7 +23,8 @@ lwIP 2.2.1               BSD-3-Clause
 Mbed TLS 3.6.7           Apache-2.0 (chosen from
                          Apache-2.0 OR GPL-2.0-or-later)
   TLS and certificates in the browser; in the kernel the signature
-  check of updates (SHA-256, ECDSA), third_party/mbedtls/LICENSE
+  check of updates and in Boot-Cat that of the kernel (SHA-256,
+  ECDSA), third_party/mbedtls/LICENSE
 stb_image 2.30           MIT or Public Domain
   images and gzip in sdk/helpers/vxdec.c,
   third_party/stb/LICENSE

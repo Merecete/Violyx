@@ -227,6 +227,7 @@ static inline void web_app_open(const char *u) {
     prog_open("web", u);
 }
 int prog_install(const char *);
+int prog_install_basic(const char *);
 int prog_run(const char *);
 int prog_run_file(const char *, const char *);
 int prog_uninstall(const char *);

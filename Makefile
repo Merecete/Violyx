@@ -1,6 +1,6 @@
 FONT   ?= third_party/spleen/spleen-8x16-ibm-437.bdf
 CC      = gcc
-CFLAGS  = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin -mno-red-zone \
+CFLAGS  = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -ffreestanding -fno-pic -fno-pie -fstack-protector-strong -mstack-protector-guard=global -fno-builtin -mno-red-zone \
           -mcmodel=kernel -mgeneral-regs-only -O2 -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -Wno-missing-field-initializers -std=gnu11 $(EXTRA)
 QEMU   ?= qemu-system-x86_64
 LW      = third_party/lwip/src
@@ -30,13 +30,16 @@ build/ca_der.h: tools/mkca.py $(CACERTS)
 build/cp437.h: tools/mkcp437.py
 	@mkdir -p build
 	python3 tools/mkcp437.py $@
-APPSRC=$(wildcard sdk/examples/*.c sdk/examples/*.h sdk/helpers/*.c sdk/helpers/*.h sdk/*.h sdk/icons/*.png) sdk/violyx.c sdk/violyx.h sdk/link.ld sdk/mkvpk.py sdk/Makefile
-build/apps/sdk.stamp: $(APPSRC)
+APPSRC=$(wildcard sdk/examples/*.c sdk/examples/*.h sdk/examples/basic/* sdk/helpers/*.c sdk/helpers/*.h sdk/*.h sdk/icons/*.png) sdk/violyx.c sdk/violyx.h sdk/link.ld sdk/mkvpk.py sdk/Makefile
+# the examples and the help of Violyx-BASIC, built into it
+sdk/examples/basic_examples.h: $(wildcard sdk/examples/basic/*) tools/mkbasex.py
+	python3 tools/mkbasex.py
+build/apps/sdk.stamp: $(APPSRC) sdk/examples/basic_examples.h
 	$(MAKE) -C sdk apps OUT=../build/apps
 	touch $@
 
 # ---------- System programs in ring 3 (system/): built like SDK programs, embedded in the kernel ----------
-U3      = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DRING3 -Isystem -Isystem/web -Ikernel -Ibuild \
+U3      = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -O2 -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fpie -fno-asynchronous-unwind-tables -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DRING3 -Isystem -Isystem/web -Ikernel -Ibuild \
           -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-misleading-indentation -std=gnu11
 UMB     = -Ikernel/libc -I$(MB)/include -Ikernel/mbed_port -DMBEDTLS_CONFIG_FILE='"violyx_tls_config.h"'
 UHDR    = system/os.h system/common.h kernel/str.h kernel/viofs.h kernel/version.h
@@ -173,7 +176,7 @@ build/sys/%.elf: sdk/link.ld
 build/sys/%.vpk: build/sys/%.elf sdk/mkvpk.py kernel/version.h
 	python3 sdk/mkvpk.py $< $@ $(VPK_$*) --author Merecete --version $(shell sed -n 's/.*"\(.*\)".*/\1/p' kernel/version.h)
 build/apps.h: build/apps/sdk.stamp $(patsubst %,build/sys/%.vpk,$(SYSPROG)) tools/mkapps.py
-	python3 tools/mkapps.py $@ snake=build/apps/snake.vpk bricks=build/apps/bricks.vpk novastrike=build/apps/novastrike.vpk xzn=build/apps/xzn.vpk $(foreach p,$(SYSPROG),$(p)=build/sys/$(p).vpk)
+	python3 tools/mkapps.py $@ basic=build/apps/basic.vpk snake=build/apps/snake.vpk bricks=build/apps/bricks.vpk novastrike=build/apps/novastrike.vpk xzn=build/apps/xzn.vpk $(foreach p,$(SYSPROG),$(p)=build/sys/$(p).vpk)
 build/prog.o: build/apps.h
 build/upcase.h: tools/mkupcase.py
 	@mkdir -p build
@@ -210,16 +213,32 @@ build/bootcat.o: kernel/bootcat.asm build/boot/BOOTX64.EFI
 build/intro.o: kernel/intro.asm system/sounds/intro.raw
 	@mkdir -p build
 	nasm -f elf64 $< -o $@
-build/violyx.elf: $(OBJ) kernel/link.ld
+build/kernel.elf: $(OBJ) kernel/link.ld
 	ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T kernel/link.ld -o $@ $(OBJ)
+# KEY=/safe/place/violyx-update.key signs the kernel (72 bytes at its end) and builds Boot-Cat so
+# that it checks the signature before it starts a kernel. Without KEY (your own build) the kernel
+# stays unsigned and Boot-Cat starts it as before. Changing between the two rebuilds both.
+build/keymode: FORCE
+	@mkdir -p build
+	@echo "$(if $(KEY),signed,unsigned)" | cmp -s - $@ || echo "$(if $(KEY),signed,unsigned)" > $@
+FORCE:
+build/violyx.elf: build/kernel.elf build/keymode tools/vupsign.py
+	$(if $(KEY),python3 tools/vupsign.py kernel $(KEY) build/kernel.elf $@,cp build/kernel.elf $@)
 # Boot-Cat, the boot loader of Violyx (UEFI, see boot/README.md)
 BCC = clang -target x86_64-unknown-windows -ffreestanding -fno-stack-protector -fshort-wchar \
       -mno-red-zone -mgeneral-regs-only -mno-stack-arg-probe -O2 -Wall -Wno-unused-function -Ibuild -Iboot
-build/boot/BOOTX64.EFI: boot/bootcat.c boot/efi.h kernel/limine.h kernel/viofs.c kernel/viofs.h build/font.h
+# with KEY: Mbed TLS (SHA-256, ECDSA P-256) for the signature check of the kernel
+BCMB    = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
+BCMBOBJ = $(patsubst %,build/boot/mb/%.o,$(BCMB))
+BCMBF   = -U_WIN32 -U_WIN64 -U_MSC_VER -nostdinc -isystem $(shell clang -print-resource-dir)/include -Ikernel/libc -I$(MB)/include -DMBEDTLS_CONFIG_FILE='"bc_mbed_config.h"' -w
+build/boot/mb/%.o: $(MB)/library/%.c boot/bc_mbed_config.h
+	@mkdir -p build/boot/mb
+	$(BCC) $(BCMBF) -c $< -o $@
+build/boot/BOOTX64.EFI: boot/bootcat.c boot/efi.h kernel/limine.h kernel/viofs.c kernel/viofs.h build/font.h build/keymode system/update_key.h boot/bc_mbed_config.h $(if $(KEY),$(BCMBOBJ))
 	@mkdir -p build/boot
-	$(BCC) -c boot/bootcat.c -o build/boot/bootcat.o
+	$(BCC) $(if $(KEY),-DBC_SIGNED -Isystem $(BCMBF:-w=)) -c boot/bootcat.c -o build/boot/bootcat.o
 	$(BCC) -c kernel/viofs.c -o build/boot/viofs.o
-	lld-link -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ build/boot/bootcat.o build/boot/viofs.o
+	lld-link -subsystem:efi_application -entry:efi_main -nodefaultlib -out:$@ build/boot/bootcat.o build/boot/viofs.o $(if $(KEY),$(BCMBOBJ))
 build/boot/efi.img: build/boot/BOOTX64.EFI tools/mkefiimg.py
 	python3 tools/mkefiimg.py $< $@
 build/base.img: build/violyx.elf build/boot/BOOTX64.EFI tools/mkimage.py

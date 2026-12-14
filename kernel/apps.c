@@ -410,6 +410,7 @@ static const struct {
      app_shell,
      {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3>_  \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"},
      C_ORCH, icon_commands},
+    {"BASIC", "BASIC", app_basic, {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3 10 \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"}, C_NEON, icon_basic},
     {"Rechner",
      "Calculator",
      app_calc,

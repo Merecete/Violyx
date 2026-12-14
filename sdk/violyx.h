@@ -265,7 +265,7 @@ static inline int vx_net_ready(void) {
     char b[64];
     return vx_sys(29, 0, (long)b, sizeof b) == 1;
 }
-int vx_resolve(const char *name, uint32_t *ip); /* waits up to 6 s; 0 = found */
+int vx_resolve(const char *name, uint32_t *ip); /* waits up to 25 s; 0 = found */
 int vx_connect(uint32_t ip, int port);          /* waits up to 15 s; 0 = connected */
 /* Sends: bytes taken, 0 = no room just now (wait a little), < 0 = connection lost */
 static inline long vx_send(const void *b, size_t n) {

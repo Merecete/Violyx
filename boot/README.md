@@ -25,6 +25,13 @@ in Violyx.
 partition current (`kernel/update.c`, `upd_loader`). There, a Violyx 0.4 that Limine started
 moves its system into VioFS and gets Boot-Cat in place of Limine.
 
+**Signature:** a release is built with `make KEY=...` (the secret update key). Then the kernel
+carries its signature (72 bytes at the end of `violyx.elf`: ECDSA P-256 over SHA-256, then
+`VXKSIG01`, the same key as for updates, `system/update_key.h`), and Boot-Cat checks it before it
+starts a kernel (Mbed TLS, only SHA-256 and ECDSA). A changed or damaged kernel is replaced by
+the previous version if that one is right; otherwise Boot-Cat warns and starts it only after
+START is typed. Without `KEY` the kernel stays unsigned and Boot-Cat checks nothing.
+
 **Build:** part of `make`; Boot-Cat itself is `build/boot/BOOTX64.EFI`, the image a firmware
 starts from a CD `build/boot/efi.img`. It needs `clang` and `lld-link`.
 

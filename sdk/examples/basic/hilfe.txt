@@ -1,0 +1,101 @@
+VIOLYX-BASIC
+Ein Programm ist eine Textdatei mit der Endung .bas. In Schreiben startet
+F8 das Programm, Esc schließt sein Fenster. Fehler zeigt Schreiben an der
+richtigen Zeile. Die Befehle gibt es auf Deutsch und Englisch, auch gemischt
+(Englisch hier in Klammern). Groß und klein ist egal.
+
+GRUNDLAGEN
+  ' Text oder BEM Text       ein Kommentar (REM)
+  Zahl = 5                   eine Zahl in eine Variable
+  Name$ = "Lea"              Text: Namen mit $ am Ende
+  FELD A(10), B$(5, 5)       Felder (DIM), A(3) = 7
+  A = 1 : B = 2              mehrere Befehle in einer Zeile
+
+AUSGABE UND EINGABE
+  DRUCKE a; b, c       (PRINT)   ; schreibt direkt dahinter, , in die
+                                 nächste Spalte, ; am Ende: kein Umbruch
+  FRAGE "Name"; N$     (INPUT)   fragt und wartet auf Enter
+  LEERE                (CLS)     den Bildschirm löschen
+  FARBE 15, 0          (COLOR)   Schrift und Hintergrund, 0 bis 255
+  POSITION x, y        (LOCATE)  die Schreibstelle, links oben ist 1, 1
+  SETZE x, y, "*"      (PLOT)    ein Zeichen; Farben dahinter möglich
+  RAHMEN x1,y1,x2,y2   (BOX)     ein Rahmen aus Linien
+  FÜLLE x1,y1,x2,y2,"#" (FILL)   eine Fläche füllen
+  FENSTER 60, 20       (SCREEN)  die Größe des Fensters in Zeichen
+  TITEL "Spiel"        (TITLE)   der Titel des Fensters
+  CURSOR AN / AUS      (CURSOR ON / OFF)
+
+ENTSCHEIDUNGEN
+  WENN x > 3 DANN              (IF ... THEN)
+    ...
+  SONSTWENN x = 3 DANN         (ELSEIF)
+    ...
+  SONST                        (ELSE)
+    ...
+  ENDE WENN                    (END IF)
+  WENN x = 1 DANN DRUCKE "eins" SONST DRUCKE "anders"   (in einer Zeile)
+  Vergleiche: = <> < > <= >=, verknüpft mit UND ODER NICHT (AND OR NOT)
+
+SCHLEIFEN
+  FÜR I = 1 BIS 10 SCHRITT 2 ... WEITER I     (FOR TO STEP ... NEXT)
+  WIEDERHOLE ... SCHLEIFE BIS x = 0           (DO ... LOOP UNTIL)
+  WIEDERHOLE SOLANGE x < 5 ... SCHLEIFE       (DO WHILE ... LOOP)
+  SOLANGE x < 5 ... ENDE SOLANGE              (WHILE ... WEND)
+  WIEDERHOLE ... SCHLEIFE                     läuft, bis Esc
+  VERLASSE FÜR / WIEDERHOLE / SOLANGE         (EXIT FOR / DO / WHILE)
+  SPRINGE Marke ... Marke:                    (GOTO)
+  ENDE                                        das Programm endet (END)
+
+EIGENE BEFEHLE UND FUNKTIONEN
+  PROZEDUR Linie(N)            (SUB)        aufrufen mit: Linie 5
+    DRUCKE REIHE$(N, "-")
+  ENDE PROZEDUR                (END SUB)
+  FUNKTION Doppelt(X)          (FUNCTION)   benutzen: Y = Doppelt(4)
+    ZURÜCK X * 2               (RETURN)
+  ENDE FUNKTION                (END FUNCTION)
+  LOKAL A, B$                  (LOCAL)  Variablen nur in der Prozedur
+  Andere Variablen gelten im ganzen Programm.
+
+RECHNEN
+  + - * /   \ ganzzahlig teilen   ^ hoch   REST (MOD)
+  Text verbinden: A$ + B$ oder A$ & B$
+  ABS  GANZ (INT)  WURZEL (SQR)  SIN  COS  TAN  ATN  LOG  EXP
+  VORZEICHEN (SGN)  RUNDE(x, Stellen) (ROUND)  MIN(a, b)  MAX(a, b)  PI
+  ZUFALL(6) von 1 bis 6, ZUFALL(10, 20) von 10 bis 20 (RANDOM)
+  RND  eine Zahl von 0 bis unter 1
+
+TEXT
+  LAENGE(A$) (LEN)   LINKS$(A$, n) (LEFT$)   RECHTS$(A$, n) (RIGHT$)
+  TEIL$(A$, ab, n) (MID$)   GROSS$ (UCASE$)   KLEIN$ (LCASE$)
+  TEXT$(Zahl) (STR$)   WERT(A$) (VAL)   ZEICHEN$(65) (CHR$)   CODE(A$) (ASC)
+  FINDE(A$, "x") (INSTR)   KUERZE$ (TRIM$)   LEER$(n) (SPACE$)
+  REIHE$(n, "x") (STRING$)
+
+TASTEN
+  TASTE$ (INKEY$)         die nächste Taste oder "", wartet nicht
+  WARTETASTE$ (WAITKEY$)  wartet auf eine Taste
+  Sondertasten: "HOCH" "RUNTER" "LINKS" "RECHTS" "ENTER" "RUECKTASTE"
+  (mit INKEY$ und WAITKEY$ auf Englisch: "UP" "DOWN" "LEFT" "RIGHT"...)
+  GEDRUECKT("LINKS") (KEYDOWN)  1, solange die Taste gedrückt ist;
+  auch für "LEERTASTE", "STRG", "UMSCHALT" und Buchstaben wie "A"
+
+ZEIT UND TÖNE
+  WARTE 500 (WAIT)        500 Millisekunden warten, das Bild erscheint
+  ZEIT (TIMER) Sekunden   UHRZEIT$ (TIME$)   DATUM$ (DATE$)
+  TON 440, 200, 50 (SOUND)  Hz, Millisekunden, Lautstärke 1 bis 100;
+  Töne spielen nacheinander, das Programm läuft weiter. PIEP (BEEP)
+
+DATEIEN (im Ordner des Programms, oder /home/...)
+  SPEICHERE "liste.txt", T$  (SAVE)     ANHAENGE "liste.txt", T$  (APPEND)
+  T$ = LADE$("liste.txt")    (LOAD$)    EXISTIERT("liste.txt")  (EXISTS)
+  ZEILENZAHL(T$) (LINES)     ZEILE$(T$, 2) (LINE$)  die zweite Zeile
+
+BILDSCHIRM
+  SPALTEN (COLS)  ZEILEN (ROWS)  POSX  POSY  RGB(255, 128, 0)
+  Farben 0 bis 15 folgen dem Farbschema (9 violett, 10 neon, 12 pink,
+  14 orchidee, 15 hell), 16 bis 255 sind feste Farben.
+
+ALS PROGRAMM INSTALLIEREN
+  In Schreiben im Menü (F10): "Als Programm installieren". Dann steht es in
+  der Programmübersicht (F2). Die Fenstergröße und den Titel nimmt Violyx
+  aus FENSTER und TITEL am Anfang des Programms.

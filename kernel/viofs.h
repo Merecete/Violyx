@@ -34,6 +34,12 @@ typedef struct {
     uint64_t size;
     uint32_t mtime;
 } vfs_ent;
+/* More than one VioFS at a time: each further one has a vfs_vol; vfs_use(v) makes every vfs_ call
+ * below mean that one (0 = the system's own) and returns the one meant before */
+typedef struct vfs_vol vfs_vol;
+vfs_vol *vfs_vol_new(void);
+void vfs_vol_free(vfs_vol *v);
+vfs_vol *vfs_use(vfs_vol *v);
 int vfs_format(const vfs_dev *d, uint32_t now);
 int vfs_mount(const vfs_dev *d);
 void vfs_unmount(void);

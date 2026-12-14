@@ -157,6 +157,8 @@ def pack(keyfile, outdir, notes=None):
     if os.path.exists(ins):
         files.append(("boot/install.bin", ins))
     data = [open(p, "rb").read() for _, p in files]
+    if not kernel_ok(data[0]):  # Boot-Cat of a release starts only a signed kernel
+        sys.exit("the kernel is not signed: build with make KEY=... first")
     nl = notes_of(notes)
     h = "VUP1\nversion %s\n" % ver
     for (n, _), b in zip(files, data):
@@ -176,11 +178,34 @@ def pack(keyfile, outdir, notes=None):
     print("%s/%s (%d bytes) and %s/update.txt" % (outdir, name, len(vup), outdir))
 
 
+KTAIL = b"VXKSIG01"
+
+
+def kernel_unsigned(b):
+    return b[:-72] if len(b) > 72 and b.endswith(KTAIL) else b
+
+
+def sign_kernel(keyfile, src, dst):
+    """the kernel with its signature at the end, for Boot-Cat: 64 bytes ECDSA, then VXKSIG01"""
+    d, q = load_key(keyfile)
+    if pub_bytes(q) != pub_bytes(header_pub()):
+        sys.exit("this key does not belong to system/update_key.h")
+    b = kernel_unsigned(open(src, "rb").read())
+    open(dst, "wb").write(b + sign(d, b) + KTAIL)
+    print("%s signed (%d bytes)" % (dst, len(b) + 72))
+
+
+def kernel_ok(b):
+    return len(b) > 72 and b.endswith(KTAIL) and verify(header_pub(), b[:-72], b[-72:-8])
+
+
 def check(path):
     q = header_pub()
     b = open(path, "rb").read()
     if b.startswith(b"VUP1\n"):
         ok = verify(q, b[:-64], b[-64:])
+    elif b.endswith(KTAIL):  # a signed kernel
+        ok = kernel_ok(b)
     else:
         i = b.rfind(b"sig ")
         ok = i > 0 and verify(q, b[:i], bytes.fromhex(b[i + 4:].strip().decode()))
@@ -194,6 +219,8 @@ if __name__ == "__main__":
         keygen(a[1])
     elif len(a) >= 3 and a[0] == "pack":
         pack(a[1], a[2], a[3] if len(a) > 3 else None)
+    elif len(a) >= 4 and a[0] == "kernel":
+        sign_kernel(a[1], a[2], a[3])
     elif len(a) >= 2 and a[0] == "check":
         sys.exit(0 if check(a[1]) else 1)
     else:

@@ -9,7 +9,7 @@
 #define ED_CAP (1024 * 1024)
 #define TABW   4
 #define NUNDO  400
-enum { L_TEXT, L_C, L_HASH, L_MD };
+enum { L_TEXT, L_C, L_HASH, L_MD, L_BAS };
 typedef struct {
     int pos, nd, ni; /* at pos: nd characters went, ni came */
     char *d, *i;
@@ -23,6 +23,8 @@ typedef struct {
     char find[80], msg[60];
     op_t u[NUNDO];
     int nu, nr; /* undo steps, of which the last nr are undone (redo) */
+    int run;    /* F8: a program runs, its result is awaited (seconds left) */
+    int run_c;  /* it was a C program */
 } ed_t;
 static char *clip;
 static int nclip;
@@ -105,6 +107,8 @@ static int lang_of(const char *f) {
             return L_HASH;
     if (ends(f, ".md"))
         return L_MD;
+    if (ends(f, ".bas"))
+        return L_BAS;
     return L_TEXT;
 }
 
@@ -218,6 +222,85 @@ static int word_in(const char *w, int n, const char *const *l) {
 static const char *const ckey[] = {"if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "goto", "sizeof", "typedef", "struct", "union", "enum", "static", "const", "extern", "volatile", "inline", "register", "class", "public", "private", "new", "delete", "fn", "let", "mut", "impl", "use", "func", "var", "function", "import", "package", "true", "false", "NULL", "nullptr", 0};
 static const char *const ctype[] = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t", "auto", 0};
 static const char *const hkey[] = {"if", "elif", "else", "fi", "for", "while", "do", "done", "then", "case", "esac", "in", "def", "class", "return", "import", "from", "as", "with", "try", "except", "finally", "raise", "pass", "break", "continue", "lambda", "and", "or", "not", "is", "None", "True", "False", "yield", "global", "export", "local", "function", "echo", "ifeq", "ifneq", "endif", "include", 0};
+/* BASIC: the commands and functions of Violyx-BASIC in English and German (as there,
+   umlauts written as AE OE UE, upper or lower case) */
+static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "IF", "WENN", "THEN", "DANN", "ELSE", "SONST", "ELSEIF", "SONSTWENN", "END", "ENDE", "FOR", "FUER", "TO", "BIS", "STEP", "SCHRITT", "NEXT", "WEITER", "DO", "WIEDERHOLE", "LOOP", "SCHLEIFE", "WHILE", "SOLANGE", "UNTIL", "WEND", "EXIT", "VERLASSE", "SUB", "PROZEDUR", "FUNCTION", "FUNKTION", "RETURN", "ZURUECK", "CALL", "RUFE", "LOCAL", "LOKAL", "DIM", "FELD", "GOTO", "SPRINGE", "CLS", "LEERE", "COLOR", "FARBE", "LOCATE", "POSITION", "PLOT", "SETZE", "BOX", "RAHMEN", "FILL", "FUELLE", "SCREEN", "FENSTER", "TITLE", "TITEL", "SOUND", "TON", "BEEP", "PIEP", "WAIT", "WARTE", "SAVE", "SPEICHERE", "APPEND", "ANHAENGE", "RANDOMIZE", "AND", "UND", "OR", "ODER", "NOT", "NICHT", "MOD", "REST", "XOR", "STOP", "HALT", "CURSOR", "ON", "AN", "OFF", "AUS", 0};
+static const char *const bfun[] = {"ABS", "INT", "GANZ", "SQR", "WURZEL", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SGN", "VORZEICHEN", "RND", "RANDOM", "ZUFALL", "ROUND", "RUNDE", "MIN", "MAX", "LEN", "LAENGE", "LEFT$", "LINKS$", "RIGHT$", "RECHTS$", "MID$", "TEIL$", "UCASE$", "GROSS$", "LCASE$", "KLEIN$", "STR$", "TEXT$", "VAL", "WERT", "CHR$", "ZEICHEN$", "ASC", "CODE", "INSTR", "FINDE", "TRIM$", "KUERZE$", "SPACE$", "LEER$", "STRING$", "REIHE$", "INKEY$", "TASTE$", "WAITKEY$", "WARTETASTE$", "KEYDOWN", "GEDRUECKT", "TIMER", "ZEIT", "TIME$", "UHRZEIT$", "DATE$", "DATUM$", "COLS", "SPALTEN", "ROWS", "ZEILEN", "LOAD$", "LADE$", "EXISTS", "EXISTIERT", "RGB", "PI", "POSX", "POSY", "LINES", "ZEILENZAHL", "LINE$", "ZEILE$", 0};
+static int bas_letter(int c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c >= 0x80 && c <= 0xA5) || c == 0xE1;
+}
+/* a BASIC word as the interpreter sees it: upper case, umlauts as AE OE UE, a $ at the end */
+static int bas_word(const char *b, int n, int i, char *o, int *len) {
+    int j = i, k = 0;
+    while (j < n && (bas_letter((u8)b[j]) || (j > i && b[j] >= '0' && b[j] <= '9')) && k < 30) {
+        int c = (u8)b[j++];
+        if (c == 0x84 || c == 0x8E)
+            o[k++] = 'A', o[k++] = 'E';
+        else if (c == 0x94 || c == 0x99)
+            o[k++] = 'O', o[k++] = 'E';
+        else if (c == 0x81 || c == 0x9A)
+            o[k++] = 'U', o[k++] = 'E';
+        else if (c == 0xE1)
+            o[k++] = 'S', o[k++] = 'S';
+        else
+            o[k++] = (char)(c >= 'a' && c <= 'z' ? c - 32 : c);
+    }
+    if (j < n && b[j] == '$')
+        o[k++] = b[j++];
+    o[k] = 0;
+    *len = j - i;
+    return k;
+}
+static void colour_bas(const char *b, int n, u8 *a) {
+    int i = 0, start = 1;
+    while (i < n) {
+        char c = b[i];
+        if (c == '\'') {
+            for (; i < n; i++)
+                a[i] = A_COM;
+            return;
+        }
+        if (c == '"') {
+            a[i++] = A_STR;
+            while (i < n && b[i] != '"')
+                a[i++] = A_STR;
+            if (i < n)
+                a[i++] = A_STR;
+            start = 0;
+            continue;
+        }
+        if (c >= '0' && c <= '9') {
+            while (i < n && ((b[i] >= '0' && b[i] <= '9') || b[i] == '.'))
+                a[i++] = A_NUM;
+            start = 0;
+            continue;
+        }
+        if (bas_letter((u8)c)) {
+            char w[64];
+            int len;
+            int k = bas_word(b, n, i, w, &len);
+            (void)k;
+            if (!strcmp(w, "REM") || !strcmp(w, "BEM")) {
+                for (; i < n; i++)
+                    a[i] = A_COM;
+                return;
+            }
+            u8 at = word_in(w, (int)strlen(w), bkey) ? A_KEY : word_in(w, (int)strlen(w), bfun) ? A_TYPE : A_TEXT;
+            if (start && i + len < n && b[i + len] == ':' && at == A_TEXT)
+                at = A_PRE; /* a label */
+            for (int q = 0; q < len; q++)
+                a[i + q] = at;
+            i += len;
+            start = 0;
+            continue;
+        }
+        if (c == ':')
+            start = 1;
+        else if (c != ' ' && c != '\t')
+            start = 0;
+        i++;
+    }
+}
 static int isw(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
@@ -228,6 +311,10 @@ static void colour_line(ed_t *e, int s, int n, u8 *a, int *blk) {
         a[i] = A_TEXT;
     if (e->lang == L_TEXT)
         return;
+    if (e->lang == L_BAS) {
+        colour_bas(b, n, a);
+        return;
+    }
     if (e->lang == L_MD) {
         if (n && b[0] == '#')
             for (int i = 0; i < n; i++)
@@ -335,14 +422,15 @@ static const char *const keys_de[] = {
     "Strg+C|Kopieren", "Strg+X|Ausschneiden", "Strg+V|Einfügen", "Strg+Z|Rückgängig",
     "Strg+Y|Wiederherstellen", "Tab|Zeilen einrücken", "Umschalt+Tab|Zeilen ausrücken",
     "Strg+F|Suchen", "Strg+G, F3|Weitersuchen", "Strg+R|Ersetzen", "Strg+L|Gehe zu Zeile",
-    "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F10|Menü: Speichern unter,",
-    "|Zeilennummern", 0};
+    "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F8|C- oder BASIC-Programm starten",
+    "F10|Menü: Speichern unter,", "|Zeilennummern, neues", "|Programm, installieren", 0};
 static const char *const keys_en[] = {
     "Arrows|Move", "Home, End|Start, end of line", "Page Up/Down|One page", "Ctrl+Arrows|One word on",
     "Shift+Arrows|Select", "Ctrl+A|Select all", "Ctrl+C|Copy", "Ctrl+X|Cut", "Ctrl+V|Paste",
     "Ctrl+Z|Undo", "Ctrl+Y|Redo", "Tab|Indent lines", "Shift+Tab|Unindent lines", "Ctrl+F|Find",
     "Ctrl+G, F3|Find again", "Ctrl+R|Replace", "Ctrl+L|Go to line", "Ctrl+S|Save", "Ctrl+O|Open",
-    "Ctrl+N|New", "F10|Menu: Save as,", "|line numbers", 0};
+    "Ctrl+N|New", "F8|Start a C or BASIC program", "F10|Menu: Save as,", "|line numbers, new",
+    "|program, install", 0};
 static int keys_n(void) {
     const char *const *t = TR(keys_de, keys_en);
     int n = 0;
@@ -463,7 +551,7 @@ static void ed_draw(win_t *w) {
         keys_draw(w, e);
         w->cur = 0;
     }
-    static const char *const ln[] = {"Text", "C", "Script", "Markdown"};
+    static const char *const ln[] = {"Text", "C", "Script", "Markdown", "BASIC"};
     if (e->msg[0])
         ksnprintf(w->foot, 64, " %s ", e->msg);
     else if (cw(w) >= 56)
@@ -650,6 +738,159 @@ static void copy_sel(ed_t *e) {
     if (!clip)
         nclip = 0;
 }
+/* ---------- programs: F8 starts them, errors come back to their line ---------- */
+#define RUN_RESULT "/home/.violyx-run"
+static void ed_run(win_t *w, ed_t *e) {
+    (void)w;
+    if (!e->file[0] || e->dirty) {
+        ed_save(e, 0);
+        if (!e->file[0] || e->dirty)
+            return;
+    }
+    int c = ends(e->file, ".c"), bas = e->lang == L_BAS;
+    if (!c && !bas) {
+        strlcpy_(e->msg, TR("F8 startet .c- und .bas-Programme", "F8 starts .c and .bas programs"), 60);
+        return;
+    }
+    fsx_remove(RUN_RESULT);
+    static char cl[VFS_PATH + 64];
+    ksnprintf(cl, sizeof cl, c ? "\"%s\" -r -E " RUN_RESULT : "\"%s\" -E " RUN_RESULT, e->file);
+    int r = prog_open(c ? "cc" : "basic", cl);
+    if (r < 0) {
+        dlg_msg(TR("Starten", "Start"), vfs_errstr(r, cfg_lang));
+        return;
+    }
+    e->run = 600; /* ten minutes for an answer; a running BASIC program says RUN */
+    e->run_c = c;
+    strlcpy_(e->msg, c ? TR("Wird übersetzt ...", "Compiling ...") : TR("Läuft ...", "Running ..."), 60);
+}
+static void ed_tick(win_t *w) {
+    ed_t *e = w->st;
+    if (!e->run)
+        return;
+    char b[400];
+    int64_t n = fsx_read(RUN_RESULT, b, sizeof b - 1);
+    if (n <= 0) {
+        if (!--e->run)
+            e->msg[0] = 0;
+        return;
+    }
+    b[n] = 0;
+    if (!strncmp(b, "RUN", 3)) { /* still running: wait on, but not forever */
+        e->run = 3600;
+        e->msg[0] = 0;
+        return;
+    }
+    e->run = 0;
+    fsx_remove(RUN_RESULT);
+    if (strncmp(b, "ERR ", 4)) {
+        e->msg[0] = 0;
+        return;
+    }
+    int line = 0;
+    char *q = b + 4;
+    while (*q >= '0' && *q <= '9')
+        line = line * 10 + *q++ - '0';
+    if (*q == '\t')
+        q++;
+    char *nl = strchr(q, '\n');
+    if (nl)
+        *nl = 0;
+    if (line > 0) {
+        e->cur = linepos(e, line - 1);
+        e->sel = 0;
+        e->want = 0;
+    }
+    char m[300];
+    if (line > 0)
+        ksnprintf(m, sizeof m, TR("Zeile %d: %s", "Line %d: %s"), line, q);
+    else
+        strlcpy_(m, q, sizeof m);
+    strlcpy_(e->msg, m, 60);
+    win_raise(w);
+    if (e->run_c) /* the compiler window has closed: the whole message here */
+        dlg_msg(TR("Fehler beim Übersetzen", "Compile error"), m);
+}
+/* a new program from a template, in a folder of its own kind in /home */
+static void ed_new_prog(int bas) {
+    char nm[64] = "";
+    if (!dlg_input(bas ? TR("Neues BASIC-Programm", "New BASIC program") : TR("Neues C-Programm", "New C program"),
+                   TR("Name des Programms:", "Name of the program:"), nm, 40) ||
+        !nm[0])
+        return;
+    for (char *q = nm; *q; q++)
+        if (*q == '/' || *q == '.')
+            *q = '-';
+    char d[VFS_PATH], p[VFS_PATH];
+    ksnprintf(d, VFS_PATH, "%s/%s", fsx_home(), bas ? "BASIC" : "C");
+    fsx_mkdir(d, fs_now());
+    ksnprintf(p, VFS_PATH, "%s/%s.%s", d, nm, bas ? "bas" : "c");
+    vfs_ent st;
+    if (fsx_stat(p, &st)) {
+        static char t[1200];
+        if (bas)
+            ksnprintf(t, sizeof t,
+                      TR("' %s\n' F8 startet das Programm, Esc schliesst sein Fenster.\n"
+                         "' Alle Befehle: Programm BASIC (F2), dort Hilfe.\n"
+                         "TITEL \"%s\"\nLEERE\nDRUCKE \"Hallo!\"\n",
+                         "' %s\n' F8 starts the program, Esc closes its window.\n"
+                         "' All commands: the program BASIC (F2), there Help.\n"
+                         "TITLE \"%s\"\nCLS\nPRINT \"Hello!\"\n"),
+                      nm, nm);
+        else
+            ksnprintf(t, sizeof t,
+                      TR("/* %s: ein Violyx-Programm in C\n"
+                         " * F8 übersetzt und startet es, Esc schliesst sein Fenster. */\n",
+                         "/* %s: a Violyx program in C\n"
+                         " * F8 compiles and starts it, Esc closes its window. */\n"),
+                      nm);
+        if (!bas) {
+            size_t l = strlen(t);
+            ksnprintf(t + l, sizeof t - l,
+                      "#include \"violyx.h\"\n\nint main(void) {\n"
+                      "    uint8_t a = VX_ATTR(VC_BLACK, VC_GLOW);\n"
+                      "    uint8_t d = VX_ATTR(VC_BLACK, VC_MID);\n"
+                      "    vx_clear(a);\n    vx_text(2, 1, \"%s\", a);\n    vx_text(2, 3, \"%s\", d);\n"
+                      "    vx_show();\n    vx_wait(-1);\n    return 0;\n}\n",
+                      TR("Hallo aus C!", "Hello from C!"), TR("Eine Taste beendet.", "A key ends it."));
+        }
+        fsx_write(p, t, strlen(t), fs_now());
+    }
+    app_write(p);
+}
+/* a BASIC program, or the package a C program became, into the Programs overview */
+static void ed_install(ed_t *e) {
+    if (!e->file[0] || e->dirty) {
+        ed_save(e, 0);
+        if (!e->file[0] || e->dirty)
+            return;
+    }
+    int r;
+    if (e->lang == L_BAS)
+        r = prog_install_basic(e->file);
+    else if (ends(e->file, ".c")) {
+        char v[VFS_PATH];
+        strlcpy_(v, e->file, VFS_PATH);
+        strlcpy_(v + strlen(v) - 2, ".vpk", 5);
+        vfs_ent a, b;
+        if (fsx_stat(v, &a) || fsx_stat(e->file, &b) || a.mtime < b.mtime) {
+            dlg_msg(TR("Installieren", "Install"),
+                    TR("Erst mit F8 übersetzen, dann installieren.", "Compile it with F8 first, then install it."));
+            return;
+        }
+        r = prog_install(v);
+    } else {
+        dlg_msg(TR("Installieren", "Install"),
+                TR("Installieren lassen sich .bas- und .c-Programme.", ".bas and .c programs can be installed."));
+        return;
+    }
+    if (r == VE_DENIED)
+        return;
+    if (r < 0)
+        dlg_msg(TR("Installieren", "Install"), vfs_errstr(r, cfg_lang));
+    else
+        dlg_msg(TR("Installieren", "Install"), TR("Installiert. Du findest es unter F2.", "Installed. Find it under F2."));
+}
 static void ed_key(win_t *w, key_t k) {
     ed_t *e = w->st;
     int c = k.mods & M_CTRL, sh = k.mods & M_SHIFT, keepw = 0;
@@ -667,6 +908,16 @@ static void ed_key(win_t *w, key_t k) {
             e->help = 0;
         if (e->help < 1 && k.key != K_F1 && k.key != K_ESC && k.key != K_ENTER)
             e->help = 1; /* scrolling up at the top keeps the window open */
+        return;
+    }
+    if (k.key >= K_MENU + 7 && k.key <= K_MENU + 10) { /* start, new programs, install */
+        int i = k.key - K_MENU;
+        if (i == 7)
+            ed_run(w, e);
+        else if (i == 10)
+            ed_install(e);
+        else
+            ed_new_prog(i == 9);
         return;
     }
     if (k.key >= K_MENU && k.key < K_MENU + 8) { /* the menu: same as the keys */
@@ -774,6 +1025,9 @@ static void ed_key(win_t *w, key_t k) {
                 return;
             case K_F3:
                 find_next(e);
+                return;
+            case K_F8:
+                ed_run(w, e);
                 return;
             case K_LEFT:
                 if (has_sel(e) && !sh)
@@ -893,7 +1147,7 @@ static void ed_free(win_t *w) {
     kfree(e->b);
     kfree(e);
 }
-static const app_t ed_app = {ed_draw, ed_key, 0, ed_cc, ed_free};
+static const app_t ed_app = {ed_draw, ed_key, ed_tick, ed_cc, ed_free};
 static void ed_open(const char *f) {
     ed_t *e = kmalloc(sizeof *e);
     char *b = kmalloc(ED_CAP + 1);
@@ -936,13 +1190,14 @@ static void ed_open(const char *f) {
         strlcpy_(e->file, f, VFS_PATH);
         e->lang = lang_of(f);
     }
-    e->nums = e->lang == L_C || e->lang == L_HASH;
+    e->nums = e->lang == L_C || e->lang == L_HASH || e->lang == L_BAS;
     win_t *mw = win_open(TR("Unbenannt", "Untitled"), 4, 2, 72, 20, &ed_app, e);
     win_menu(mw, TR("Schreiben", "Write"),
              TR("Öffnen (Strg+O)|Speichern (Strg+S)|Speichern unter|Suchen (Strg+F)|Ersetzen (Strg+R)|"
-                "Gehe zu Zeile (Strg+L)|Zeilennummern an/aus|*Info",
+                "Gehe zu Zeile (Strg+L)|Zeilennummern an/aus|Starten (F8)|Neues C-Programm|"
+                "Neues BASIC-Programm|Als Programm installieren|*Info",
                 "Open (Ctrl+O)|Save (Ctrl+S)|Save as|Find (Ctrl+F)|Replace (Ctrl+R)|Go to line (Ctrl+L)|"
-                "Line numbers on/off|*Info"));
+                "Line numbers on/off|Start (F8)|New C program|New BASIC program|Install as program|*Info"));
     if (!mw) {
         kfree(b);
         kfree(e);

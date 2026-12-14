@@ -90,6 +90,8 @@ typedef struct {
     status API (*get_var)(const u16 *name, const guid *vendor, u32 *attr, u64 *size, void *data);
     void *next_var_name;
     status API (*set_var)(const u16 *name, const guid *vendor, u32 attr, u64 size, const void *data);
+    void *next_high_count;
+    void API (*reset_system)(u32 type, status st, u64 size, void *data); /* 0 restart, 2 off */
 } runtime_services;
 
 typedef struct {

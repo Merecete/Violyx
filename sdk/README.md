@@ -3,7 +3,7 @@
 Write your own Violyx programs in C. A program is a single `.vpk` package that you can copy to a
 FAT32 stick, share with others and install in Violyx: open it in Files and confirm.
 
-On Violyx itself the built-in C compiler does it: `cc snake.c -s 60x19` in the Console, then
+On Violyx itself the built-in C compiler does it: F8 in Write, or `cc snake.c -s 60x19` in the Console, then
 `install snake.vpk` (see the guide, "Writing C programs in Violyx"). From Violyx 0.4.2 on it also
 takes the icon: `-i icon.png`, or by itself from `icons/` like here. On a PC you need Linux or WSL with `gcc`, `binutils`,
 `make` and `python3`:
@@ -35,6 +35,7 @@ and share it:
 | Fetch | `examples/fetch.c` (network) |
 | XZN | `examples/xzn.c` (music player) |
 | Vio-Audio | `examples/vioaudio.c` (sound editor: recording, editing, effects, saving WAV, FLAC and OGG) |
+| BASIC | `examples/basic.c` (the BASIC interpreter; its examples and help in `examples/basic/`) |
 
 The window can change size at any time (F5 zooms it). `vx_cols` and `vx_rows` always return the
 current size, so read them once per frame as Bricks and Laser-Defence do.
@@ -119,7 +120,7 @@ Ready-made screen savers, with their source code, are in the
 
 `vx_tone(hz, ms, volume, wave, delay)` plays a tone without blocking. The volume runs from 1 to 100, the wave is `VX_SQUARE`, `VX_TRIANGLE`, `VX_SAW` or `VX_NOISE`, and the delay in milliseconds lets you queue short melodies. Without a sound card the call does nothing.
 
-`vx_rec_start(&info, input)` starts recording from input number `input` (0 is the first one, `vx_rec_input(n, name)` gives the names) and fills in the sample rate and device name. `vx_rec_read(buf, frames)` then takes 16-bit stereo frames, `vx_rec_stop()` ends it. Only one program can record at a time, the others get `VX_BUSY`. The Voice notes program shows how it works.
+`vx_rec_start(&info, input)` starts recording from input number `input` (0 is the first one, `vx_rec_input(n, name)` gives the names) and fills in the sample rate and device name. `vx_rec_read(buf, frames)` then takes 16-bit stereo frames, `vx_rec_stop()` ends it. Only one program can record at a time, the others get `VX_BUSY`. The first recording of a program asks the user whether it may use the microphone; without a yes, `vx_rec_start` returns `VX_DENIED`. The Voice notes program shows how it works.
 
 `chip.h` adds a small chiptune player: write up to three parts as text, call `chip_play()` once and `chip_tick()` in your game loop. Laser-Defence and Bricks show how it works.
 

@@ -106,6 +106,8 @@ static const struct {
      "Opens a picture in the image viewer."},
     {"cc", "DATEI.c [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c [-o X.vpk] [-s 60x18] [-t Title]",
      "Übersetzt ein C-Programm zu einem Paket.", "Compiles a C program into a package."},
+    {"basic", "DATEI.bas", "FILE.bas", "Startet ein BASIC-Programm (ohne Datei: Hilfe und Beispiele).",
+     "Starts a BASIC program (without a file: help and examples)."},
     {"df", "", "", "Zeigt den freien Platz der Systemplatte.",
      "Shows the free space of the system disk."},
     {"eject", "usb1 / cd1", "usb1 / cd1", "Meldet einen USB-Stick sicher ab oder öffnet das CD-Laufwerk.",
@@ -117,7 +119,8 @@ static const struct {
     {"update", "[DATEI.vup]", "[FILE.vup]", "Aktualisiert Violyx, online oder aus einer Update-Datei.",
      "Updates Violyx, online or from an update file."},
     {"usb", "", "", "Listet USB-Controller und -Geräte.", "Lists USB controllers and devices."},
-    {"install", "DATEI.vpk", "FILE.vpk", "Installiert ein Programm.", "Installs a program."},
+    {"install", "DATEI.vpk | DATEI.bas", "FILE.vpk | FILE.bas", "Installiert ein Programm.",
+     "Installs a program."},
     {"run", "NAME | DATEI.vpk", "NAME | FILE.vpk",
      "Startet ein installiertes Programm oder ein Paket.",
      "Starts an installed program or a package."},
@@ -391,11 +394,26 @@ static void sh_exec(sh_t *s) {
         if (vfs_norm(s->cwd, a, p, VFS_PATH))
             sh_err(s, VE_INVAL);
         else {
-            int r = prog_install(p);
+            size_t L = strlen(p);
+            int bas = L > 4 && (p[L - 4] == '.') && (p[L - 3] | 32) == 'b' && (p[L - 2] | 32) == 'a' &&
+                      (p[L - 1] | 32) == 's';
+            int r = bas ? prog_install_basic(p) : prog_install(p);
             if (r < 0)
                 sh_err(s, r);
             else
                 sh_put(s, TR("Installiert.", "Installed."));
+        }
+    } else if (!strcmp(c, "basic")) {
+        if (!*a) {
+            int r = prog_open("basic", 0);
+            if (r < 0)
+                sh_err(s, r);
+        } else if (!sh_path(s, a, p)) {
+            static char cl[VFS_PATH + 4];
+            ksnprintf(cl, sizeof cl, "\"%s\"", p);
+            int r = prog_open("basic", cl);
+            if (r < 0)
+                sh_err(s, r);
         }
     } else if (!strcmp(c, "run")) {
         size_t L = strlen(a);

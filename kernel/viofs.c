@@ -47,16 +47,52 @@ enum {
     T_DIR
 };
 #define NC 64
-static struct {
-    u32 b;
-    int ok;
-    u8 d[BS];
-} cache[NC];
-static vfs_dev dev;
-static super sb;
-static int mounted;
-static u64 freeblk;
-static u32 hint = 1, ihint = 2;
+/* Everything of one mounted file system. The system's own is `root`; more VioFS partitions
+ * (/drives) get one each, and vfs_use() says which one the calls mean. */
+struct vfs_vol {
+    struct {
+        u32 b;
+        int ok;
+        u8 d[BS];
+    } cache[NC];
+    vfs_dev dev;
+    super sb;
+    int mounted;
+    u64 freeblk;
+    u32 hint, ihint;
+};
+static struct vfs_vol root = {.hint = 1, .ihint = 2};
+static struct vfs_vol *S = &root;
+vfs_vol *vfs_vol_new(void) {
+    vfs_vol *v = kmalloc(sizeof *v);
+    if (v) {
+        memset(v, 0, sizeof *v);
+        v->hint = 1;
+        v->ihint = 2;
+    }
+    return v;
+}
+void vfs_vol_free(vfs_vol *v) {
+    if (v && v != &root) {
+        if (S == v)
+            S = &root;
+        kfree(v);
+    }
+}
+/* 0 = the system's file system; returns the one used before */
+vfs_vol *vfs_use(vfs_vol *v) {
+    vfs_vol *o = S == &root ? 0 : S;
+    S = v ? v : &root;
+    return o;
+}
+/* the rest of the file means the file system in use */
+#define cache   (S->cache)
+#define dev     (S->dev)
+#define sb      (S->sb)
+#define mounted (S->mounted)
+#define freeblk (S->freeblk)
+#define hint    (S->hint)
+#define ihint   (S->ihint)
 static int rawr(u32 b, void *p) {
     if (dev.rdn) /* the whole block in one command */
         return dev.rdn(dev.start + (u64)b * 8, 8, p) ? VE_IO : 0;

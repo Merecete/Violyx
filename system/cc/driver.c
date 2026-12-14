@@ -72,6 +72,35 @@ static void put_str(unsigned char *h, const char *s, int n) {
 
 int cc_icon(const char *path, unsigned char out[576]);
 
+/* -E FILE: the result for Write (F8): "OK", or "ERR line<TAB>message" for the first error in the
+ * source file (line 0 when it is in another file). -r: start the program right after building,
+ * without waiting for Enter; on an error the window closes, Write shows it at its line. */
+static char *cc_result;
+static int cc_run;
+static void cc_report(const char *s) {
+    if (!cc_result)
+        return;
+    FILE *f = fopen(cc_result, "w");
+    if (f) {
+        fputs(s, f);
+        fclose(f);
+    }
+}
+void cc_report_error(char *filename, int line_no, char *fmt, va_list ap) {
+    static int done;
+    if (!cc_result || done)
+        return;
+    done = 1;
+    char m[300], r[400];
+    vsnprintf(m, sizeof m, fmt, ap);
+    int own = filename && base_file && !strcmp(filename, base_file);
+    if (own || !filename)
+        snprintf(r, sizeof r, "ERR %d\t%s\n", own ? line_no : 0, m);
+    else
+        snprintf(r, sizeof r, "ERR 0\t%s:%d: %s\n", basename(strdup(filename)), line_no, m);
+    cc_report(r);
+}
+
 int main(int argc, char **argv) {
     char *in = 0, *out = 0, *title = 0, *icon = 0, *defs[32];
     int ndef = 0, cols = 76, rows = 20, keep_s = 0;
@@ -98,6 +127,10 @@ int main(int argc, char **argv) {
             strarray_push(&include_paths, a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : "."));
         else if (!strcmp(a, "-S"))
             keep_s = 1;
+        else if (!strcmp(a, "-E") && i + 1 < argc)
+            cc_result = argv[++i];
+        else if (!strcmp(a, "-r"))
+            cc_run = 1;
         else if (a[0] == '-')
             usage();
         else
@@ -130,7 +163,8 @@ int main(int argc, char **argv) {
     if (!title)
         title = deftitle;
     if (!out) {
-        out = strdup(in);
+        out = malloc(il + 3); /* "x.c" becomes "x.vpk": two more bytes */
+        memcpy(out, in, il - 2);
         strcpy(out + il - 2, ".vpk");
     }
 
@@ -158,6 +192,7 @@ int main(int argc, char **argv) {
     Token *tok = tokenize_file(in);
     if (!tok) {
         printf(TR("%s: Datei nicht gefunden\n", "%s: file not found\n"), in);
+        cc_report(TR("ERR 0\tDatei nicht gefunden\n", "ERR 0\tFile not found\n"));
         exit(1);
     }
     tok = preprocess(tok);
@@ -192,6 +227,9 @@ int main(int argc, char **argv) {
     if (vas_build(fs, nf, &op, &r)) {
         /* "undefined symbol foo": a function that is missing everywhere */
         printf(TR("Fehler beim Zusammensetzen: %s\n", "Error while building: %s\n"), r.err);
+        char m[400];
+        snprintf(m, sizeof m, TR("ERR 0\tFehler beim Zusammensetzen: %s\n", "ERR 0\tError while building: %s\n"), r.err);
+        cc_report(m);
         exit(1);
     }
     /* the icon: given with -i, or NAME.png next to the source, in icons/ or in ../icons/ */
@@ -253,7 +291,14 @@ int main(int argc, char **argv) {
     FILE *f = fopen(out, "w");
     if (!f || fwrite(v, 1, 256 + l, f) != 256 + l || fclose(f)) {
         printf(TR("%s: kann nicht geschrieben werden\n", "%s: cannot be written\n"), out);
+        cc_report(TR("ERR 0\tDas Programm kann nicht geschrieben werden\n", "ERR 0\tThe program cannot be written\n"));
         exit(1);
+    }
+    cc_report("OK\n");
+    if (cc_run) { /* from Write: the program starts at once */
+        long e = vx_sys(30, 6, (long)out, 0);
+        if (e >= 0)
+            _Exit(0);
     }
     long ms = vx_ms() - t0;
     printf(TR("Fertig: %s (%lu KB, %ld ms)\n", "Done: %s (%lu KB, %ld ms)\n"), out,

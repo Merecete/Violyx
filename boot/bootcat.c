@@ -41,6 +41,17 @@ void *memcpy(void *d, const void *s, size_t n) {
         *a++ = *b++;
     return d;
 }
+void *memmove(void *d, const void *s, size_t n) {
+    u8 *a = d;
+    const u8 *b = s;
+    if (a < b)
+        while (n--)
+            *a++ = *b++;
+    else
+        while (n--)
+            a[n] = b[n];
+    return d;
+}
 /* what the VioFS code (kernel/viofs.c, built in) needs */
 size_t strlen(const char *s) {
     size_t n = 0;
@@ -1105,6 +1116,127 @@ __attribute__((noreturn)) static void jump(u64 cr3, u64 rsp, u64 entry, void *gd
     __builtin_unreachable();
 }
 
+
+/* ---------- the signature of the kernel ----------
+ * A release of Violyx signs its kernel with the same key as its updates: 72 bytes at the end of
+ * violyx.elf, the ECDSA signature (P-256) of SHA-256 over everything before it and "VXKSIG01".
+ * Boot-Cat of a release (BC_SIGNED) checks it before the kernel runs. A kernel that was changed
+ * or damaged on the disk is not started without asking: Boot-Cat takes the previous version if
+ * that one is right, otherwise it says so and starts only when START is typed. A Boot-Cat built
+ * without the key (your own build) starts every kernel, as before. */
+#define SIG_TAIL 72
+#ifdef BC_SIGNED
+#include "update_key.h"
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/sha256.h"
+void *bc_calloc(size_t n, size_t s) {
+    if (s && n > (size_t)-1 / s)
+        return 0;
+    void *p = kmalloc(n * s ? n * s : 1);
+    if (p)
+        memset(p, 0, n * s);
+    return p;
+}
+int bc_nosnprintf(char *o, size_t n, const char *f, ...) {
+    (void)f;
+    if (n)
+        o[0] = 0;
+    return 0;
+}
+int bc_noprintf(const char *f, ...) {
+    (void)f;
+    return 0;
+}
+int bc_nofprintf(void *s, const char *f, ...) {
+    (void)s;
+    (void)f;
+    return 0;
+}
+void bc_exit(int c) {
+    (void)c;
+    for (;;)
+        ;
+}
+/* 1: signed by Violyx, 0: no signature, -1: a signature that does not fit (changed) */
+static int kernel_sig(const u8 *f, u64 n) {
+    if (n < SIG_TAIL + 64 || !memeq(f + n - 8, "VXKSIG01", 8))
+        return 0;
+    u8 h[32];
+    if (mbedtls_sha256(f, n - SIG_TAIL, h, 0))
+        return -1;
+    const u8 *sig = f + n - SIG_TAIL;
+    mbedtls_ecp_group g;
+    mbedtls_ecp_point q;
+    mbedtls_mpi r, s;
+    mbedtls_ecp_group_init(&g);
+    mbedtls_ecp_point_init(&q);
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+    int ok = !mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_SECP256R1) &&
+             !mbedtls_ecp_point_read_binary(&g, &q, update_pub, sizeof update_pub) &&
+             !mbedtls_mpi_read_binary(&r, sig, 32) && !mbedtls_mpi_read_binary(&s, sig + 32, 32) &&
+             !mbedtls_ecdsa_verify(&g, h, 32, &q, &r, &s);
+    mbedtls_mpi_free(&r);
+    mbedtls_mpi_free(&s);
+    mbedtls_ecp_point_free(&q);
+    mbedtls_ecp_group_free(&g);
+    return ok ? 1 : -1;
+}
+/* a few lines on black, in the colours of the boot manager */
+static void sig_screen(const char *const *l, int n, int y0) {
+    SC = fbw >= 1900 && fbh >= 1000 ? 3 : fbw >= 1100 ? 2 : 1; /* big, like the boot manager */
+    int cols = (int)(fbw / (8 * SC)), rows = (int)(fbh / (16 * SC));
+    rect(0, 0, (int)fbw, (int)fbh, 0);
+    int top = (rows - n) / 2 + y0;
+    for (int i = 0; i < n; i++) {
+        int w = (int)slen(l[i]);
+        str((cols - w) / 2, top + i, l[i], i == 0 ? C_LINUX : i < 3 ? 0xF4ECFF : 0xB070FF, 0);
+    }
+}
+static void sig_wait(int ms) {
+    BS->stall((u64)ms * 1000);
+}
+/* the kernel is not right: Enter START to start it anyway, Esc restarts the computer */
+static void sig_ask(int bad) {
+    const char *l[] = {
+        bad ? "Der Violyx-Kernel wurde ver\x84ndert oder ist besch\x84" "digt."
+            : "Der Violyx-Kernel ist nicht von Violyx signiert.",
+        bad ? "The Violyx kernel was changed or is damaged."
+            : "The Violyx kernel is not signed by Violyx.",
+        "",
+        "Nur wenn du ihn selbst ver\x84ndert hast: START tippen und Enter.",
+        "Only if you changed it yourself: type START and Enter.",
+        "Esc: neu starten / restart",
+        "",
+        "> _"};
+    char in[8] = "";
+    int k = 0;
+    ST->con_in->reset(ST->con_in, 0);
+    for (;;) {
+        char t[16] = "> ";
+        memcpy(t + 2, in, (size_t)k);
+        t[2 + k] = '_';
+        t[3 + k] = 0;
+        l[7] = t;
+        sig_screen(l, 8, 0);
+        key_in c;
+        while (ST->con_in->read(ST->con_in, &c))
+            sig_wait(10);
+        if (c.scan == 0x17)
+            ST->rt->reset_system(0, 0, 0, 0);
+        else if (c.ch == 8 && k)
+            k--;
+        else if (c.ch == '\r' || c.ch == '\n') {
+            if (k == 5 && memeq(in, "START", 5))
+                return;
+            k = 0;
+        } else if (c.ch >= 'a' && c.ch <= 'z' && k < 6)
+            in[k++] = (char)(c.ch - 32);
+        else if (c.ch >= 'A' && c.ch <= 'Z' && k < 6)
+            in[k++] = (char)c.ch;
+    }
+}
+#endif
 /* the answers for the kernel come one after the other from one block of bootloader memory */
 static u8 *rp;
 static void *take(u64 n) {
@@ -1175,6 +1307,35 @@ status API efi_main(handle image, system_table *st) {
     u8 *kf = load_any(e->path, M_LOADER_DATA, &kn);
     if (!kf)
         fail("The kernel was not found");
+#ifdef BC_SIGNED
+    {
+        int sv = kernel_sig(kf, kn);
+        if (sv != 1 && pick == 0) { /* another entry with a right kernel: the previous version
+                                      (not when that kernel was chosen in the menu on purpose) */
+            for (int j = 0; j < nent; j++) {
+                u64 n2;
+                u8 *k2 = j == pick ? 0 : load_any(ents[j].path, M_LOADER_DATA, &n2);
+                if (k2 && kernel_sig(k2, n2) == 1) {
+                    const char *l[] = {"Der Violyx-Kernel ist nicht in Ordnung.",
+                                       "The Violyx kernel is not right.", "",
+                                       "Boot-Cat startet die vorherige Version:",
+                                       "Boot-Cat starts the previous version:", ents[j].name};
+                    sig_screen(l, 6, 0);
+                    sig_wait(4000);
+                    pick = j;
+                    e = &ents[j];
+                    kf = k2;
+                    kn = n2;
+                    sv = 1;
+                    break;
+                }
+            }
+        }
+        if (sv != 1)
+            sig_ask(sv < 0);
+        rect(0, 0, (int)fbw, (int)fbh, 0);
+    }
+#endif
     load_kernel(kf, kn);
 
     /* answers for the kernel: one block of bootloader memory */

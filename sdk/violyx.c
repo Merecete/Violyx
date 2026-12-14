@@ -3,8 +3,27 @@
  * C functions the SDK needs itself. With it (VX_LIBC), these come from there. */
 #ifndef VX_LIBC
 __asm__(
-    ".text\n.globl _start\n_start:\n  and $-16,%rsp\n  call main\n  xor %edi,%edi\n  xor %eax,%eax\n  int $48\n1: jmp 1b\n"
+    ".text\n.globl _start\n_start:\n  and $-16,%rsp\n  call __vx_guard\n  call main\n  xor %edi,%edi\n  xor %eax,%eax\n  int $48\n1: jmp 1b\n"
     "vx_sys:\n .globl vx_sys\n  mov %rdi,%rax\n  mov %rsi,%rdi\n  mov %rdx,%rsi\n  mov %rcx,%rdx\n  int $48\n  ret\n");
+/* The stack guard (gcc -fstack-protector-strong): a random value, set before main */
+unsigned long __stack_chk_guard = 0x5f3759df0badc0deul;
+__attribute__((no_stack_protector, used)) void __vx_guard(void) {
+    unsigned a = 1, b, c = 0, d, lo, hi;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    unsigned long g = 0;
+    unsigned char ok = 0;
+    if (c >> 30 & 1)
+        for (int i = 0; i < 32 && !ok; i++)
+            __asm__ volatile("rdrand %0; setc %1" : "=r"(g), "=qm"(ok));
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    g ^= ((unsigned long)hi << 32 | lo) * 0x9E3779B97F4A7C15ul;
+    __stack_chk_guard = g & ~0xFFul;
+}
+/* a function wrote past its array: the program ends at once instead of running on damaged */
+__attribute__((noreturn, used)) void __stack_chk_fail(void) {
+    for (;;)
+        __asm__ volatile("int $48" ::"a"(0), "D"(134));
+}
 void *memcpy(void *d, const void *s, size_t n) {
     void *r = d;
     __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n)::"memory");
@@ -124,7 +143,7 @@ int vx_resolve(const char *name, uint32_t *ip) {
     long r = vx_sys(29, 1, (long)name, 0);
     if (r < 0)
         return (int)r;
-    long end = vx_ms() + 6000;
+    long end = vx_ms() + 25000; /* the kernel asks up to three times */
     while (!(r = vx_sys(29, 2, 0, (long)ip))) {
         if (vx_ms() > end)
             return VX_NOTFOUND;

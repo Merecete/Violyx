@@ -201,6 +201,7 @@ void net_init(void) {
     dhcp_start(&nif);
     started = 1;
 }
+static void dns_retry(void);
 void net_poll(void) {
     if (!started)
         return;
@@ -265,6 +266,7 @@ void net_poll(void) {
             since = 0;
     }
     sys_check_timeouts();
+    dns_retry();
 }
 int net_present(void) {
     return present;
@@ -350,15 +352,34 @@ static int esc(void) {
 }
 static volatile int dns_st;
 static ip_addr_t dns_ip;
-/* Name lookup without waiting, for programs: start, then ask until there is an answer */
-static int dns_gen, dns_my;
+/* Name lookup without waiting, for programs: start, then ask until there is an answer.
+ * A first question often fails although the name exists: the router or the resolver behind it
+ * does not know the name yet and answers "server failure" or nothing while it asks around; a
+ * moment later it has the answer. So a failed lookup is asked again twice, a second apart, before
+ * a program hears "not found". */
+static int dns_gen, dns_my, dns_tries;
+static u64 dns_again; /* tick of the next try, 0: none */
+static char dns_name[256];
 static void dns_cb2(const char *n, const ip_addr_t *a, void *x) {
     if ((int)(long)x != dns_gen)
         return; /* an old, cancelled question */
     if (a) {
         dns_ip = *a;
         dns_st = 1;
+    } else if (dns_tries < 2) {
+        dns_tries++;
+        dns_again = ticks + 100;
     } else
+        dns_st = -1;
+}
+static void dns_retry(void) {
+    if (!dns_again || ticks < dns_again || !dns_my)
+        return;
+    dns_again = 0;
+    err_t e = dns_gethostbyname(dns_name, &dns_ip, dns_cb2, (void *)(long)dns_gen);
+    if (e == ERR_OK)
+        dns_st = 1;
+    else if (e != ERR_INPROGRESS)
         dns_st = -1;
 }
 int dns_start(const char *name) {
@@ -367,6 +388,12 @@ int dns_start(const char *name) {
     dns_gen++;
     dns_my = 1;
     dns_st = 0;
+    dns_tries = 0;
+    dns_again = 0;
+    size_t l = strlen(name);
+    if (l >= sizeof dns_name)
+        return -1;
+    memcpy(dns_name, name, l + 1);
     err_t e = dns_gethostbyname(name, &dns_ip, dns_cb2, (void *)(long)dns_gen);
     if (e == ERR_OK)
         dns_st = 1;
@@ -384,6 +411,7 @@ int dns_poll(u32 *ip) {
 void dns_cancel(void) {
     dns_gen++;
     dns_my = 0;
+    dns_again = 0;
 }
 static struct raw_pcb *pp;
 static volatile int got;

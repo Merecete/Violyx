@@ -440,7 +440,7 @@ typedef struct win {
     char aname[20];  /* program name for its menu and Info window */
     int fixed;       /* program window: keeps the violet colours whatever the colour scheme */
     int full;        /* covers the whole screen without a frame while it is in front */
-    char amenu[200]; /* menu of the program, items separated by |, chosen items arrive as K_MENU + n
+    char amenu[320]; /* menu of the program, items separated by |, chosen items arrive as K_MENU + n
                       */
     int ownkeys;     /* Ctrl+Arrows go to the program (an editor selects with them) instead
                         of moving and resizing the window */
@@ -569,6 +569,8 @@ void app_clock(void);
 void app_voice(void);
 void app_view(const char *file);
 void app_snake(void);
+void app_basic(void);
+int prog_install_basic(const char *);
 void app_bricks(void);
 void app_novastrike(void);
 void app_settings(void);

@@ -57,11 +57,24 @@ void panic(const char *s) {
     ui_panic(l, 0);
     halt();
 }
+/* SMAP: program memory is open to the kernel only while it serves a system call (and checked
+ * there with uok); a program cannot open it by setting the AC flag itself, every entry closes it */
+int smap_on;
+#define CLAC()                                                                                     \
+    do {                                                                                           \
+        if (smap_on)                                                                               \
+            __asm__ volatile("clac" ::: "memory");                                                 \
+    } while (0)
 void isr_handler(regs *r) {
     int user = r->cs & 3;
+    CLAC();
     if (r->no == 48) {
-        if (user)
+        if (user) {
+            if (smap_on)
+                __asm__ volatile("stac" ::: "memory");
             proc_syscall(r);
+            CLAC();
+        }
         return;
     }
     if (r->no < 32 && user)
@@ -140,7 +153,11 @@ static void cpu_init(void) {
         u32 a_ = 7, b_, c_ = 0, d_;
         __asm__ volatile("cpuid" : "+a"(a_), "=b"(b_), "+c"(c_), "=d"(d_));
         if (b_ & (1 << 7))
-            c |= 1 << 20;
+            c |= 1 << 20; /* SMEP: the kernel never runs code of a program */
+        if (b_ & (1 << 20)) { /* SMAP: it only touches program memory inside a system call */
+            c |= 1 << 21;
+            smap_on = 1;
+        }
         __asm__ volatile("mov %0,%%cr4" ::"r"(c));
         u32 lo, hi;
         __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080));
@@ -503,7 +520,30 @@ void fb_list(char *o, int n) {
     if (c && k < n - 2)
         ksnprintf(o + k, n - k, c > 3 ? ", ...)" : ")");
 }
-void kmain(void) {
+/* The stack guard: a random value behind the local arrays of a function; if a function writes
+ * past its array, the value is wrong at its end and Violyx stops instead of running on with a
+ * damaged stack. Set first thing, before any function that uses it is running. */
+u64 __stack_chk_guard = 0x5f3759df0badc0deull;
+__attribute__((noreturn)) void __stack_chk_fail(void) {
+    panic(TR("Stapel beschädigt", "stack damaged"));
+    for (;;)
+        ;
+}
+__attribute__((no_stack_protector)) static void guard_init(void) {
+    u32 a = 1, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    u64 g = 0;
+    unsigned char ok = 0;
+    if (c >> 30 & 1)
+        for (int i = 0; i < 32 && !ok; i++)
+            __asm__ volatile("rdrand %0; setc %1" : "=r"(g), "=qm"(ok));
+    u32 lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    g ^= ((u64)hi << 32 | lo) * 0x9E3779B97F4A7C15ull;
+    __stack_chk_guard = g & ~0xFFull; /* a zero byte: string copies stop at it */
+}
+__attribute__((no_stack_protector)) void kmain(void) {
+    guard_init();
     if (!LIMINE_BASE_REVISION_SUPPORTED || !fbreq.response || !fbreq.response->framebuffer_count ||
         !mmreq.response || !hhreq.response)
         halt();

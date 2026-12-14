@@ -4,19 +4,29 @@
 #include "format.h"
 #include "iso9660.h"
 #include "cdda.h"
-/* Drives: puts USB disks and CDs under /drives on top of VioFS. Rules: only USB devices and CD/DVD
- * drives appear here, never internal disks. CDs are read only. Violyx asks before the first access,
- * and until then not a single sector of the stick is read. The prompt sits here on purpose, in one
- * central place, so no program can get around it. */
-#define NUSB 8 /* usb1 .. usb8, then cd1 .. cd4 */
-#define MAXD 12
+/* Drives: puts USB disks, CDs and the further partitions of internal disks under /drives on top of
+ * VioFS. USB sticks and CDs: Violyx asks before the first access, and until then not a single
+ * sector of them is read. CDs are read only. Internal disks: their partitions with a file system
+ * of Violyx (VioFS, made in Partitions) appear as disk1, disk2 ... right away; FAT32 and exFAT
+ * partitions there too, but only after the same question, since they may belong to another
+ * system. The partition Violyx runs from never appears, and other partitions (NTFS, Linux, EFI)
+ * stay untouched. The prompt sits here on purpose, in one central place, so no program can get
+ * around it. */
+#define NUSB  8 /* usb1 .. usb8, then cd1 .. cd4, then disk1 .. disk8 */
+#define NCD   4
+#define NDISK 8
+#define DISK0 (NUSB + NCD)
+#define MAXD  (DISK0 + NDISK)
 typedef struct {
     blkdev *d;
     u32 id;
     int allowed, st, ex, iso, cda; /* ex: exFAT, iso: a CD with ISO 9660, cda: an audio CD */
+    int vio;                       /* VioFS, in vv */
+    u64 pa, pn;                    /* disk1 ..: the partition (sectors) */
     fatvol v;
     exfvol x;
     isovol c;
+    vfs_vol *vv;
 } drv_t;
 static drv_t dr[MAXD];
 static blkdev *cur;
@@ -36,25 +46,145 @@ static int t_wrn(uint64_t s, uint32_t n, const void *b) {
 static int t_fl(void) {
     return cur && !cur->gone ? cur->fl(cur) : -1;
 }
+static void drop(drv_t *x) {
+    x->d = 0;
+    x->allowed = 0;
+    x->st = 0;
+    x->vio = 0;
+    vfs_vol_free(x->vv);
+    x->vv = 0;
+    fsx_gen++;
+}
+static const char T_VIO[16] = "VIOLYXFSPARTITN1";
+static const u8 BASIC[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+                             0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
+/* What lies at sector a: 1 VioFS, 2 FAT32 or exFAT, 0 something else */
+static int kind_at(blkdev *d, u64 a) {
+    static u8 b[512];
+    if (a >= d->sectors || d->rd(d, a, b))
+        return 0;
+    if (!memcmp(b, "VIOFS2\0\0", 8))
+        return 1;
+    if (!memcmp(b + 82, "FAT32   ", 8) || !memcmp(b + 3, "EXFAT   ", 8))
+        return 2;
+    return 0;
+}
+typedef struct {
+    blkdev *d;
+    u64 a, n;
+    int vio;
+} cand_t;
+/* The partitions of the internal disks that can appear */
+static int inner_find(cand_t *c, int max) {
+    static u8 h[512], s[512];
+    int k = 0;
+    u64 la = 0, ln = 0;
+    blkdev *sys = fs_device();
+    if (sys && fs_part(&la, &ln))
+        sys = 0;
+    for (int j = 0; j < blk_count_all() && k < max; j++) {
+        blkdev *d = blk_get_all(j);
+        if (d->usb || d->cd || d->gone)
+            continue;
+        if (d->rd(d, 1, h))
+            continue;
+        if (!memcmp(h, "EFI PART", 8)) {
+            u64 el = *(u64 *)(h + 72);
+            u32 cnt = *(u32 *)(h + 80), esz = *(u32 *)(h + 84);
+            if (esz < 128 || esz > 512 || (esz & 127) || cnt > 256)
+                continue;
+            for (u32 i = 0; i < cnt && k < max; i++) {
+                if ((i * esz) % 512 == 0 && d->rd(d, el + i * esz / 512, s)) /* kind_at has its own */
+                    break;
+                u8 *e = s + (i * esz) % 512;
+                int vio = !memcmp(e, T_VIO, 16);
+                if (!vio && memcmp(e, BASIC, 16))
+                    continue;
+                u64 a = *(u64 *)(e + 32), b = *(u64 *)(e + 40);
+                if (b < a || (d == sys && a == la))
+                    continue;
+                int t = kind_at(d, a);
+                if (!t || (vio && t != 1))
+                    continue;
+                c[k++] = (cand_t){d, a, b - a + 1, t == 1};
+            }
+            continue;
+        }
+        if (d->rd(d, 0, s) || s[510] != 0x55 || s[511] != 0xAA)
+            continue;
+        static u8 m[512];
+        memcpy(m, s, 512);
+        for (int i = 0; i < 4 && k < max; i++) {
+            u8 *e = m + 446 + i * 16;
+            if (e[4] != 0x0B && e[4] != 0x0C && e[4] != 0x1C && e[4] != 0x07)
+                continue;
+            u32 a, n;
+            memcpy(&a, e + 8, 4);
+            memcpy(&n, e + 12, 4);
+            if (d == sys && a == la)
+                continue;
+            if (kind_at(d, a) == 2)
+                c[k++] = (cand_t){d, a, n, 0};
+        }
+    }
+    return k;
+}
+static int inner_dirty = 1, last_n = -1;
+static void inner_scan(void) {
+    cand_t c[NDISK];
+    int n = inner_find(c, NDISK), keep[NDISK] = {0};
+    for (int i = DISK0; i < MAXD; i++) {
+        if (!dr[i].d)
+            continue;
+        int f = -1;
+        for (int k = 0; k < n && f < 0; k++)
+            if (c[k].d == dr[i].d && c[k].a == dr[i].pa && c[k].n == dr[i].pn && dr[i].id == c[k].d->id)
+                f = k;
+        if (f < 0)
+            drop(&dr[i]);
+        else
+            keep[f] = 1;
+    }
+    for (int k = 0; k < n; k++)
+        for (int i = DISK0; i < MAXD && !keep[k]; i++)
+            if (!dr[i].d) {
+                drv_t *x = &dr[i];
+                x->d = c[k].d;
+                x->id = c[k].d->id;
+                x->pa = c[k].a;
+                x->pn = c[k].n;
+                x->vio = c[k].vio;
+                x->allowed = c[k].vio; /* Violyx's own file system: no question */
+                x->st = 0;
+                keep[k] = 1;
+                fsx_gen++;
+            }
+}
 void drives_sync(void) {
     for (int i = 0; i < MAXD; i++)
         if (dr[i].d && (dr[i].d->gone || dr[i].d->id != dr[i].id)) {
-            dr[i].d = 0;
-            dr[i].allowed = 0;
-            dr[i].st = 0;
-            fsx_gen++;
+            drop(&dr[i]);
+            inner_dirty = 1;
         }
+    if (blk_count_all() != last_n) {
+        last_n = blk_count_all();
+        inner_dirty = 1;
+    }
+    if (inner_dirty) {
+        inner_dirty = 0;
+        inner_scan();
+    }
     for (int j = 0; j < blk_count_all(); j++) {
         blkdev *d = blk_get_all(j);
         if ((!d->usb && !d->cd) || d == fs_device())
             continue;
         int have = 0;
-        for (int i = 0; i < MAXD; i++)
+        for (int i = 0; i < DISK0; i++)
             if (dr[i].d == d)
                 have = 1;
         if (have)
             continue;
-        for (int i = d->cd ? NUSB : 0; i < (d->cd ? MAXD : NUSB); i++)
+        for (int i = d->cd ? NUSB : 0; i < (d->cd ? DISK0 : NUSB); i++)
             if (!dr[i].d) {
                 dr[i].d = d;
                 dr[i].id = d->id;
@@ -68,9 +198,14 @@ void drives_sync(void) {
 }
 void drives_reset(void) {
     for (int i = 0; i < MAXD; i++) {
+        if (i >= DISK0 && dr[i].d) { /* the partitions may have changed: found anew */
+            drop(&dr[i]);
+            continue;
+        }
         dr[i].allowed = 0;
         dr[i].st = 0;
     }
+    inner_dirty = 1;
     fsx_gen++;
     drives_sync();
 }
@@ -91,12 +226,28 @@ static int try_(drv_t *x, u64 st, u64 n) {
         x->ex = 1;
     return r;
 }
-static const u8 BASIC[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
-                             0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
+/* VioFS in a partition, in a file system state of its own */
+static int try_vio(drv_t *x, u64 st, u64 n) {
+    if (!x->vv && !(x->vv = vfs_vol_new()))
+        return VE_NOSPC;
+    vfs_dev v = {t_rd, t_wr, t_fl, st, n, cur->rdn ? t_rdn : 0, cur->wrn ? t_wrn : 0};
+    vfs_vol *o = vfs_use(x->vv);
+    int r = vfs_mount(&v);
+    vfs_use(o);
+    if (r == VE_INVAL)
+        return VE_FORMAT;
+    if (!r)
+        x->vio = 1;
+    return r;
+}
 static int find_fat(drv_t *x) {
     static u8 s[512], h[512];
     x->iso = 0;
     x->cda = 0;
+    x->ex = 0;
+    if (x->pn) /* a partition of an internal disk */
+        return x->vio ? try_vio(x, x->pa, x->pn) : try_(x, x->pa, x->pn);
+    x->vio = 0;
     if (cur->cd && cur->audio) { /* an audio CD: its tracks as WAV files */
         x->cda = 1;
         return 0;
@@ -119,12 +270,13 @@ static int find_fat(drv_t *x) {
             if (cur->rd(cur, el + i * esz / 512, s))
                 return VE_IO;
             u8 *e = s + (i * esz) % 512;
-            if (memcmp(e, BASIC, 16))
+            int vio = !memcmp(e, T_VIO, 16);
+            if (!vio && memcmp(e, BASIC, 16))
                 continue;
             u64 a = *(u64 *)(e + 32), b = *(u64 *)(e + 40);
             if (b < a)
                 continue;
-            int r = try_(x, a, b - a + 1);
+            int r = vio ? try_vio(x, a, b - a + 1) : try_(x, a, b - a + 1);
             if (r != VE_FORMAT)
                 return r;
         }
@@ -156,22 +308,34 @@ static int find_fat(drv_t *x) {
 static void dname(int i, char *o, int n) {
     if (i < NUSB)
         ksnprintf(o, n, "usb%d", i + 1);
-    else
+    else if (i < DISK0)
         ksnprintf(o, n, "cd%d", i - NUSB + 1);
+    else
+        ksnprintf(o, n, "disk%d", i - DISK0 + 1);
 }
 static void desc(drv_t *x, char *o, int n) {
-    u64 mb = x->d->sectors / 2048;
+    u64 mb = (x->pn ? x->pn : x->d->sectors) / 2048;
     const char *m = x->d->model[0] ? x->d->model : x->d->cd ? "CD/DVD" : "USB";
-    const char *t = x->allowed && x->st == 1 ? (x->cda   ? ", Audio-CD"
-                                                : x->iso ? ", ISO 9660"
-                                                : x->ex  ? ", exFAT"
-                                                         : ", FAT32")
-                                             : "";
+    const char *t = x->pn && x->vio                ? ", VioFS"
+                    : x->allowed && x->st == 1 ? (x->cda   ? ", Audio-CD"
+                                                  : x->iso ? ", ISO 9660"
+                                                  : x->vio ? ", VioFS"
+                                                  : x->ex  ? ", exFAT"
+                                                           : ", FAT32")
+                                               : "";
     if (mb >= 2048)
         ksnprintf(o, n, "%s, %ld GB%s", m, mb / 1024, t);
     else
         ksnprintf(o, n, "%s, %ld MB%s", m, mb, t);
 }
+/* A call into the VioFS of a drive, then back to the system's */
+#define VIO(x, call)                                                                               \
+    ({                                                                                             \
+        vfs_vol *o_ = vfs_use((x)->vv);                                                            \
+        __auto_type r_ = (call);                                                                   \
+        vfs_use(o_);                                                                               \
+        r_;                                                                                        \
+    })
 /* 0 = VioFS, 1 = /drives itself, 2 = on a drive */
 static int split(const char *p, int *i, const char **rel) {
     if (memcmp(p, "/drives", 7) || (p[7] && p[7] != '/'))
@@ -187,11 +351,15 @@ static int split(const char *p, int *i, const char **rel) {
         *i = q[3] - '1';
         if (q[4])
             *rel = q + 4;
-    } else if (!memcmp(q, "cd", 2) && q[2] >= '1' && q[2] <= '0' + MAXD - NUSB &&
-               (!q[3] || q[3] == '/')) {
+    } else if (!memcmp(q, "cd", 2) && q[2] >= '1' && q[2] <= '0' + NCD && (!q[3] || q[3] == '/')) {
         *i = NUSB + q[2] - '1';
         if (q[3])
             *rel = q + 3;
+    } else if (!memcmp(q, "disk", 4) && q[4] >= '1' && q[4] <= '0' + NDISK &&
+               (!q[5] || q[5] == '/')) {
+        *i = DISK0 + q[4] - '1';
+        if (q[5])
+            *rel = q + 5;
     }
     return 2;
 }
@@ -244,6 +412,7 @@ int fsx_stat(const char *p, vfs_ent *e) {
         return fs_ok() ? vfs_stat(p, e) : VE_NOFS;
     int o = open_(i);
     return o           ? o
+           : dr[i].vio ? VIO(&dr[i], vfs_stat(r, e))
            : dr[i].cda ? cda_stat(dr[i].d->audio, r, e)
            : dr[i].iso ? iso_stat(&dr[i].c, r, e)
            : dr[i].ex  ? exf_stat(&dr[i].x, r, e)
@@ -269,7 +438,8 @@ int fsx_exists(const char *p) {
     x->allowed = 1; /* no question, only for this look */
     int o = open_(i);
     int ok = !o &&
-             !(x->cda   ? cda_stat(x->d->audio, r, &e)
+             !(x->vio   ? VIO(x, vfs_stat(r, &e))
+               : x->cda ? cda_stat(x->d->audio, r, &e)
                : x->iso ? iso_stat(&x->c, r, &e)
                : x->ex  ? exf_stat(&x->x, r, &e)
                         : fat_stat(&x->v, r, &e)) &&
@@ -290,6 +460,7 @@ int64_t fsx_read(const char *p, void *b, u64 m) {
         return fs_ok() ? vfs_read(p, b, m) : VE_NOFS;
     int o = open_(i);
     return o           ? o
+           : dr[i].vio ? VIO(&dr[i], vfs_read(r, b, m))
            : dr[i].cda ? cda_read_at(dr[i].d->audio, r, b, 0, m)
            : dr[i].iso ? iso_read(&dr[i].c, r, b, m)
            : dr[i].ex  ? exf_read(&dr[i].x, r, b, m)
@@ -306,6 +477,7 @@ int64_t fsx_read_at(const char *p, void *b, u64 off, u64 m) {
         return fs_ok() ? vfs_read_at(p, b, off, m) : VE_NOFS;
     int o = open_(i);
     return o           ? o
+           : dr[i].vio ? VIO(&dr[i], vfs_read_at(r, b, off, m))
            : dr[i].cda ? cda_read_at(dr[i].d->audio, r, b, off, m)
            : dr[i].iso ? iso_read_at(&dr[i].c, r, b, off, m)
            : dr[i].ex  ? exf_read_at(&dr[i].x, r, b, off, m)
@@ -324,7 +496,9 @@ int fsx_write(const char *p, const void *b, u64 l, u32 now) {
     else {
         x = open_(i);
         if (!x)
-            x = dr[i].ex ? exf_write(&dr[i].x, r, b, l, now) : fat_write(&dr[i].v, r, b, l, now);
+            x = dr[i].vio  ? VIO(&dr[i], vfs_write(r, b, l, now))
+                : dr[i].ex ? exf_write(&dr[i].x, r, b, l, now)
+                           : fat_write(&dr[i].v, r, b, l, now);
     }
     fsx_gen++;
     return x;
@@ -333,7 +507,15 @@ int fsx_write(const char *p, const void *b, u64 l, u32 now) {
 int64_t fsx_free(const char *p) {
     int i;
     const char *r;
-    if (split(p, &i, &r) || !fs_ok())
+    int k = split(p, &i, &r);
+    if (k == 2 && i >= 0 && i < MAXD && dr[i].d && dr[i].vio && dr[i].st == 1 && fsx_quiet(p)) {
+        u64 t, f;
+        vfs_vol *o = vfs_use(dr[i].vv);
+        vfs_usage(&t, &f, 0);
+        vfs_use(o);
+        return (int64_t)f;
+    }
+    if (k || !fs_ok())
         return -1;
     u64 t, f;
     vfs_usage(&t, &f, 0); /* without counting the files: that reads every inode */
@@ -353,7 +535,9 @@ int fsx_append(const char *p, const void *b, u64 l, u32 now) {
     else {
         x = open_(i);
         if (!x)
-            x = dr[i].ex ? exf_append(&dr[i].x, r, b, l, now) : fat_append(&dr[i].v, r, b, l, now);
+            x = dr[i].vio  ? VIO(&dr[i], vfs_append(r, b, l, now))
+                : dr[i].ex ? exf_append(&dr[i].x, r, b, l, now)
+                           : fat_append(&dr[i].v, r, b, l, now);
     }
     fsx_gen++;
     return x;
@@ -371,7 +555,9 @@ int fsx_mkdir(const char *p, u32 now) {
     else {
         x = open_(i);
         if (!x)
-            x = dr[i].ex ? exf_mkdir(&dr[i].x, r, now) : fat_mkdir(&dr[i].v, r, now);
+            x = dr[i].vio  ? VIO(&dr[i], vfs_mkdir(r, now))
+                : dr[i].ex ? exf_mkdir(&dr[i].x, r, now)
+                           : fat_mkdir(&dr[i].v, r, now);
     }
     fsx_gen++;
     return x;
@@ -402,10 +588,43 @@ int fsx_remove(const char *p) {
     else {
         x = open_(i);
         if (!x)
-            x = dr[i].ex ? exf_remove(&dr[i].x, r) : fat_remove(&dr[i].v, r);
+            x = dr[i].vio  ? VIO(&dr[i], vfs_remove(r))
+                : dr[i].ex ? exf_remove(&dr[i].x, r)
+                           : fat_remove(&dr[i].v, r);
     }
     fsx_gen++;
     return x;
+}
+/* A folder of a VioFS drive: collected first, handed on with the system's VioFS in use again,
+ * since the callback may use it */
+typedef struct {
+    vfs_ent *e;
+    int n, cap;
+} vl_t;
+static int vl_add(const vfs_ent *e, void *p) {
+    vl_t *l = p;
+    if (l->n == l->cap) {
+        int c = l->cap ? l->cap * 2 : 32;
+        vfs_ent *m = kmalloc((size_t)c * sizeof *m);
+        if (!m)
+            return 1;
+        if (l->n)
+            memcpy(m, l->e, (size_t)l->n * sizeof *m);
+        kfree(l->e);
+        l->e = m;
+        l->cap = c;
+    }
+    l->e[l->n++] = *e;
+    return 0;
+}
+static int vio_list(drv_t *x, const char *r, int (*cb)(const vfs_ent *, void *), void *a) {
+    vl_t l = {0, 0, 0};
+    int v = VIO(x, vfs_list(r, vl_add, &l));
+    for (int k = 0; !v && k < l.n; k++)
+        if (cb(&l.e[k], a))
+            break;
+    kfree(l.e);
+    return v;
 }
 typedef struct {
     int (*cb)(const vfs_ent *, void *);
@@ -433,6 +652,8 @@ int fsx_list(const char *p, int (*cb)(const vfs_ent *, void *), void *a) {
     }
     if (k == 2) {
         int o = open_(i);
+        if (!o && dr[i].vio)
+            return vio_list(&dr[i], r, cb, a);
         return o           ? o
                : dr[i].cda ? cda_list(dr[i].d->audio, r, cb, a)
                : dr[i].iso ? iso_list(&dr[i].c, r, cb, a)
@@ -565,7 +786,9 @@ int fsx_rename(const char *a, const char *b) {
     else if (k == 2 && l == 2 && i == j) {
         x = open_(i);
         if (!x)
-            x = dr[i].ex ? exf_rename(&dr[i].x, r, s) : fat_rename(&dr[i].v, r, s);
+            x = dr[i].vio  ? VIO(&dr[i], vfs_rename(r, s))
+                : dr[i].ex ? exf_rename(&dr[i].x, r, s)
+                           : fat_rename(&dr[i].v, r, s);
     } else {
         if (under(a, b))
             return VE_INVAL;
@@ -666,7 +889,11 @@ const char *fsx_type(const char *name) {
     int i = drv_index(name);
     if (i < 0 || !dr[i].allowed || dr[i].st != 1)
         return 0;
-    return dr[i].cda ? "Audio-CD" : dr[i].iso ? "ISO 9660" : dr[i].ex ? "exFAT" : "FAT32";
+    return dr[i].cda   ? "Audio-CD"
+           : dr[i].iso ? "ISO 9660"
+           : dr[i].vio ? "VioFS"
+           : dr[i].ex  ? "exFAT"
+                       : "FAT32";
 }
 int fsx_eject(const char *name) {
     char p[VFS_PATH];
@@ -677,7 +904,7 @@ int fsx_eject(const char *name) {
         return VE_NOENT;
     if (dr[i].allowed && !dr[i].d->gone)
         dr[i].d->fl(dr[i].d);
-    dr[i].allowed = 0;
+    dr[i].allowed = i >= DISK0 && dr[i].vio; /* Violyx's own partition: no question next time */
     dr[i].st = 0;
     fsx_gen++;
     if (dr[i].d->cd && dr[i].d->eject && !dr[i].d->gone) /* a CD drive opens its tray */
