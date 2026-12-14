@@ -20,8 +20,8 @@ used for the build tools.
 |---|---|---|
 | ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-green.png) |
 
-> Designed for exploration, not for security-critical tasks. Please do not enter passwords or use it for anything
-> sensitive.
+> Violyx keeps programs apart and checks updates and HTTPS connections, but it has no user
+> login or encryption yet and has not been independently audited. Keep sensitive data elsewhere.
 
 ## What's inside
 
@@ -35,7 +35,6 @@ used for the build tools.
   finds their track names online and rips them to FLAC, OGG or WAV
 - Games in pixel graphics: Pong (also for two players), Invaders, Byte-Runner, Mines, Snake, Bricks
   and Laser-Defence
-- Every program runs in its own protected memory, so a crash only ends that program
 - Sound, wired network, USB sticks and SD cards (FAT32 and exFAT), CDs and DVDs, English and German
 - Boot-Cat, its own boot loader with a boot manager: Windows, Linux and other systems are listed,
   the one started last starts after 5 seconds
@@ -45,6 +44,16 @@ used for the build tools.
   Windows first
 - Updates over the internet or from a `.vup` file, signed and checked, the previous version stays
   and can be started again
+
+### Security
+
+- Every program runs in its own protected memory, so a crash only ends that program
+- Installed programs only reach `/home`, `/downloads` and USB drives, never the system files
+- A program goes online only after you allow it, and only that program
+- HTTPS checks the certificate of every site and refuses forged or invalid ones
+- Updates are signed and checked before they are installed, the boot files cannot be changed by
+  any program
+- Memory with data cannot run as code, and the kernel never runs code of a program
 
 ### Programming
 
@@ -102,6 +111,7 @@ The finished images are in the `build` folder.
 - One monitor, no sound over HDMI
 - Installing next to another system needs a GPT disk
 - Windows (NTFS) is only reduced to the end of its last data, nothing is moved
+- No user login and no encryption yet: whoever has the PC or its disk can read the files
 
 ## License
 
