@@ -316,7 +316,7 @@ enum {
     K_DO, K_LOOP, K_WHILE, K_UNTIL, K_WEND, K_EXIT, K_SUB, K_FUNCTION, K_RETURN, K_CALL, K_LOCAL,
     K_DIM, K_GOTO, K_CLS, K_COLOR, K_LOCATE, K_PLOT, K_BOX, K_FILL, K_SCREEN, K_TITLE, K_SOUND,
     K_BEEP, K_WAIT, K_SAVE, K_APPEND, K_RANDOMIZE, K_AND, K_OR, K_NOT, K_MOD, K_XOR, K_STOP,
-    K_CURSOR, K_ON, K_OFF, K_REM
+    K_CURSOR, K_ON, K_OFF, K_REM, K_ICON
 };
 static const struct {
     const char *w;
@@ -337,7 +337,7 @@ static const struct {
     {"LEERE", K_CLS},         {"COLOR", K_COLOR},      {"FARBE", K_COLOR},      {"LOCATE", K_LOCATE},
     {"POSITION", K_LOCATE},   {"PLOT", K_PLOT},        {"SETZE", K_PLOT},       {"BOX", K_BOX},
     {"RAHMEN", K_BOX},        {"FILL", K_FILL},        {"FUELLE", K_FILL},      {"SCREEN", K_SCREEN},
-    {"FENSTER", K_SCREEN},    {"TITLE", K_TITLE},      {"TITEL", K_TITLE},      {"SOUND", K_SOUND},
+    {"FENSTER", K_SCREEN},    {"TITLE", K_TITLE},      {"TITEL", K_TITLE},      {"ICON", K_ICON},        {"SYMBOL", K_ICON},      {"SOUND", K_SOUND},
     {"TON", K_SOUND},         {"BEEP", K_BEEP},        {"PIEP", K_BEEP},        {"WAIT", K_WAIT},
     {"WARTE", K_WAIT},        {"SAVE", K_SAVE},        {"SPEICHERE", K_SAVE},   {"APPEND", K_APPEND},
     {"ANHAENGE", K_APPEND},   {"RANDOMIZE", K_RANDOMIZE}, {"AND", K_AND},       {"UND", K_AND},
@@ -2267,6 +2267,12 @@ static void exec(void) {
             bfree(t2);
             break;
         }
+        case K_ICON: { /* the picture of the installed program: read when installing, here only checked */
+            char *t2 = sexpr();
+            end_check();
+            bfree(t2);
+            break;
+        }
         case K_SOUND:
         case K_BEEP: {
             int hz = 880, ms = 120, vol = 40;
@@ -2468,18 +2474,7 @@ static void run_program(const char *path) {
 }
 
 /* ---------- the start page: help, examples, a new program ---------- */
-#include "basic_examples.h"
-static void page_top(const char *title) {
-    fgc = 15, bgc = 0;
-    clear_screen();
-    fgc = 14;
-    out_text(title);
-    newline();
-    fgc = 9;
-    for (int i = 0; i < W; i++)
-        out_char(0xC4);
-    fgc = 15;
-}
+#include "basic_help.h"
 static void help_page(void) {
     const char *h = EN ? help_en : help_de;
     const char *ln[400];
@@ -2509,7 +2504,7 @@ static void help_page(void) {
         }
         fgc = 9;
         cx = 0, cy = H - 1;
-        const char *f = TR(" Pfeile, Bild auf/ab: bl\x84""ttern   R\x81""cktaste: zur\x81""ck", " Arrows, Page Up/Down: scroll   Backspace: back");
+        const char *f = TR(" Pfeile, Bild auf/ab: bl\x84""ttern   Esc: schlie\xE1""en", " Arrows, Page Up/Down: scroll   Esc: close");
         while (*f && cx < W)
             cell(cx++, cy, (unsigned char)*f++);
         show();
@@ -2540,149 +2535,6 @@ static void help_page(void) {
             top = 0;
     }
 }
-static const char *home_dir = "/home/BASIC";
-static void join(char *o, const char *a, const char *b) {
-    int k = 0;
-    for (; *a; a++)
-        o[k++] = *a;
-    o[k++] = '/';
-    for (; *b && k < 250; b++)
-        o[k++] = *b;
-    o[k] = 0;
-}
-/* the example as a file in /home/BASIC (if it is not there yet), then Write or BASIC opens it */
-static void example_open(int i, int run_it) {
-    char p[260];
-    vx_mkdir(home_dir);
-    join(p, home_dir, bas_examples[i].file);
-    vx_stat_t s;
-    if (vx_stat(p, &s) < 0)
-        vx_write(p, bas_examples[i].text, slen(bas_examples[i].text));
-    vx_open(run_it ? "basic" : "write", p);
-}
-static void examples_page(void) {
-    int idx[NEX], n = 0, sel = 0;
-    for (int i = 0; i < NEX; i++)
-        if (!scmp(bas_examples[i].lang, EN ? "en" : "de"))
-            idx[n++] = i;
-    for (;;) {
-        check_size();
-        page_top(TR("Beispiele", "Examples"));
-        for (int i = 0; i < n; i++) {
-            const char *d = EN ? bas_examples[idx[i]].en : bas_examples[idx[i]].de;
-            fgc = i == sel ? 0 : 15;
-            bgc = i == sel ? 14 : 0;
-            cx = 2, cy = 2 + i;
-            out_text(" ");
-            out_text(bas_examples[idx[i]].file);
-            while (cx < 20)
-                out_char(' ');
-            out_text(d);
-            out_text(" ");
-            fgc = 15, bgc = 0;
-        }
-        cx = 0, cy = 3 + n;
-        fgc = 7;
-        out_text(TR("  Enter: in Schreiben \x94""ffnen   S: gleich starten   R\x81""cktaste: zur\x81""ck",
-                    "  Enter: open in Write   S: start right away   Backspace: back"));
-        newline();
-        out_text(TR("  Die Dateien liegen dann in /home/BASIC.", "  The files are then in /home/BASIC."));
-        show();
-        int k;
-        while (!(k = key_get()))
-            vx_wait(-1);
-        if (k == VK_DOWN && sel < n - 1)
-            sel++;
-        else if (k == VK_UP && sel)
-            sel--;
-        else if (k == VK_ENTER)
-            example_open(idx[sel], 0);
-        else if (k == 's' || k == 'S')
-            example_open(idx[sel], 1);
-        else if (k == VK_BS || k == 'q' || k == 'Q')
-            return;
-    }
-}
-static void new_program(void) {
-    char nm[64] = "";
-    if (!vx_input(TR("Neues Programm", "New program"), TR("Name des Programms:", "Name of the program:"), nm, 40) || !nm[0])
-        return;
-    char f[80];
-    int k = 0;
-    for (const char *p = nm; *p && k < 60; p++)
-        f[k++] = *p == '/' ? '-' : *p;
-    f[k] = 0;
-    if (!(k > 4 && f[k - 4] == '.' && (f[k - 3] | 32) == 'b' && (f[k - 2] | 32) == 'a' && (f[k - 1] | 32) == 's'))
-        mcpy(f + k, ".bas", 5);
-    char p[260];
-    vx_mkdir(home_dir);
-    join(p, home_dir, f);
-    vx_stat_t s;
-    if (vx_stat(p, &s) < 0) {
-        const char *de = "' %\n' F8 startet das Programm, Esc schlie\xE1t sein Fenster.\n"
-                         "' Die Hilfe zu allen Befehlen: Programm BASIC, Punkt Hilfe.\n"
-                         "TITEL \"%\"\nLEERE\nDRUCKE \"Hallo!\"\n";
-        const char *en = "' %\n' F8 starts the program, Esc closes its window.\n"
-                         "' Help on all commands: the program BASIC, item Help.\n"
-                         "TITLE \"%\"\nCLS\nPRINT \"Hello!\"\n";
-        char t[600];
-        int o = 0;
-        for (const char *q = EN ? en : de; *q && o < 560; q++)
-            if (*q == '%')
-                for (const char *r = nm; *r && o < 560; r++)
-                    t[o++] = *r == '"' ? '\'' : *r;
-            else
-                t[o++] = *q;
-        vx_write(p, t, (size_t)o);
-    }
-    vx_open("write", p);
-}
-static void start_page(void) {
-    vx_title("BASIC");
-    int sel = 0;
-    for (;;) {
-        check_size();
-        page_top(TR("Violyx-BASIC", "Violyx BASIC"));
-        const char *it[3] = {TR("Hilfe: alle Befehle", "Help: all commands"), TR("Beispiele", "Examples"),
-                             TR("Neues Programm", "New program")};
-        for (int i = 0; i < 3; i++) {
-            cx = 2, cy = 2 + i;
-            fgc = i == sel ? 0 : 15;
-            bgc = i == sel ? 14 : 0;
-            char d[4] = {' ', (char)('1' + i), ' ', 0};
-            out_text(d);
-            out_text(it[i]);
-            out_text(" ");
-            fgc = 15, bgc = 0;
-        }
-        cx = 0, cy = 6;
-        fgc = 7;
-        out_text(TR("  Programme schreibst du in Schreiben, F8 startet sie dort.",
-                    "  You write programs in Write, F8 starts them there."));
-        newline();
-        out_text(TR("  Befehle auf Deutsch und Englisch, auch gemischt.",
-                    "  Commands in English and German, also mixed."));
-        show();
-        int k;
-        while (!(k = key_get()))
-            vx_wait(-1);
-        if (k == VK_DOWN && sel < 2)
-            sel++;
-        else if (k == VK_UP && sel)
-            sel--;
-        else if (k >= '1' && k <= '3')
-            sel = k - '1', k = VK_ENTER;
-        if (k == VK_ENTER) {
-            if (sel == 0)
-                help_page();
-            else if (sel == 1)
-                examples_page();
-            else
-                new_program();
-        }
-    }
-}
-
 /* an installed BASIC program is this interpreter, marked by the kernel when it installs it */
 static volatile const char mark[] = "VXBASIC:BUILTIN";
 int main(void) {
@@ -2736,8 +2588,8 @@ int main(void) {
     vx_menu("*Info"); /* the Info window of the system: name, version, licence */
     if (!path[0] && mark[8] == 'I') /* installed: its program lies next to it */
         mcpy(path, "main.bas", 9);
-    if (!path[0]) {
-        start_page();
+    if (!path[0]) { /* "basic" alone, or BASIC commands in the menu of Write: the help */
+        help_page();
         return 0;
     }
     run_program(path);

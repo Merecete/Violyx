@@ -35,7 +35,7 @@ and share it:
 | Fetch | `examples/fetch.c` (network) |
 | XZN | `examples/xzn.c` (music player) |
 | Vio-Audio | `examples/vioaudio.c` (sound editor: recording, editing, effects, saving WAV, FLAC and OGG) |
-| BASIC | `examples/basic.c` (the BASIC interpreter; its examples and help in `examples/basic/`) |
+| BASIC | `examples/basic.c` (the BASIC interpreter; its help and examples in `examples/basic/`, the read-me and C examples for `/home/Examples` in `examples/home/`) |
 
 The window can change size at any time (F5 zooms it). `vx_cols` and `vx_rows` always return the
 current size, so read them once per frame as Bricks and Laser-Defence do.

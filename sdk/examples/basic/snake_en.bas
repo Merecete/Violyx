@@ -24,7 +24,8 @@ DO
     IF K$ = "UP" AND DY = 0 THEN DX = 0 : DY = -1
     IF K$ = "DOWN" AND DY = 0 THEN DX = 0 : DY = 1
     NX = SX(0) + DX : NY = SY(0) + DY
-    IF NX <= 1 OR NX >= Wide OR NY <= 1 OR NY >= High THEN Dead = 1
+    IF NX <= 1 OR NX >= Wide THEN Dead = 1
+    IF NY <= 1 OR NY >= High THEN Dead = 1
     FOR I = 0 TO Length - 2
       IF SX(I) = NX AND SY(I) = NY THEN Dead = 1
     NEXT I
@@ -45,7 +46,8 @@ DO
       COLOR 15
       LOCATE 2, High + 1
       PRINT "Score: "; Score; "   Best: "; Best;
-      ' slow at first, faster with the score; cells are almost twice as tall as wide
+      ' slow at first, faster with the score;
+      ' cells are almost twice as tall as wide
       Speed = 200 - MIN(Score / 4, 80)
       IF DY <> 0 THEN Speed = Speed * 1.7
       WAIT Speed

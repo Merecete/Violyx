@@ -374,6 +374,8 @@ int fsx_append(const char *, const void *, u64, u32);
 int64_t fsx_free(const char *);
 int fsx_mkdir(const char *, u32);
 int fsx_remove(const char *);
+void examples_seed(void);   /* the examples for programming in /home/Examples, once */
+void examples_lang(int from); /* the language changed: unchanged examples follow it */
 int fsx_rename(const char *, const char *);
 int fsx_list(const char *, int (*)(const vfs_ent *, void *), void *);
 int fsx_protected(const char *);
@@ -569,8 +571,8 @@ void app_clock(void);
 void app_voice(void);
 void app_view(const char *file);
 void app_snake(void);
-void app_basic(void);
-int prog_install_basic(const char *);
+
+int prog_install_basic(const char *, const u8 *icon);
 void app_bricks(void);
 void app_novastrike(void);
 void app_settings(void);

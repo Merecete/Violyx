@@ -81,7 +81,7 @@ long prog_decode(int mode, const u8 *in, u64 n, u8 *o, u64 max, long a1, long a2
     d_max = max;
     d_got = 0;
     d_flag = 0;
-    if (mode == 0 || mode == 2 || mode == 3)
+    if (mode == 0 || mode == 2 || mode == 3 || mode == 4)
         image(mode, b, (int)n, (int)a1, (int)a2, (uint32_t)a3);
     else if (mode == 1)
         gunzip(b, (long)n, a1);
@@ -89,4 +89,82 @@ long prog_decode(int mode, const u8 *in, u64 n, u8 *o, u64 max, long a1, long a2
     if (flag)
         *flag = d_flag;
     return d_got ? (long)d_got : VE_FORMAT;
+}
+
+/* The picture icon of a program as the Programs overview shows it (24x24 colours) from a PNG or
+ * another picture file: 0 made, 1 the file is missing, 2 it is not a usable picture */
+int icon_from_file(const char *path, u8 out[576]) {
+    vfs_ent e;
+    if (fsx_stat(path, &e) || e.dir)
+        return 1;
+    if (!e.size || e.size > (8u << 20))
+        return 2;
+    u8 *b = kmalloc(e.size);
+    if (!b)
+        return 2;
+    int64_t n = fsx_read(path, b, e.size);
+    long r = n > 0 ? prog_decode(4, b, (u64)n, out, 576, 0, 0, 0, 0, 0) : -1;
+    kfree(b);
+    return r == 576 ? 0 : 2;
+}
+static int word_is(const char *s, const char *w) { /* w at s, any case, then a space or a quote */
+    for (; *w; s++, w++)
+        if ((*s >= 'a' && *s <= 'z' ? *s - 32 : *s) != *w)
+            return 0;
+    return *s == ' ' || *s == '\t' || *s == '"';
+}
+/* The icon of a BASIC program: ICON/SYMBOL "picture.png" in it (beside it, or a full path),
+ * else NAME.png next to it, else icons/NAME.png. 0 found and made, 1 none (it gets the icon of
+ * BASIC), 2 one was given or found but is no usable picture: `which` names it. */
+int bas_icon(const char *src, u8 out[576], char *which, int wn) {
+    char dir[VFS_PATH], nm[VFS_PATH], cand[VFS_PATH];
+    strlcpy_(dir, src, VFS_PATH);
+    char *sl = strrchr(dir, '/');
+    if (!sl)
+        return 1;
+    *sl = 0;
+    strlcpy_(nm, sl + 1, VFS_PATH);
+    char *dot = strrchr(nm, '.');
+    if (dot)
+        *dot = 0;
+    /* ICON "..." at the start of a line, in the first 8 KB */
+    static char t[8193];
+    int64_t n = fsx_read(src, t, sizeof t - 1);
+    if (n < 0)
+        n = 0;
+    t[n] = 0;
+    for (const char *l = t; *l;) {
+        const char *q = l;
+        while (*q == ' ' || *q == '\t')
+            q++;
+        if (word_is(q, "ICON") || word_is(q, "SYMBOL")) {
+            const char *a = strchr(q, '"');
+            const char *nl = strchr(q, '\n');
+            if (a && (!nl || a < nl)) {
+                char f[VFS_PATH];
+                int k = 0;
+                for (a++; *a && *a != '"' && *a != '\n' && k < VFS_PATH - 1; a++)
+                    f[k++] = *a;
+                f[k] = 0;
+                if (vfs_norm(dir, f, cand, VFS_PATH))
+                    strlcpy_(cand, f, VFS_PATH);
+                strlcpy_(which, cand, wn);
+                return icon_from_file(cand, out) ? 2 : 0;
+            }
+        }
+        while (*l && *l != '\n')
+            l++;
+        if (*l)
+            l++;
+    }
+    const char *fmt[2] = {"%s/%s.png", "%s/icons/%s.png"};
+    for (int i = 0; i < 2; i++) {
+        ksnprintf(cand, VFS_PATH, fmt[i], dir, nm);
+        int r = icon_from_file(cand, out);
+        if (r != 1) {
+            strlcpy_(which, cand, wn);
+            return r;
+        }
+    }
+    return 1;
 }

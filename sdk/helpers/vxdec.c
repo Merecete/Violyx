@@ -172,7 +172,64 @@ static void too_big(int mode, int hd, int w, int h) {
  * 25 fills the whole area and cuts off what sticks out (for a background). */
 /* Mode 3 (Paint): exactly maxc x maxr pixels, cut to fill an area whose sides are in the ratio
  * bg>>16 : bg&0xffff (the shape of the screen), 12-byte header like mode 2. */
+/* Mode 4: the 24x24 picture icon of a program, made exactly like cc does it (system/cc/icon.c):
+ * the picture stretched to 24x24, each pixel the average of its part, transparent where less
+ * than half covered (0), the others the nearest of the 240 colours, without dithering. */
+static void icon24(const uint8_t *in, int n) {
+    int w, h;
+    if (!px_info(in, n, &w, &h) || w < 1 || h < 1 || (long)w * h > 12000000L)
+        return;
+    int lw = w, lh = h;
+    uint8_t *p = px_load(in, n, &lw, &lh, 0);
+    if (!p)
+        return;
+    uint8_t o[576];
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 24; x++) {
+            int x0 = x * lw / 24, x1 = (x + 1) * lw / 24, y0 = y * lh / 24, y1 = (y + 1) * lh / 24;
+            if (x1 <= x0)
+                x1 = x0 + 1;
+            if (y1 <= y0)
+                y1 = y0 + 1;
+            long r = 0, g = 0, b = 0, a = 0, k = 0;
+            for (int j = y0; j < y1; j++)
+                for (int i = x0; i < x1; i++) {
+                    const uint8_t *q = p + ((long)j * lw + i) * 4;
+                    r += q[0] * q[3];
+                    g += q[1] * q[3];
+                    b += q[2] * q[3];
+                    a += q[3];
+                    k++;
+                }
+            uint8_t best = 0;
+            if (a >= k * 128) {
+                int R = (int)(r / a), G = (int)(g / a), B = (int)(b / a);
+                long bd = -1;
+                for (int c = 16; c < 256; c++) {
+                    int cr, cg, cb;
+                    if (c < 232) {
+                        cr = L[(c - 16) / 36];
+                        cg = L[(c - 16) / 6 % 6];
+                        cb = L[(c - 16) % 6];
+                    } else
+                        cr = cg = cb = 8 + 10 * (c - 232);
+                    long d = (long)(cr - R) * (cr - R) + (long)(cg - G) * (cg - G) + (long)(cb - B) * (cb - B);
+                    if (bd < 0 || d < bd) {
+                        bd = d;
+                        best = (uint8_t)c;
+                    }
+                }
+            }
+            o[y * 24 + x] = best;
+        }
+    px_free(in, n, p);
+    out(o, 576, 0);
+}
 static void image(int mode, const uint8_t *in, int n, int maxc, int maxr, uint32_t bg) {
+    if (mode == 4) {
+        icon24(in, n);
+        return;
+    }
     int w, h, hd = mode >= 2 ? 12 : 4, up = mode == 2 && (bg >> 24) & 1,
                  cover = mode == 2 && (bg >> 25) & 1;
     long aw = mode == 3 ? (long)(bg >> 16) : 0, ah = mode == 3 ? (long)(bg & 0xffff) : 0;

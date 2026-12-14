@@ -2,7 +2,7 @@ VIOLYX BASIC
 A program is a text file ending in .bas. In Write, F8 starts the program,
 Esc closes its window. Write shows errors at the right line. Every command
 exists in English and German, also mixed (German here in brackets).
-Upper and lower case do not matter.
+Upper and lower case do not matter. Examples are in /home/Examples/BASIC.
 
 BASICS
   ' text or REM text         a comment (BEM)
@@ -23,6 +23,7 @@ OUTPUT AND INPUT
   FILL x1,y1,x2,y2,"#" (FÜLLE)   fills an area
   SCREEN 60, 20        (FENSTER) the size of the window in characters
   TITLE "Game"         (TITEL)   the title of the window
+  ICON "game.png"      (SYMBOL)  its icon, when it is installed
   CURSOR ON / OFF      (CURSOR AN / AUS)
 
 DECISIONS
@@ -98,4 +99,7 @@ SCREEN
 INSTALL AS A PROGRAM
   In Write, in the menu (F10): "Install as program". Then it is in the
   Programs overview (F2). Violyx takes the window size and the title from
-  SCREEN and TITLE at the start of the program.
+  SCREEN and TITLE at the start of the program. An icon of its own: a PNG
+  picture with the name of the program next to it (game.bas and game.png)
+  or ICON "picture.png" at the start, 24x24 pixels. Without a picture it
+  gets the icon of BASIC.

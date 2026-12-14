@@ -18,6 +18,7 @@ WIEDERHOLE
   Balken = 3 + GANZ(S * (SPALTEN - 6) / 59)
   FARBE RGB(200, 80, 255)
   FÜLLE 3, 7, Balken, 7, ZEICHEN$(220)
-  WENN Balken < SPALTEN - 2 DANN FÜLLE Balken + 1, 7, SPALTEN - 2, 7, " "
+  R = SPALTEN - 2
+  WENN Balken < R DANN FÜLLE Balken + 1, 7, R, 7, " "
   WARTE 250
 SCHLEIFE

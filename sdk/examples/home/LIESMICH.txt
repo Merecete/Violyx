@@ -1,0 +1,25 @@
+BEISPIELE ZUM PROGRAMMIEREN
+
+In BASIC liegen Programme in Violyx-BASIC, in C liegen Programme
+in C. Öffne eines mit Enter in Schreiben und drücke F8: Schreiben
+speichert es, übersetzt es bei C und startet es in einem eigenen
+Fenster. Esc schließt das Fenster wieder. Hat das Programm einen
+Fehler, springt Schreiben in die Zeile und nennt ihn.
+
+Die Beispiele darfst du ändern, umbenennen oder löschen. Ein
+eigenes Programm beginnst du in Schreiben im Menü (F10) mit "Neues
+BASIC-Programm" oder "Neues C-Programm". Dort zeigt
+"BASIC-Befehle" alle Befehle von BASIC.
+
+ALS PROGRAMM INSTALLIEREN
+Im Menü von Schreiben: "Als Programm installieren". Dann steht das
+Programm in der Programmübersicht (F2). Ein C-Programm vorher
+einmal mit F8 übersetzen.
+
+EIN EIGENES SYMBOL
+Ein PNG-Bild mit dem Namen des Programms daneben wird sein Symbol
+in der Programmübersicht: snake.bas und snake.png, worm.c und
+worm.png. 24 mal 24 Bildpunkte passen genau, andere Größen werden
+verkleinert, durchsichtige Stellen bleiben durchsichtig. In BASIC
+geht auch SYMBOL "bild.png" am Anfang des Programms. Ohne Bild
+bekommt ein BASIC-Programm das Symbol von BASIC.

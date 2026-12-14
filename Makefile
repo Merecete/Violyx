@@ -14,7 +14,7 @@ INC     = -Ikernel/lwip_port -Ikernel/libc -I$(LW)/include -I$(MB)/include -Iker
 # the parts of Mbed TLS the kernel needs to check the signature of an update (kernel/sig.c)
 KMB     = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
 KMBOBJ  = $(patsubst %,build/mb/%.o,$(KMB))
-OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o $(LWOBJ) $(KMBOBJ)
+OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o $(LWOBJ) $(KMBOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
 build/font.h: tools/mkfont.py
 	@mkdir -p build
@@ -31,10 +31,10 @@ build/cp437.h: tools/mkcp437.py
 	@mkdir -p build
 	python3 tools/mkcp437.py $@
 APPSRC=$(wildcard sdk/examples/*.c sdk/examples/*.h sdk/examples/basic/* sdk/helpers/*.c sdk/helpers/*.h sdk/*.h sdk/icons/*.png) sdk/violyx.c sdk/violyx.h sdk/link.ld sdk/mkvpk.py sdk/Makefile
-# the examples and the help of Violyx-BASIC, built into it
-sdk/examples/basic_examples.h: $(wildcard sdk/examples/basic/*) tools/mkbasex.py
+# the help of Violyx BASIC (built into it) and the examples for /home/Examples (built into the kernel)
+sdk/examples/basic_help.h kernel/examples.h &: $(wildcard sdk/examples/basic/* sdk/examples/home/*) sdk/icons/snake.png sdk/icons/hello.png tools/mkbasex.py
 	python3 tools/mkbasex.py
-build/apps/sdk.stamp: $(APPSRC) sdk/examples/basic_examples.h
+build/apps/sdk.stamp: $(APPSRC) sdk/examples/basic_help.h
 	$(MAKE) -C sdk apps OUT=../build/apps
 	touch $@
 
@@ -110,7 +110,7 @@ build/sys/calc.elf: build/u/calc.o $(URT)
 build/sys/calendar.elf: build/u/calendar.o $(URT)
 build/sys/clock.elf: build/u/clock.o $(URT)
 build/sys/voice.elf: build/u/voice.o $(URT)
-build/sys/write.elf: build/u/write.o $(URT)
+build/sys/write.elf: build/u/write.o $(UDEC) $(URT)
 build/sys/view.elf: build/u/viewer.o $(UDEC) $(URT)
 build/sys/paint.elf: build/u/paint.o $(UDEC) $(URT)
 build/sys/files.elf: build/u/files.o $(URT)

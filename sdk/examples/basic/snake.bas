@@ -24,7 +24,8 @@ WIEDERHOLE
     WENN T$ = "HOCH" UND DY = 0 DANN DX = 0 : DY = -1
     WENN T$ = "RUNTER" UND DY = 0 DANN DX = 0 : DY = 1
     NX = SX(0) + DX : NY = SY(0) + DY
-    WENN NX <= 1 ODER NX >= Breite ODER NY <= 1 ODER NY >= Hoehe DANN Tot = 1
+    WENN NX <= 1 ODER NX >= Breite DANN Tot = 1
+    WENN NY <= 1 ODER NY >= Hoehe DANN Tot = 1
     FÜR I = 0 BIS Laenge - 2
       WENN SX(I) = NX UND SY(I) = NY DANN Tot = 1
     WEITER I
@@ -45,7 +46,8 @@ WIEDERHOLE
       FARBE 15
       POSITION 2, Hoehe + 1
       DRUCKE "Punkte: "; Punkte; "   Rekord: "; Rekord;
-      ' ruhig anfangen, mit den Punkten schneller; Zellen sind fast doppelt so hoch wie breit
+      ' ruhig anfangen, mit den Punkten schneller;
+      ' Zellen sind fast doppelt so hoch wie breit
       Tempo = 200 - MIN(Punkte / 4, 80)
       WENN DY <> 0 DANN Tempo = Tempo * 1.7
       WARTE Tempo

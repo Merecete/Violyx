@@ -759,8 +759,8 @@ int prog_open(const char *name, const char *arg) {
 int prog_install(const char *p) {
     return (int)svc(4, (long)p, 0);
 }
-int prog_install_basic(const char *p) {
-    return (int)svc(23, (long)p, 0);
+int prog_install_basic(const char *p, const u8 *icon) {
+    return (int)svc(23, (long)p, (long)icon);
 }
 int prog_run(const char *n) {
     return (int)svc(5, (long)n, 0);

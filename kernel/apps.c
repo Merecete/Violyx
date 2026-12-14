@@ -303,8 +303,10 @@ static void se_key(win_t *w, key_t k) {
                 }
             } else if (s->sel == 6)
                 scheme_set((cfg_scheme + SCHEMES + d) % SCHEMES);
-            else if (s->sel == 7)
+            else if (s->sel == 7) {
                 cfg_lang = !cfg_lang;
+                examples_lang(!cfg_lang); /* unchanged examples follow the language */
+            }
             else if (s->sel == 8)
                 cfg_kbd = !cfg_kbd;
             else if (s->sel == 12)
@@ -410,7 +412,6 @@ static const struct {
      app_shell,
      {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3>_  \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"},
      C_ORCH, icon_commands},
-    {"BASIC", "BASIC", app_basic, {"\xDA\xC4\xC4\xC4\xC4\xBF", "\xB3 10 \xB3", "\xC0\xC4\xC4\xC4\xC4\xD9"}, C_NEON, icon_basic},
     {"Rechner",
      "Calculator",
      app_calc,
@@ -660,10 +661,14 @@ static const char *help_de[] = {"#Willkommen bei Violyx!",
                                 "",
                                 "#Programme",
                                 "F1|In Schreiben und XZN: die Tasten",
+                                "F8|In Schreiben: Programm starten",
+                                "|(C, BASIC), Beispiele in",
+                                "|/home/Examples",
                                 "",
                                 "#Laufwerke",
-                                "USB-Sticks und SD-Karten (FAT32, exFAT)",
-                                "liegen im Ordner /drives, in Dateien (F3).",
+                                "USB-Sticks, SD-Karten, CDs und weitere",
+                                "Partitionen liegen im Ordner /drives,",
+                                "in Dateien (F3).",
                                 "Platten einteilen: System > Partitionen",
                                 "",
                                 "#Sprache",
@@ -692,10 +697,14 @@ static const char *help_en[] = {"#Welcome to Violyx!",
                                 "",
                                 "#Programs",
                                 "F1|In Write and XZN: their keys",
+                                "F8|In Write: start the program",
+                                "|(C, BASIC), examples in",
+                                "|/home/Examples",
                                 "",
                                 "#Drives",
-                                "USB sticks and SD cards (FAT32, exFAT)",
-                                "are in the folder /drives, in Files (F3).",
+                                "USB sticks, SD cards, CDs and further",
+                                "partitions are in the folder /drives,",
+                                "in Files (F3).",
                                 "Dividing disks: System > Partitions",
                                 "",
                                 "#Language",

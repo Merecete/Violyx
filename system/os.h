@@ -227,7 +227,9 @@ static inline void web_app_open(const char *u) {
     prog_open("web", u);
 }
 int prog_install(const char *);
-int prog_install_basic(const char *);
+int prog_install_basic(const char *, const u8 *icon);
+int icon_from_file(const char *path, u8 out[576]); /* 0 made, 1 missing, 2 no usable picture */
+int bas_icon(const char *src, u8 out[576], char *which, int wn); /* the icon of a .bas program */
 int prog_run(const char *);
 int prog_run_file(const char *, const char *);
 int prog_uninstall(const char *);

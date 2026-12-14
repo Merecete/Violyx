@@ -1680,9 +1680,6 @@ int prog_open(const char *name, const char *arg) {
 void app_snake(void) {
     prog_open("snake", 0);
 }
-void app_basic(void) {
-    prog_open("basic", 0);
-}
 void app_bricks(void) {
     prog_open("bricks", 0);
 }
@@ -1801,6 +1798,16 @@ int prog_install(const char *path) {
         return e;
     const vpk_h *h = (const vpk_h *)b;
     char q[72], t[VFS_PATH], a[VFS_PATH];
+    if (is_builtin(h->name)) { /* it would never show up next to the built-in one */
+        char m[120];
+        ksnprintf(m, sizeof m,
+                  TR("Den Namen \"%s\" hat schon ein eingebautes Programm. Gib der Datei einen anderen Namen.",
+                     "The name \"%s\" belongs to a built-in program. Give the file another name."),
+                  h->name);
+        dlg_msg(TR("Programm installieren", "Install program"), m);
+        kfree(b);
+        return VE_DENIED;
+    }
     ksnprintf(q, 72, TR("%s %s installieren?", "Install %s %s?"), h->title, h->version);
     ksnprintf(t, VFS_PATH, "/programs/%s", h->name);
     ksnprintf(a, VFS_PATH, "%s/app.vpk", t);
@@ -1844,7 +1851,7 @@ static int word_at(const char *s, const char *w) { /* w at s, upper or lower cas
             return 0;
     return !((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || *s == '$');
 }
-int prog_install_basic(const char *path) {
+int prog_install_basic(const char *path, const u8 *icon) {
     if (!fs_ok())
         return VE_NOFS;
     vfs_ent e;
@@ -1947,6 +1954,13 @@ int prog_install_basic(const char *path) {
     memcpy(h->icon[0], "\xDA\xC4\xC4\xC4\xC4\xBF", 7);
     ksnprintf(h->icon[1], 7, "\xB3%s\xB3", ic);
     memcpy(h->icon[2], "\xC0\xC4\xC4\xC4\xC4\xD9", 7);
+    /* a picture of its own in place of the one of BASIC (the package of BASIC always has one) */
+    u32 at = 0;
+    if (icon && !memcmp(pk + 128, "ICN1", 4)) {
+        memcpy(&at, pk + 132, 4);
+        if (at >= VPK_HDR && (u64)at + 576 <= pn)
+            memcpy(pk + at, icon, 576);
+    }
     for (u64 i = 0; i + 15 <= pn; i++) /* marked: it runs main.bas from its folder */
         if (!memcmp(pk + i, "VXBASIC:BUILTIN", 15)) {
             memcpy(pk + i + 8, "INSTALL", 7);
@@ -2309,9 +2323,14 @@ static long sys_service(proc_t *p, u64 op, u64 b, u64 c) {
         case 21: /* back to the previous version */
             v = upd_rollback();
             break;
-        case 23: /* a BASIC program as a program of its own */
-            v = sys_path(p, b, pa) ? prog_install_basic(pa) : VE_INVAL;
+        case 23: { /* a BASIC program as a program of its own; c: its icon (24x24 colours) or 0 */
+            static u8 ic[576];
+            int has = c && uok(p, c, sizeof ic, 0);
+            if (has)
+                memcpy(ic, (const void *)c, sizeof ic);
+            v = sys_path(p, b, pa) ? prog_install_basic(pa, has ? ic : 0) : VE_INVAL;
             break;
+        }
         case 22: { /* can an update go in? b receives the previous version (24 bytes) */
             static char al[24];
             v = upd_info(al, 24);

@@ -2,7 +2,8 @@ VIOLYX-BASIC
 Ein Programm ist eine Textdatei mit der Endung .bas. In Schreiben startet
 F8 das Programm, Esc schließt sein Fenster. Fehler zeigt Schreiben an der
 richtigen Zeile. Die Befehle gibt es auf Deutsch und Englisch, auch gemischt
-(Englisch hier in Klammern). Groß und klein ist egal.
+(Englisch hier in Klammern). Groß und klein ist egal. Beispiele liegen in
+/home/Examples/BASIC.
 
 GRUNDLAGEN
   ' Text oder BEM Text       ein Kommentar (REM)
@@ -23,6 +24,7 @@ AUSGABE UND EINGABE
   FÜLLE x1,y1,x2,y2,"#" (FILL)   eine Fläche füllen
   FENSTER 60, 20       (SCREEN)  die Größe des Fensters in Zeichen
   TITEL "Spiel"        (TITLE)   der Titel des Fensters
+  SYMBOL "spiel.png"   (ICON)    sein Symbol, wenn es installiert wird
   CURSOR AN / AUS      (CURSOR ON / OFF)
 
 ENTSCHEIDUNGEN
@@ -98,4 +100,7 @@ BILDSCHIRM
 ALS PROGRAMM INSTALLIEREN
   In Schreiben im Menü (F10): "Als Programm installieren". Dann steht es in
   der Programmübersicht (F2). Die Fenstergröße und den Titel nimmt Violyx
-  aus FENSTER und TITEL am Anfang des Programms.
+  aus FENSTER und TITEL am Anfang des Programms. Ein eigenes Symbol: ein
+  PNG-Bild mit dem Namen des Programms daneben (spiel.bas und spiel.png)
+  oder SYMBOL "bild.png" am Anfang, 24x24 Bildpunkte. Ohne Bild bekommt es
+  das Symbol von BASIC.

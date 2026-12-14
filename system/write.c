@@ -224,7 +224,7 @@ static const char *const ctype[] = {"void", "char", "short", "int", "long", "flo
 static const char *const hkey[] = {"if", "elif", "else", "fi", "for", "while", "do", "done", "then", "case", "esac", "in", "def", "class", "return", "import", "from", "as", "with", "try", "except", "finally", "raise", "pass", "break", "continue", "lambda", "and", "or", "not", "is", "None", "True", "False", "yield", "global", "export", "local", "function", "echo", "ifeq", "ifneq", "endif", "include", 0};
 /* BASIC: the commands and functions of Violyx-BASIC in English and German (as there,
    umlauts written as AE OE UE, upper or lower case) */
-static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "IF", "WENN", "THEN", "DANN", "ELSE", "SONST", "ELSEIF", "SONSTWENN", "END", "ENDE", "FOR", "FUER", "TO", "BIS", "STEP", "SCHRITT", "NEXT", "WEITER", "DO", "WIEDERHOLE", "LOOP", "SCHLEIFE", "WHILE", "SOLANGE", "UNTIL", "WEND", "EXIT", "VERLASSE", "SUB", "PROZEDUR", "FUNCTION", "FUNKTION", "RETURN", "ZURUECK", "CALL", "RUFE", "LOCAL", "LOKAL", "DIM", "FELD", "GOTO", "SPRINGE", "CLS", "LEERE", "COLOR", "FARBE", "LOCATE", "POSITION", "PLOT", "SETZE", "BOX", "RAHMEN", "FILL", "FUELLE", "SCREEN", "FENSTER", "TITLE", "TITEL", "SOUND", "TON", "BEEP", "PIEP", "WAIT", "WARTE", "SAVE", "SPEICHERE", "APPEND", "ANHAENGE", "RANDOMIZE", "AND", "UND", "OR", "ODER", "NOT", "NICHT", "MOD", "REST", "XOR", "STOP", "HALT", "CURSOR", "ON", "AN", "OFF", "AUS", 0};
+static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "IF", "WENN", "THEN", "DANN", "ELSE", "SONST", "ELSEIF", "SONSTWENN", "END", "ENDE", "FOR", "FUER", "TO", "BIS", "STEP", "SCHRITT", "NEXT", "WEITER", "DO", "WIEDERHOLE", "LOOP", "SCHLEIFE", "WHILE", "SOLANGE", "UNTIL", "WEND", "EXIT", "VERLASSE", "SUB", "PROZEDUR", "FUNCTION", "FUNKTION", "RETURN", "ZURUECK", "CALL", "RUFE", "LOCAL", "LOKAL", "DIM", "FELD", "GOTO", "SPRINGE", "CLS", "LEERE", "COLOR", "FARBE", "LOCATE", "POSITION", "PLOT", "SETZE", "BOX", "RAHMEN", "FILL", "FUELLE", "SCREEN", "FENSTER", "TITLE", "TITEL", "ICON", "SYMBOL", "SOUND", "TON", "BEEP", "PIEP", "WAIT", "WARTE", "SAVE", "SPEICHERE", "APPEND", "ANHAENGE", "RANDOMIZE", "AND", "UND", "OR", "ODER", "NOT", "NICHT", "MOD", "REST", "XOR", "STOP", "HALT", "CURSOR", "ON", "AN", "OFF", "AUS", 0};
 static const char *const bfun[] = {"ABS", "INT", "GANZ", "SQR", "WURZEL", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SGN", "VORZEICHEN", "RND", "RANDOM", "ZUFALL", "ROUND", "RUNDE", "MIN", "MAX", "LEN", "LAENGE", "LEFT$", "LINKS$", "RIGHT$", "RECHTS$", "MID$", "TEIL$", "UCASE$", "GROSS$", "LCASE$", "KLEIN$", "STR$", "TEXT$", "VAL", "WERT", "CHR$", "ZEICHEN$", "ASC", "CODE", "INSTR", "FINDE", "TRIM$", "KUERZE$", "SPACE$", "LEER$", "STRING$", "REIHE$", "INKEY$", "TASTE$", "WAITKEY$", "WARTETASTE$", "KEYDOWN", "GEDRUECKT", "TIMER", "ZEIT", "TIME$", "UHRZEIT$", "DATE$", "DATUM$", "COLS", "SPALTEN", "ROWS", "ZEILEN", "LOAD$", "LADE$", "EXISTS", "EXISTIERT", "RGB", "PI", "POSX", "POSY", "LINES", "ZEILENZAHL", "LINE$", "ZEILE$", 0};
 static int bas_letter(int c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c >= 0x80 && c <= 0xA5) || c == 0xE1;
@@ -422,15 +422,16 @@ static const char *const keys_de[] = {
     "Strg+C|Kopieren", "Strg+X|Ausschneiden", "Strg+V|Einfügen", "Strg+Z|Rückgängig",
     "Strg+Y|Wiederherstellen", "Tab|Zeilen einrücken", "Umschalt+Tab|Zeilen ausrücken",
     "Strg+F|Suchen", "Strg+G, F3|Weitersuchen", "Strg+R|Ersetzen", "Strg+L|Gehe zu Zeile",
-    "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F8|C- oder BASIC-Programm starten",
-    "F10|Menü: Speichern unter,", "|Zeilennummern, neues", "|Programm, installieren", 0};
+    "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F8|Programm starten (C, BASIC)",
+    "F10|Menü: Speichern unter,", "|Zeilennummern an/aus,", "|neues C- oder BASIC-Programm,",
+    "|BASIC-Befehle, installieren", 0};
 static const char *const keys_en[] = {
     "Arrows|Move", "Home, End|Start, end of line", "Page Up/Down|One page", "Ctrl+Arrows|One word on",
     "Shift+Arrows|Select", "Ctrl+A|Select all", "Ctrl+C|Copy", "Ctrl+X|Cut", "Ctrl+V|Paste",
     "Ctrl+Z|Undo", "Ctrl+Y|Redo", "Tab|Indent lines", "Shift+Tab|Unindent lines", "Ctrl+F|Find",
     "Ctrl+G, F3|Find again", "Ctrl+R|Replace", "Ctrl+L|Go to line", "Ctrl+S|Save", "Ctrl+O|Open",
-    "Ctrl+N|New", "F8|Start a C or BASIC program", "F10|Menu: Save as,", "|line numbers, new",
-    "|program, install", 0};
+    "Ctrl+N|New", "F8|Start the program (C, BASIC)", "F10|Menu: Save as,", "|line numbers on/off,",
+    "|new C or BASIC program,", "|BASIC commands, install", 0};
 static int keys_n(void) {
     const char *const *t = TR(keys_de, keys_en);
     int n = 0;
@@ -441,7 +442,15 @@ static int keys_n(void) {
 /* The key window over the text: a framed box like the dialogs, it scrolls with the arrows */
 static void keys_draw(win_t *w, ed_t *e) {
     const char *const *t = TR(keys_de, keys_en);
-    int n = keys_n(), bw = cw(w) - 4 < 46 ? cw(w) - 4 : 46, bh = ch(w) - 2 < n + 5 ? ch(w) - 2 : n + 5;
+    /* as wide as the longest line needs: the keys from column 2, what they do from column 19 */
+    int need = 46;
+    for (int i = 0; t[i]; i++) {
+        const char *bar = strchr(t[i], '|');
+        int l = bar ? 19 + (int)strlen(bar + 1) + 2 : 0;
+        if (l > need)
+            need = l;
+    }
+    int n = keys_n(), bw = cw(w) - 4 < need ? cw(w) - 4 : need, bh = ch(w) - 2 < n + 5 ? ch(w) - 2 : n + 5;
     if (bw < 20 || bh < 6)
         return;
     /* inside the frame: a row for the up arrow, the keys, a row for the down arrow, the hint */
@@ -472,8 +481,14 @@ static void keys_draw(win_t *w, ed_t *e) {
         memcpy(k, l, (u64)m);
         k[m] = 0;
         ctext(w, x0 + 2, y0 + 2 + i, ky, k);
-        if (*bar)
-            ctext(w, x0 + 19, y0 + 2 + i, tx, bar + 1);
+        if (*bar) { /* in a narrow window cut off before the frame */
+            char d[64];
+            int room = bw - 19 - 1;
+            strlcpy_(d, bar + 1, sizeof d);
+            if (room < (int)sizeof d && room >= 0 && (int)strlen(d) > room)
+                d[room] = 0;
+            ctext(w, x0 + 19, y0 + 2 + i, tx, d);
+        }
     }
     /* there is more: the arrows of the Programs overview */
     if (top > 0)
@@ -830,17 +845,17 @@ static void ed_new_prog(int bas) {
         static char t[1200];
         if (bas)
             ksnprintf(t, sizeof t,
-                      TR("' %s\n' F8 startet das Programm, Esc schliesst sein Fenster.\n"
-                         "' Alle Befehle: Programm BASIC (F2), dort Hilfe.\n"
+                      TR("' %s\n' F8 startet das Programm, Esc schlie\xE1""t sein Fenster.\n"
+                         "' Alle Befehle: im Men\x81 (F10) unter BASIC-Befehle.\n"
                          "TITEL \"%s\"\nLEERE\nDRUCKE \"Hallo!\"\n",
                          "' %s\n' F8 starts the program, Esc closes its window.\n"
-                         "' All commands: the program BASIC (F2), there Help.\n"
+                         "' All commands: in the menu (F10), BASIC commands.\n"
                          "TITLE \"%s\"\nCLS\nPRINT \"Hello!\"\n"),
                       nm, nm);
         else
             ksnprintf(t, sizeof t,
                       TR("/* %s: ein Violyx-Programm in C\n"
-                         " * F8 übersetzt und startet es, Esc schliesst sein Fenster. */\n",
+                         " * F8 \x81""bersetzt und startet es, Esc schlie\xE1""t sein Fenster. */\n",
                          "/* %s: a Violyx program in C\n"
                          " * F8 compiles and starts it, Esc closes its window. */\n"),
                       nm);
@@ -866,14 +881,29 @@ static void ed_install(ed_t *e) {
             return;
     }
     int r;
-    if (e->lang == L_BAS)
-        r = prog_install_basic(e->file);
-    else if (ends(e->file, ".c")) {
-        char v[VFS_PATH];
+    if (e->lang == L_BAS) {
+        static u8 ic[576];
+        char which[VFS_PATH];
+        int ir = bas_icon(e->file, ic, which, VFS_PATH);
+        if (ir == 2) {
+            static char m[VFS_PATH + 80];
+            ksnprintf(m, sizeof m,
+                      TR("%s ist kein brauchbares Bild. Das Programm bekommt das Symbol von BASIC.",
+                         "%s is not a usable picture. The program gets the icon of BASIC."),
+                      base(which));
+            dlg_msg(TR("Symbol", "Icon"), m);
+        }
+        r = prog_install_basic(e->file, ir ? 0 : ic);
+    } else if (ends(e->file, ".c")) {
+        /* the package that F8 made; its icon came from NAME.png when it was compiled */
+        char v[VFS_PATH], png[VFS_PATH];
         strlcpy_(v, e->file, VFS_PATH);
         strlcpy_(v + strlen(v) - 2, ".vpk", 5);
-        vfs_ent a, b;
-        if (fsx_stat(v, &a) || fsx_stat(e->file, &b) || a.mtime < b.mtime) {
+        strlcpy_(png, e->file, VFS_PATH);
+        strlcpy_(png + strlen(png) - 2, ".png", 5);
+        vfs_ent a, b, c;
+        if (fsx_stat(v, &a) || fsx_stat(e->file, &b) || a.mtime < b.mtime ||
+            (!fsx_stat(png, &c) && a.mtime < c.mtime)) {
             dlg_msg(TR("Installieren", "Install"),
                     TR("Erst mit F8 übersetzen, dann installieren.", "Compile it with F8 first, then install it."));
             return;
@@ -910,11 +940,15 @@ static void ed_key(win_t *w, key_t k) {
             e->help = 1; /* scrolling up at the top keeps the window open */
         return;
     }
-    if (k.key >= K_MENU + 7 && k.key <= K_MENU + 10) { /* start, new programs, install */
+    if (k.key >= K_MENU + 7 && k.key <= K_MENU + 11) { /* start, new programs, BASIC, install */
         int i = k.key - K_MENU;
         if (i == 7)
             ed_run(w, e);
-        else if (i == 10)
+        else if (i == 10) { /* the commands of BASIC: its interpreter shows them without a program */
+            int r = prog_open("basic", 0);
+            if (r < 0)
+                dlg_msg("BASIC", vfs_errstr(r, cfg_lang));
+        } else if (i == 11)
             ed_install(e);
         else
             ed_new_prog(i == 9);
@@ -1195,9 +1229,9 @@ static void ed_open(const char *f) {
     win_menu(mw, TR("Schreiben", "Write"),
              TR("Öffnen (Strg+O)|Speichern (Strg+S)|Speichern unter|Suchen (Strg+F)|Ersetzen (Strg+R)|"
                 "Gehe zu Zeile (Strg+L)|Zeilennummern an/aus|Starten (F8)|Neues C-Programm|"
-                "Neues BASIC-Programm|Als Programm installieren|*Info",
+                "Neues BASIC-Programm|BASIC-Befehle|Als Programm installieren|*Info",
                 "Open (Ctrl+O)|Save (Ctrl+S)|Save as|Find (Ctrl+F)|Replace (Ctrl+R)|Go to line (Ctrl+L)|"
-                "Line numbers on/off|Start (F8)|New C program|New BASIC program|Install as program|*Info"));
+                "Line numbers on/off|Start (F8)|New C program|New BASIC program|BASIC commands|Install as program|*Info"));
     if (!mw) {
         kfree(b);
         kfree(e);

@@ -772,7 +772,7 @@ def png(path, px):
 
 BUILTIN = ["write", "internet", "files", "commands", "calc", "calendar", "clock", "voice", "paint",
            "pong", "invaders", "chomp", "mines", "snake", "bricks", "novastrike", "settings",
-           "sysinfo", "partitions", "help", "basic"]
+           "sysinfo", "partitions", "help"]
 
 if __name__ == "__main__":
     check()

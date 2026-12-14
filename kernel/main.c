@@ -317,6 +317,7 @@ typedef struct {
     int grow; /* 1: growing the data area of the stick was offered once */
     char spkg[24]; /* the installed screen saver (saver = SAVERS + 1) */
     int intro;     /* startup sound: 0 on (also in settings of older versions), 2 off */
+    int ex;        /* 1: the examples for programming were put into /home/Examples */
 } cfg_t;
 int cfg_intro = 1;
 extern const char intro_pcm[], intro_pcm_end[];
@@ -324,7 +325,7 @@ void intro_play(void) {
     if (cfg_intro && cfg_vol > 0)
         snd_intro((const short *)intro_pcm, (u32)((intro_pcm_end - intro_pcm) / 4));
 }
-static int cfg_seen, cfg_grow;
+static int cfg_seen, cfg_grow, cfg_ex;
 #define CFG_NAME "/system/config"
 static u32 to_secs(const rtc_t *t) {
     int y = t->year, m = t->mon;
@@ -395,7 +396,7 @@ void rtc_set(const rtc_t *t) {
 int cfg_save(void) {
     cfg_t c = {0x32464356,  time_off,    cfg_wall,       cfg_lang,      cfg_kbd,
                cfg_vol + 1, cfg_out + 1, scheme_id(cfg_scheme) + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0},
-               cfg_intro ? 0 : 2};
+               cfg_intro ? 0 : 2, cfg_ex};
     strlcpy_(c.spkg, cfg_saver_pkg, 24);
     return fs_ok() ? vfs_write(CFG_NAME, &c, sizeof c, fs_now()) : -1;
 }
@@ -427,6 +428,7 @@ void cfg_load(void) {
         cfg_seen = c.seen == 1;
         cfg_grow = c.grow == 1;
         cfg_intro = c.intro != 2;
+        cfg_ex = c.ex == 1;
     }
 }
 /* Orderly end before restart or power off: a message, the sound fades out, every drive empties
@@ -552,7 +554,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     fb_init(f->address, f->width, f->height, f->pitch, f->bpp, f->red_mask_shift,
             f->green_mask_shift, f->blue_mask_shift);
     ui_init();
-    STEP("Violyx " VERSION " Diagnose: Bildschirm ok");
+    STEP("Violyx " VERSION " diagnostics: screen ok");
     STEP("cpu_init");
     cpu_init();
     STEP("mem_init");
@@ -561,7 +563,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     paging_init();
     STEP("kbd_init");
     kbd_init();
-    STEP("pit_check (Timer)");
+    STEP("pit_check (timer)");
     pit_check();
     STEP(pit_ok ? "  Timer ok" : "  kein Timer-Interrupt, TSC");
     {
@@ -571,7 +573,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
         pci_ecam = acpi_mcfg(r);
     }
     static pci_t d[256];
-    STEP("PCI-Suche");
+    STEP("PCI scan");
     int n = pci_scan(d, 256); /* AMD boards have many functions, 64 was not always enough */
     for (int i = 0; i < n; i++) {
 #ifdef BOOTDIAG
@@ -616,21 +618,21 @@ __attribute__((no_stack_protector)) void kmain(void) {
 #endif
     if (modreq.response && modreq.response->module_count)
         install_set_image(modreq.response->modules[0]->address, modreq.response->modules[0]->size);
-    STEP("fs_init (Dateisystem)");
+    STEP("fs_init (file system)");
     fs_init();
     STEP("cfg_load");
     cfg_load();
     STEP("snd_select");
     snd_select();
-    STEP("drives_sync (Laufwerke)");
+    STEP("drives_sync (drives)");
     drives_sync();
     STEP("ui_init");
     ui_init();
-    STEP("net_init (Netzwerk)");
+    STEP("net_init (network)");
     net_init();
     STEP("Logo");
     ui_splash();
-    STEP("upd_loader (Boot-Cat, Systemdateien)");
+    STEP("upd_loader (Boot-Cat, system files)");
     upd_loader();     /* Boot-Cat on the boot partition, up to date */
     STEP("upd_boot_check");
     upd_boot_check(); /* after an update: the boot menu goes away again */
@@ -644,6 +646,11 @@ __attribute__((no_stack_protector)) void kmain(void) {
             cfg_grow = 1;
             cfg_save();
         }
+    }
+    if (!cfg_ex && fs_ok()) { /* once, also after an update: deleted, they stay deleted */
+        examples_seed();
+        cfg_ex = 1;
+        cfg_save();
     }
     if (!cfg_seen) { /* the keyboard help only at the first start; F1 brings it back */
         app_help();

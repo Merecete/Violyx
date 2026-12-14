@@ -106,8 +106,8 @@ static const struct {
      "Opens a picture in the image viewer."},
     {"cc", "DATEI.c [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c [-o X.vpk] [-s 60x18] [-t Title]",
      "Übersetzt ein C-Programm zu einem Paket.", "Compiles a C program into a package."},
-    {"basic", "DATEI.bas", "FILE.bas", "Startet ein BASIC-Programm (ohne Datei: Hilfe und Beispiele).",
-     "Starts a BASIC program (without a file: help and examples)."},
+    {"basic", "DATEI.bas", "FILE.bas", "Startet ein BASIC-Programm (ohne Datei: alle Befehle). Beispiele: /home/Examples.",
+     "Starts a BASIC program (without a file: all commands). Examples: /home/Examples."},
     {"df", "", "", "Zeigt den freien Platz der Systemplatte.",
      "Shows the free space of the system disk."},
     {"eject", "usb1 / cd1", "usb1 / cd1", "Meldet einen USB-Stick sicher ab oder öffnet das CD-Laufwerk.",
@@ -397,7 +397,17 @@ static void sh_exec(sh_t *s) {
             size_t L = strlen(p);
             int bas = L > 4 && (p[L - 4] == '.') && (p[L - 3] | 32) == 'b' && (p[L - 2] | 32) == 'a' &&
                       (p[L - 1] | 32) == 's';
-            int r = bas ? prog_install_basic(p) : prog_install(p);
+            static u8 ic[576];
+            char which[VFS_PATH];
+            int ir = bas ? bas_icon(p, ic, which, VFS_PATH) : 1;
+            if (ir == 2) {
+                char m[VFS_PATH + 80];
+                ksnprintf(m, sizeof m, TR("%s ist kein brauchbares Bild, es bekommt das Symbol von BASIC.",
+                                          "%s is not a usable picture, it gets the icon of BASIC."),
+                          which);
+                sh_put(s, m);
+            }
+            int r = bas ? prog_install_basic(p, ir ? 0 : ic) : prog_install(p);
             if (r < 0)
                 sh_err(s, r);
             else

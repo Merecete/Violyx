@@ -1,4 +1,4 @@
-/* Ersatz fuer os.h beim Host-Test des rge-Treibers: Modell des Chips, siehe tools/rgetest.c */
+/* Stand-in for os.h in the host test of the rge driver: a model of the chip, see tools/rgetest.c */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
