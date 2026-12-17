@@ -114,7 +114,6 @@ The finished images are in the `build` folder.
 
 ## Limitations
 
-- Only tested in QEMU, VirtualBox and on one real PC
 - UEFI only, no start on old BIOS computers
 - The browser has no JavaScript and no style sheets, many modern sites will not work
 - Network cards: Intel E1000 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
