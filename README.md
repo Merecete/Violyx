@@ -20,8 +20,9 @@ used for the build tools.
 |---|---|---|
 | ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-green.png) |
 
-> Violyx keeps programs apart and checks updates and HTTPS connections, but it has no user
-> login or encryption yet and has not been independently audited. Keep sensitive data elsewhere.
+> Violyx keeps programs apart and checks its own start, updates and HTTPS connections, but it has
+> no user login or encryption yet and has not been independently audited. Keep sensitive data
+> elsewhere.
 
 ## What's inside
 
@@ -30,14 +31,15 @@ used for the build tools.
 - Screenshots with the Print Screen key, saved as PNG in the home folder
 - Voice notes from a microphone, on the mainboard or over USB
 - Web browser with HTTPS, images, tabs, bookmarks and downloads
-- Write, Files, Console, Calculator, Calendar, Clock, Image viewer and Paint
+- Write, Files, Console, Calculator, Calendar, Clock, Image viewer and Paint (also for program
+  icons)
 - XZN music player for MP3, OGG, FLAC, WAV, AIFF, WavPack, DSD, AC3 and more, plays audio CDs,
-  finds their track names online and rips them to FLAC, OGG or WAV
+  finds their track names online and rips them to FLAC, OGG or WAV, edits tags
 - Games in pixel graphics: Pong (also for two players), Invaders, Byte-Runner, Mines, Snake, Bricks
   and Laser-Defence
 - Sound, wired network, USB sticks and SD cards (FAT32 and exFAT), CDs and DVDs, English and German
 - Boot-Cat, its own boot loader with a boot manager: Windows, Linux and other systems are listed,
-  the one started last starts after 5 seconds
+  also on USB sticks and SD cards; the one started last starts after 5 seconds
 - Installer for the entire disk or next to Windows or another system
 - Partitions: see every disk, delete, make, format (VioFS, FAT32, exFAT), reduce and expand
   partitions, Windows (NTFS) included, so Violyx can be installed next to it without starting
@@ -48,22 +50,30 @@ used for the build tools.
 ### Security
 
 - Every program runs in its own protected memory, so a crash only ends that program
-- Installed programs only reach `/home`, `/downloads` and USB drives, never the system files
-- A program goes online only after you allow it, and only that program
+- Installed programs only reach `/home`, `/downloads` and the drives in `/drives`, never the
+  system files
+- A program goes online or uses the microphone only after you allow it, and only that program
 - HTTPS checks the certificate of every site and refuses forged or invalid ones
 - Updates are signed and checked before they are installed, the boot files cannot be changed by
   any program
-- Memory with data cannot run as code, and the kernel never runs code of a program
+- Boot-Cat starts only a kernel signed by Violyx: a changed or damaged one is not started
+  without asking
+- Memory with data cannot run as code, the kernel never runs code of a program and only touches
+  program memory when the program asks it to
+- Stack and heap of each program lie at a new random place on every start, and a stack guard
+  stops a program at once when it writes past the end of an array
 
 ### Programming
 
-- Built-in C compiler: write a program in Write and compile it in the Console with `cc`, right on
-  Violyx
+- Built-in C compiler and Violyx BASIC (commands in English and German): write a program in
+  Write and start it with F8, or build it in the Console with `cc`, right on Violyx
+- Examples for BASIC and C in `/home/Examples`
 - [SDK](sdk/README.md) in C with one header, `violyx.h`: text grid with 256 colours, pictures,
   keyboard, files, dialogs, network and HTTPS, sound, recording and screen savers
 - Programs are shared as `.vpk` packages and installed with one key press in Files
 - Apps and screen savers are in the [Violyx App Store](https://merecete.org/violyx/store.html),
-  linked on the start page of the browser
+  linked on the start page of the browser. Their source packages build into the finished app
+  with one `cc` in the Console
 - The examples, including Snake, Laser-Defence and the XZN player, come with full source code
 
 ## Try it
