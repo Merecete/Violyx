@@ -505,7 +505,14 @@ static int menu(void) {
     const char *ti = " Boot-Cat ";
     str(bx + (bw - (int)slen(ti)) / 2, by, ti, C_GLOW, C_BOX);
     str(bx + 3, by + 2, "Violyx", C_HOT, C_BOX);
+    /* drawn only when something changes: the screen of the firmware has no second buffer, and
+     * clearing and drawing again 25 times a second could be seen as flickering */
+    int dsel = -1, dsec = -2;
     for (;;) {
+        int sec = left >= 0 ? (left + 99) / 100 : -1;
+        if (sel == dsel && sec == dsec)
+            goto keys;
+        dsel = sel, dsec = sec;
         for (int i = 0; i < nent; i++) {
             u32 bg = i == sel ? C_SEL : C_BOX;
             rect((bx + 2) * cw, (by + 4 + i) * chh, (bw - 4) * cw, chh, bg);
@@ -526,6 +533,7 @@ static int menu(void) {
         }
         rect((bx + 2) * cw, (by + bh - 2) * chh, (bw - 4) * cw, chh, C_BOX);
         str(bx + 3, by + bh - 2, h, C_DIM, C_BOX);
+    keys:;
         key_in k;
         for (int w = 0; w < 4; w++) {
             if (!ST->con_in->read(ST->con_in, &k)) {
@@ -912,22 +920,28 @@ static int manager(void) {
     int top = (int)fbh / 2 - (n * gap) / 2, left = 500; /* 5 seconds */
     ST->con_in->reset(ST->con_in, 0);
     rect(0, 0, (int)fbw, (int)fbh, 0);
+    int dsel = -1, dsec = -2; /* drawn only on a change, see menu() */
     for (;;) {
-        for (int i = 0; i < n; i++) {
-            const char *nm = i ? oss[i - 1].name : "Violyx";
-            u32 c = i ? oss[i - 1].color : 0xB070FF;
-            if (i != sel) /* the others a little darker */
-                c = ((c >> 16 & 255) * 5 / 9) << 16 | ((c >> 8 & 255) * 5 / 9) << 8 | (c & 255) * 5 / 9;
-            int w = (int)slen(nm) * cw, x = ((int)fbw - w) / 2, y = top + i * gap;
-            rect(0, y - chh / 4, (int)fbw, chh + chh / 2, 0);
-            for (int k = 0; nm[k]; k++) {
-                int sv = SC;
-                SC = NS;
-                glyph(x + k * cw, y, (u8)nm[k], c, 0);
-                SC = sv;
+        int sec = left > 0 ? (left + 99) / 100 : -1;
+        if (sel == dsel && sec == dsec)
+            goto keys;
+        if (sel != dsel) { /* the names: only when the choice moved */
+            for (int i = 0; i < n; i++) {
+                const char *nm = i ? oss[i - 1].name : "Violyx";
+                u32 c = i ? oss[i - 1].color : 0xB070FF;
+                if (i != sel) /* the others a little darker */
+                    c = ((c >> 16 & 255) * 5 / 9) << 16 | ((c >> 8 & 255) * 5 / 9) << 8 | (c & 255) * 5 / 9;
+                int w = (int)slen(nm) * cw, x = ((int)fbw - w) / 2, y = top + i * gap;
+                rect(0, y - chh / 4, (int)fbw, chh + chh / 2, 0);
+                for (int k = 0; nm[k]; k++) {
+                    int sv = SC;
+                    SC = NS;
+                    glyph(x + k * cw, y, (u8)nm[k], c, 0);
+                    SC = sv;
+                }
+                if (i == sel) /* a line under the chosen one */
+                    rect(x, y + chh + NS, w, NS, c);
             }
-            if (i == sel) /* a line under the chosen one */
-                rect(x, y + chh + NS, w, NS, c);
         }
         /* the seconds, small and grey, at the bottom */
         int sv = SC;
@@ -943,6 +957,8 @@ static int manager(void) {
             str(((int)fbw / (8 * SC) - k) / 2, sy / (16 * SC), t, 0x6A6A78, 0);
         }
         SC = sv;
+        dsel = sel, dsec = sec;
+    keys:;
         key_in k;
         int moved = 0;
         for (int w = 0; w < 4 && !moved; w++) {

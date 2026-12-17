@@ -1103,8 +1103,8 @@ void proc_syscall(regs *r) {
             v = sys_service(p, a, b, c);
             break;
         case 21:
-            snd_tone((int)a, (int)b, (int)(c & 255), (int)((c >> 8) & 15),
-                     (int)((c >> 16) & 0xFFFF));
+            snd_tone_pan((int)a, (int)b, (int)(c & 255), (int)((c >> 8) & 15),
+                         (int)((c >> 16) & 0xFFFF), (int)((c >> 32) & 3));
             v = 0;
             break;
         case 6:

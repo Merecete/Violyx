@@ -122,19 +122,88 @@ void rge_probe(const pci_t *c) {
         present = 1;
     }
 }
+/* The network chips of the Intel chipsets (I217, I218, I219: the "PCH" family of e1000e) speak the
+ * same registers and descriptors as the E1000, with a PHY of their own beside the chipset. After
+ * the reset the chipset first loads its settings (STATUS bit 9), and a PHY that the firmware or
+ * another system left asleep (ULP) is woken by toggling LANPHYPC, as Linux does. */
+static int e1000_pch(u16 did) {
+    static const u16 ids[] = {0x153A, 0x153B, 0x155A, 0x1559, 0x15A0, 0x15A1, 0x15A2, 0x15A3,
+                              0x156F, 0x1570, 0x15B7, 0x15B8, 0x15B9, 0x15BB, 0x15BC, 0x15BD,
+                              0x15BE, 0x15D6, 0x15D7, 0x15D8, 0x15E3, 0x0D4E, 0x0D4F, 0x0D4C,
+                              0x0D4D, 0x0D53, 0x0D55, 0x15F9, 0x15FA, 0x15FB, 0x15FC, 0x1A1C,
+                              0x1A1D, 0x1A1E, 0x1A1F};
+    for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; i++)
+        if (did == ids[i])
+            return 1;
+    return 0;
+}
+int e1000_known(u16 did) { /* the cards this driver takes */
+    return did == 0x100E || did == 0x100F || did == 0x1004 || did == 0x10D3 || e1000_pch(did);
+}
+/* reads PHY register r (PHY address 2 on the chipsets) through MDIC; -1 when it does not answer */
+static int pch_phy_rd(int r) {
+    R(0xF00) |= 1u << 5; /* EXTCNF_CTRL: software owns the MDIO */
+    for (int i = 0; i < 100 && !(R(0xF00) & (1u << 5)); i++) {
+        udelay(1000);
+        R(0xF00) |= 1u << 5;
+    }
+    R(0x20) = (u32)r << 16 | 2u << 21 | 2u << 26;
+    u32 v = 0;
+    for (int i = 0; i < 2000; i++) {
+        udelay(5);
+        v = R(0x20);
+        if (v & (1u << 28))
+            break;
+    }
+    R(0xF00) &= ~(1u << 5);
+    return (v & (1u << 28)) && !(v & (1u << 30)) ? (int)(v & 0xFFFF) : -1;
+}
+static int pch_phy_ok(void) {
+    int id = pch_phy_rd(2); /* PHY identifier, high part */
+    return id > 0 && id != 0xFFFF;
+}
+static void pch_wake_phy(void) {
+    R(0x3C) = (R(0x3C) & ~0x0C000000u) | 0x08000000u; /* FEXTNVM3: PHY config counter 50 ms */
+    u32 c = R(0);
+    R(0) = (c | 0x10000u) & ~0x20000u; /* LANPHYPC override on, value 0 */
+    (void)R(8);
+    udelay(20);
+    R(0) = c & ~0x30000u;
+    (void)R(8);
+    for (int i = 0; i < 20 && !(R(0x18) & 4); i++) /* CTRL_EXT LPCD: the PHY is back */
+        udelay(5000);
+    udelay(30000);
+}
 void e1000_init(const pci_t *c) {
     if (present)
         return;
+    int pch = e1000_pch(c->did);
     pci_enable(c);
     base = pci_bar(c, 0);
     if (!base)
         return;
     mmio_map(base, 0x20000);
     R(0xD8) = ~0u;
+    if (pch && !pch_phy_ok()) {
+        R(0x18) |= 1u << 11; /* CTRL_EXT: force SMBus while the PHY is woken */
+        udelay(50000);
+        pch_wake_phy();
+        R(0x18) &= ~(1u << 11);
+    }
     R(0) |= 1u << 26;
+    if (pch)
+        udelay(20000); /* the chipset parts need longer before they answer again */
     for (int i = 0; i < 200000 && (R(0) & (1u << 26)); i++)
         udelay(1);
     udelay(2000);
+    if (pch) { /* the settings from the NVM are loaded (MAC address, PHY) */
+        for (int i = 0; i < 150 && !(R(8) & (1u << 9)); i++)
+            udelay(1000);
+        R(8) &= ~(1u << 9);
+        if (!pch_phy_ok()) {
+            pch_wake_phy();
+        }
+    }
     R(0xD8) = ~0u;
     R(0) |= (1 << 6) | (1 << 5);
     u32 lo = R(0x5400), hi = R(0x5404);

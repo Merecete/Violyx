@@ -281,6 +281,12 @@ static inline long fsx_free(const char *p) {
 static inline void snd_tone(int hz, int ms, int vol, int wave, int delay) {
     vx_sys(21, hz, ms, (long)(vol & 255) | (long)(wave & 15) << 8 | (long)(delay & 0xFFFF) << 16);
 }
+/* pan: 1 only left, 2 only right, 3 right inverted (the stereo test of the Console) */
+static inline void snd_tone_pan(int hz, int ms, int vol, int wave, int delay, int pan) {
+    vx_sys(21, hz, ms,
+           (long)(vol & 255) | (long)(wave & 15) << 8 | (long)(delay & 0xFFFF) << 16 |
+               (long)(pan & 3) << 32);
+}
 
 /* Network: the kernel keeps TCP and DNS, the program has everything above (HTTP, TLS) */
 extern int net_aborted, net_bg;

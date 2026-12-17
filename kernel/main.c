@@ -603,9 +603,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
             xhci_init(&d[i]);
         else if (d[i].cls == 0xC && d[i].sub == 3 && (d[i].pif == 0x20 || d[i].pif == 0x10 || d[i].pif == 0))
             usb2_add(&d[i]); /* EHCI, OHCI, UHCI: started below, EHCI first */
-        else if (d[i].cls == 2 && d[i].sub == 0 && d[i].ven == 0x8086 &&
-                 (d[i].did == 0x100E || d[i].did == 0x100F || d[i].did == 0x1004 ||
-                  d[i].did == 0x10D3))
+        else if (d[i].cls == 2 && d[i].sub == 0 && d[i].ven == 0x8086 && e1000_known(d[i].did))
             e1000_init(&d[i]);
     }
     STEP("USB 2");

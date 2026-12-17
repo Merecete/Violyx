@@ -140,8 +140,8 @@ static const struct {
     {"mem", "", "", "Zeigt den Arbeitsspeicher.", "Shows the memory."},
     {"geraete devices pci", "[alle]", "[all]", "PCI-Geräte, mit alle auch Brücken und Ähnliches.",
      "PCI devices, with all also bridges and the like."},
-    {"sound", "", "", "Soundgeräte und Ausgänge, mit Testton.",
-     "Sound devices and outputs, with a test tone."},
+    {"sound", "[test]", "[test]", "Soundgeräte und Ausgänge, mit Testton. sound test: Stereotest.",
+     "Sound devices and outputs, with a test tone. sound test: stereo test."},
     {"neustart restart reboot", "", "", "Startet Violyx geordnet neu.",
      "Restarts Violyx in order."},
     {"echo", "TEXT", "TEXT", "Gibt den Text aus.", "Prints the text."},
@@ -384,6 +384,18 @@ static void sh_exec(sh_t *s) {
         sh_report(s, REP_USB);
     else if (!strcmp(c, "pci") || !strcmp(c, "geraete") || !strcmp(c, "devices")) {
         sh_report(s, !strcmp(a, "alle") || !strcmp(a, "all") ? REP_DEVICES_ALL : REP_DEVICES);
+    } else if (!strcmp(c, "sound") && (!strcmp(a, "test") || !strcmp(a, "stereo"))) {
+        /* left, right, both alike, both opposite: shows a missing, swapped or inverted channel */
+        sh_put(s, TR("Stereotest, je 1 Sekunde:", "Stereo test, 1 second each:"));
+        sh_put(s, TR("  1 nur links   2 nur rechts   3 beide gleich (Mitte)",
+                     "  1 left only   2 right only   3 both alike (centre)"));
+        sh_put(s, TR("  4 beide gegenläufig: klingt diffus, ohne Mitte",
+                     "  4 both opposite: sounds diffuse, without centre"));
+        sh_put(s, TR("Richtig: 3 klar in der Mitte, 4 hohl.",
+                     "Right: 3 clear in the centre, 4 hollow."));
+        sh_put(s, TR("Umgekehrt: ein Kanal ist verpolt.", "The other way round: one channel is inverted."));
+        for (int i = 0; i < 4; i++)
+            snd_tone_pan(330, 900, 70, 1, i * 1200, i == 0 ? 1 : i == 1 ? 2 : i == 2 ? 0 : 3);
     } else if (!strcmp(c, "sound")) {
         sh_report(s, REP_SOUND);
         snd_tone(523, 140, 70, 1, 0);

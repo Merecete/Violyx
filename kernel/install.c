@@ -258,6 +258,22 @@ static int fixgpt(blkdev *d) {
         return -1;
     return d->fl(d);
 }
+/* n empty sectors from sector t: many at once where the drive can (the installer writes every
+ * empty sector of the image, so nothing of an earlier system stays in the files) */
+static int wr_zero(blkdev *d, u64 t, u64 n) {
+    static u8 zb[128 * 512];
+    while (n) {
+        u32 k = n > 128 ? 128 : (u32)n;
+        if (d->wrn ? d->wrn(d, t, k, zb) : 0)
+            return -1;
+        if (!d->wrn)
+            for (u32 i = 0; i < k; i++)
+                if (d->wr(d, t + i, zb))
+                    return -1;
+        t += k, n -= k;
+    }
+    return 0;
+}
 static int write_all(blkdev *d) {
     u32 nrec = *(u32 *)(img + 16);
     const u8 *rec = img + 24;
@@ -281,13 +297,17 @@ static int write_all(blkdev *d) {
             if ((u64)(p + c * 512ull - img) > imglen)
                 return -1;
         }
+        if (!k) {
+            if (wr_zero(d, l, c))
+                return -1;
+            done += c;
+            bar(x, y, done, total * 2, TR("Schreibe Violyx ...", "Writing Violyx ..."));
+            continue;
+        }
         for (u32 j = 0; j < c; j++) {
-            if (k) {
-                memcpy(s, p, 512);
-                p += 512;
-                if (d->wr(d, l + j, s))
-                    return -1;
-            } else if (d->wr(d, l + j, z))
+            memcpy(s, p, 512);
+            p += 512;
+            if (d->wr(d, l + j, s))
                 return -1;
             if (!(++done % 256))
                 bar(x, y, done, total * 2, TR("Schreibe Violyx ...", "Writing Violyx ..."));
@@ -712,6 +732,29 @@ static int write_area(blkdev *d, u64 S, u64 E) {
             u32 c = *(u32 *)(rec + i * 16 + 8), k = *(u32 *)(rec + i * 16 + 12);
             if (k && (u64)(p + c * 512ull - img) > imglen)
                 return -1;
+            if (!k) { /* empty sectors: in pieces that stay inside one of the two parts */
+                if (!pass)
+                    for (u64 v = l, e = l + c; v < e;) {
+                        u64 t, m;
+                        if (v >= iesp_a && v <= iesp_b) {
+                            t = S + (v - iesp_a);
+                            m = (e < iesp_b + 1 ? e : iesp_b + 1) - v;
+                        } else if (v >= ifs_a && v <= ifs_b && S + esp_n + (v - ifs_a) <= E) {
+                            t = S + esp_n + (v - ifs_a);
+                            m = (e < ifs_b + 1 ? e : ifs_b + 1) - v;
+                            if (t + m > E + 1)
+                                m = E + 1 - t;
+                        } else {
+                            v++;
+                            continue;
+                        }
+                        if (wr_zero(d, t, m))
+                            return -1;
+                        v += m;
+                    }
+                done += c;
+                continue;
+            }
             for (u32 j = 0; j < c; j++, p += k ? 512 : 0) {
                 u64 v = l + j, t;
                 if (v >= iesp_a && v <= iesp_b)

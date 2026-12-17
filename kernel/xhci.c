@@ -2173,7 +2173,10 @@ static void xhci_init2(const pci_t *c) {
     cap = bar;
     u32 c0 = C32(0);
     XD("  xHCI: Kennung %08x", c0);
-    if (c0 == 0xFFFFFFFFu || !(c0 & 255) || (c0 & 255) >= 0x80)
+    /* CAPLENGTH: 0x20 on AMD and in QEMU, 0x80 on the Intel chipsets (their operational registers
+     * start at 0x80); anything below the capability registers themselves or without a version
+     * means the controller does not answer */
+    if (c0 == 0xFFFFFFFFu || (c0 & 255) < 0x20 || !(c0 >> 16))
         return; /* the controller does not answer: leave it */
     op = cap + (c0 & 255);
     rt = cap + (C32(0x18) & ~31u);
@@ -2217,6 +2220,7 @@ static void xhci_init2(const pci_t *c) {
     for (int i = 0; i < 200000 && !(O32(4) & 1); i++)
         udelay(5);
     O32(0) |= 2;
+    udelay(1000); /* Intel: no register access right after the reset, as Linux does */
     for (int i = 0; i < 200000 && (O32(0) & 2); i++)
         udelay(5);
     for (int i = 0; i < 200000 && (O32(4) & (1 << 11)); i++)

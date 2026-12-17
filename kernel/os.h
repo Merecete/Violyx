@@ -225,6 +225,7 @@ void nvme_init(const pci_t *);
 void xhci_init(const pci_t *);
 void xhci_poll(void);
 void e1000_init(const pci_t *);
+int e1000_known(u16 did);
 void rge_probe(const pci_t *);
 void rge_diag(void (*)(const char *, void *), void *);
 void net_diag(void (*)(const char *, void *), void *);
@@ -314,6 +315,7 @@ u64 hhdm_off(void);
 void snd_probe(const pci_t *);
 void snd_tick(void);
 void snd_tone(int freq, int ms, int vol, int wave, int delay);
+void snd_tone_pan(int freq, int ms, int vol, int wave, int delay, int pan);
 long snd_stream(const void *own, const short *, u32);
 void snd_stream_close(const void *own);
 int snd_intro(const short *, u32 frames); /* the startup sound; 0 = it plays */

@@ -4,7 +4,8 @@
  * files and no firmware. */
 #define RATE   48000
 #define FRAMES 16384
-#define LAT    3000
+#define LAT    3000 /* how far ahead the mixer writes: 62 ms ... */
+#define LATMAX 7600 /* ... up to 158 ms on a computer whose timer comes late now and then */
 #define VOICES 12
 enum {
     S_NONE,
@@ -15,6 +16,7 @@ enum {
 typedef struct {
     u32 ph, inc, lf;
     int left, total, delay, vol, wave;
+    int pan; /* 0 both channels, 1 only left, 2 only right, 3 right inverted (sound test) */
 } voice;
 static voice vo[VOICES];
 static short *ring;
@@ -22,7 +24,11 @@ static int kind;
 static u32 wp, silent;
 static int fading, fgain = 256; /* shutdown: the sound fades out within a quarter second */
 int cfg_vol = 7;
+void snd_tone_pan(int freq, int ms, int vol, int wave, int delay, int pan);
 void snd_tone(int freq, int ms, int vol, int wave, int delay) {
+    snd_tone_pan(freq, ms, vol, wave, delay, 0);
+}
+void snd_tone_pan(int freq, int ms, int vol, int wave, int delay, int pan) {
     if (!kind || fading || !cfg_vol || freq < 20 || freq > 16000 || ms <= 0)
         return;
     if (ms > 4000)
@@ -53,6 +59,7 @@ void snd_tone(int freq, int ms, int vol, int wave, int delay) {
     v->vol = vol * 90;
     v->wave = wave;
     v->lf = 0xACE1u ^ (u32)freq;
+    v->pan = pan;
     if (f & 0x200)
         __asm__ volatile("sti");
 }
@@ -111,6 +118,9 @@ static chan chn[NCH];
  * ran empty while its program was playing, how long it stayed silent, how late the timer came
  * and how often it was so late that the sound chip played old data again. */
 static u32 m_under, m_under_fr, m_late, m_maxgap, m_written;
+/* the timer: how often the mixer ran and its longest pause (by the TSC), and the lead it now keeps */
+static u32 lat = LAT, m_ticks, m_maxpause;
+static u64 m_t0, m_last;
 static inline u32 c_used(const chan *c) {
     return (c->t + SF - c->h) % SF;
 }
@@ -257,16 +267,28 @@ static void intro_feed(void) {
 void snd_fade(void) {
     fading = 1;
 }
-/* Music and tones together can go past the loudest value. Instead of cutting the wave off (it
- * crackles), the loudest part is pressed together gently: up to 24000 nothing changes, above it
- * the curve bends towards 32000 and never reaches it. */
-static inline int soft(int x) {
-    int a = x < 0 ? -x : x;
-    if (a <= 24000)
-        return x;
-    a -= 24000;
-    a = 24000 + a * 8000 / (a + 8000);
-    return x < 0 ? -a : a;
+/* Music and tones together can go past the loudest value. Bending the wave (before 0.5.1)
+ * changes its shape and sounds squeezed or overdriven, and cutting it off crackles. Instead the
+ * whole sound gets quieter for a moment, like the limiter of a mixing desk: at once as far as
+ * needed, then slowly back (about a quarter second). The shape of the wave stays as it is. */
+#define LIMIT 32000
+static u32 lim = 65536; /* the gain of the limiter, 65536 = full */
+static inline void limit(int *l, int *r) {
+    int a = *l < 0 ? -*l : *l, b = *r < 0 ? -*r : *r, p = a > b ? a : b;
+    if ((long)p * lim > (long)LIMIT << 16)
+        lim = (u32)(((long)LIMIT << 16) / p);
+    *l = (int)(((long)*l * lim) >> 16);
+    *r = (int)(((long)*r * lim) >> 16);
+    if (lim < 65536)
+        lim += (65536 - lim) / 12000 + 1;
+    if (*l > 32767)
+        *l = 32767;
+    if (*l < -32768)
+        *l = -32768;
+    if (*r > 32767)
+        *r = 32767;
+    if (*r < -32768)
+        *r = -32768;
 }
 static void mix(u32 from, u32 n) {
     short *d = ring + from * 2;
@@ -305,7 +327,7 @@ static void mix(u32 from, u32 n) {
     silent = 0;
     int g = cfg_vol;
     for (u32 i = 0; i < n; i++) {
-        int m = 0;
+        int l = 0, r = 0;
         for (int k = 0; k < VOICES; k++) {
             voice *v = &vo[k];
             if (!v->left)
@@ -314,10 +336,11 @@ static void mix(u32 from, u32 n) {
                 v->delay--;
                 continue;
             }
-            m += sample(v);
+            int m = sample(v);
+            l += v->pan == 2 ? 0 : m;
+            r += v->pan == 1 ? 0 : v->pan == 3 ? -m : m;
             v->left--;
         }
-        int l = m, r = m;
         if (str)
             for (int k = 0; k < NCH; k++) {
                 chan *c = &chn[k];
@@ -331,8 +354,9 @@ static void mix(u32 from, u32 n) {
             }
         if (fading && fgain && !(i & 31))
             fgain--;
-        l = soft(l * g / 10 * fgain / 256);
-        r = soft(r * g / 10 * fgain / 256);
+        l = l * g / 10 * fgain / 256;
+        r = r * g / 10 * fgain / 256;
+        limit(&l, &r);
         d[i * 2] = (short)l;
         d[i * 2 + 1] = (short)r;
     }
@@ -351,6 +375,8 @@ typedef struct {
     u16 ven, did;
     char mon[20];
     u8 pin[8], np, cad[8];
+    u8 apin[8], acad[8], nap; /* the analog output pins, for the report */
+    u32 acfg[8];
     u32 upos;
     char uname[24];
     /* recording: the best input pin, the converter (ADC) that reaches it, the input stream */
@@ -435,6 +461,13 @@ static int route(int c, int afg, int n, int d, u32 fmt, int dig) {
     for (int i = 0; i < m; i++)
         if (route(c, afg, l[i], d + 1, fmt, dig)) {
             if (t == 2) {
+                /* a mixer: only the converter is heard. Its other inputs (on Realtek chips the
+                 * loopback of the microphone and line inputs and the PC beep) are often open
+                 * after the start and add hiss and crackling, so they are muted, as Linux does */
+                if (wc & 2)
+                    for (int j = 0; j < m && j < 16; j++)
+                        if (j != i)
+                            hcmd(c, n, 0x30000 | 0x7000 | (u32)j << 8 | 0x80);
                 if (wc & 2)
                     hcmd(c, n, 0x30000 | 0x7000 | (u32)i << 8 | gain(c, n, afg, wc, 0x0D));
             } else if (m > 1 || dig)
@@ -528,7 +561,25 @@ static void eld_name(int c, int n) {
     D->mon[o] = 0;
     D->eld = 1;
 }
+/* Realtek codecs keep settings of their own in "coefficients" (vendor widget 0x20) */
+static void rt_coef(int c, int idx, u32 v) {
+    hcmd(c, 0x20, 0x50000 | (u32)idx);
+    hcmd(c, 0x20, 0x40000 | (v & 0xFFFF));
+}
+static u32 rt_coef_rd(int c, int idx) {
+    hcmd(c, 0x20, 0x50000 | (u32)idx);
+    return hcmd(c, 0x20, 0xC0000) & 0xFFFF;
+}
 static void codec(int c) {
+    u32 vid = PARM(c, 0, 0);
+    /* Realtek ALC283 (Intel NUC and many notebooks): its headphone amplifier (capless, direct
+     * drive) is off until it is set to high power while the pin is switched on, as Linux does
+     * (alc283_init); the 3k pull-down of the combo jack goes off too */
+    int alc283 = vid == 0x10EC0283;
+    if (alc283) {
+        rt_coef(c, 0x43, 0x9004);
+        rt_coef(c, 0x46, rt_coef_rd(c, 0x46) & ~(3u << 12));
+    }
     u32 sub = PARM(c, 0, 4);
     int st = (sub >> 16) & 255, nn = sub & 255;
     for (int f = st; f < st + nn; f++) {
@@ -569,6 +620,11 @@ static void codec(int c) {
             }
             if (dev > 2)
                 continue;
+            if (D->nap < 8) {
+                D->apin[D->nap] = (u8)n;
+                D->acad[D->nap] = (u8)c;
+                D->acfg[D->nap++] = cfg;
+            }
             if (!route(c, f, n, 0, 0x11, 0))
                 continue;
             hcmd(c, n, 0x70700 | (dev == 2 ? 0xC0 : 0x40));
@@ -577,9 +633,23 @@ static void codec(int c) {
             D->ana++;
         }
     }
+    if (alc283) {
+        udelay(85000);
+        rt_coef(c, 0x43, 0x9614); /* the headphone amplifier back to normal mode */
+    }
 }
 static void hda_init(const pci_t *p) {
     pci_enable(p);
+    /* As Linux does: traffic class 0 (TCSEL, 0x44 bits 0-2; else "playback static" on some
+     * codecs), and on Intel chipsets the controller has to snoop the processor caches when it
+     * fetches the sound (PCIe device control 0x78, bit 11 "no snoop" off). Without it the chip
+     * reads samples still sitting in the cache from memory: crackling, chopped sound. */
+    pci_wr(p, 0x44, pci_rd(p, 0x44) & ~7u);
+    if (p->ven == 0x8086) {
+        u32 dc = pci_rd(p, 0x78);
+        if (dc != 0xFFFFFFFFu && (dc & 0x800))
+            pci_wr(p, 0x78, dc & ~0x800u & 0xFFFFu); /* status half (RW1C) left alone */
+    }
     u64 bar = pci_bar(p, 0);
     if (!bar || nd >= ND)
         return;
@@ -834,7 +904,17 @@ static void snd_measure(void (*cb)(const char *, void *), void *a) {
                         "  Mixer too late        %u times, longest gap %u ms"),
               m_late, m_maxgap / (RATE / 1000));
     cb(l, a);
+    u32 lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    u64 t = (u64)hi << 32 | lo, ms = m_t0 && tsc_khz ? (t - m_t0) / tsc_khz : 0;
+    ksnprintf(l, 80,
+              TR("  Takt                  %u/s, Pause bis %u ms, Vorlauf %u ms",
+                 "  Timer                 %u/s, pause up to %u ms, lead %u ms"),
+              ms ? (u32)((u64)m_ticks * 1000 / ms) : 0, m_maxpause, lat / (RATE / 1000));
+    cb(l, a);
     m_under = m_under_fr = m_late = m_maxgap = m_written = 0;
+    m_ticks = m_maxpause = 0;
+    m_t0 = t;
 }
 void snd_report(void (*cb)(const char *, void *), void *a) {
     snd_measure(cb, a);
@@ -879,6 +959,17 @@ void snd_report(void (*cb)(const char *, void *), void *a) {
                       TR("        Datenstrom %s, Status %02x", "        Stream %s, status %02x"),
                       p1 != p2 ? TR("laeuft", "running") : TR("STEHT", "STOPPED"), R8(d->sd + 3));
             cb(l, a);
+            for (int k = 0; k < d->nap; k++) { /* the analog outputs: to find a silent one */
+                static const char *const dn[] = {"Line out", "Speaker", "HP out"};
+                u32 se = hcmd(d->acad[k], d->apin[k], 0xF0900),
+                    ctl = hcmd(d->acad[k], d->apin[k], 0xF0700), cf = d->acfg[k];
+                ksnprintf(l, 80,
+                          TR("        Pin %d.%02x: %s %08x, Stecker %s, an %02x",
+                             "        pin %d.%02x: %s %08x, plugged %s, on %02x"),
+                          d->acad[k], d->apin[k], dn[((cf >> 20) & 15) < 3 ? (cf >> 20) & 15 : 0], cf,
+                          se >> 31 ? TR("ja", "yes") : TR("nein", "no"), ctl & 255);
+                cb(l, a);
+            }
             for (int k = 0; k < d->np; k++) {
                 u32 se = hcmd(d->cad[k], d->pin[k], 0xF0900),
                     ctl = hcmd(d->cad[k], d->pin[k], 0xF0700);
@@ -993,10 +1084,30 @@ static void snd_tick_(void) {
         pos = (civ * 512 + 512 - (inw(nab + 0x18) / 2)) % FRAMES;
         outb(nab + 0x15, (civ + 30) & 31);
     }
-    u32 want = (pos + LAT) % FRAMES, n = (want + FRAMES - wp) % FRAMES;
+    /* the pause since the last turn: a timer that comes late (seen on real PCs with a big screen)
+     * lets the chip play past what was mixed, which sounds chopped and crackling. Then the mixer
+     * keeps a longer lead, up to LATMAX. */
+    {
+        u32 lo, hi;
+        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        u64 t = (u64)hi << 32 | lo;
+        if (m_last && tsc_khz) {
+            u32 ms = (u32)((t - m_last) / tsc_khz);
+            if (ms > m_maxpause)
+                m_maxpause = ms;
+            u32 fr = ms * (RATE / 1000);
+            if (fr * 2 > lat && lat < LATMAX)
+                lat = fr * 2 > LATMAX ? LATMAX : fr * 2;
+        }
+        if (!m_t0)
+            m_t0 = t;
+        m_last = t;
+        m_ticks++;
+    }
+    u32 want = (pos + lat) % FRAMES, n = (want + FRAMES - wp) % FRAMES;
     if (n > FRAMES / 2) {
         wp = pos;
-        n = LAT;
+        n = lat;
         m_late++; /* the chip has already played past what was mixed: old sound again */
     }
     if (n > m_maxgap)
