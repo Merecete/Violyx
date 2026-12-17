@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Packs a program: mkvpk.py PROGRAM.elf OUTPUT.vpk --name snake --title Snake --version 1.0
 [--author NAME] [--cols 60] [--rows 18] [--icon "line1|line2|line3"] [--icon-png ICON.png]
-[--saver]
+[--saver] [--src PROGRAM.c]
 
 --icon is the icon in text, three lines of six characters. --icon-png adds a picture icon of
 24x24 pixels (Violyx 0.3.5 and later show it, older ones the text icon): transparent pixels let
 the tile show through, all others become the nearest of the 240 fixed colours of the screen.
 --saver makes a screen saver: it appears in the settings instead of the programs (Violyx 0.3.7
-and later; older ones list it as a program)."""
+and later; older ones list it as a program).
+--src reads the settings the source names itself, as for cc in Violyx: #pragma vpk title "Snake",
+size 60x18, version "1.1", author "Name", icon "snake.png" (next to the source), text
+"line1|line2|line3", saver. An option given here wins."""
 
 import argparse, re, struct, zlib
 
@@ -15,15 +18,36 @@ a = argparse.ArgumentParser()
 a.add_argument("elf")
 a.add_argument("out")
 a.add_argument("--name", required=True)
-a.add_argument("--title", required=True)
-a.add_argument("--version", default="1.0")
-a.add_argument("--author", default="")
-a.add_argument("--cols", type=int, default=60)
-a.add_argument("--rows", type=int, default=18)
-a.add_argument("--icon", default="      | [==] |      ")
+a.add_argument("--title")
+a.add_argument("--version")
+a.add_argument("--author")
+a.add_argument("--cols", type=int)
+a.add_argument("--rows", type=int)
+a.add_argument("--icon")
 a.add_argument("--icon-png")
 a.add_argument("--saver", action="store_true")
+a.add_argument("--src")
 o = a.parse_args()
+pv = {}
+if o.src:
+    import os
+    for line in open(o.src, encoding="utf-8", errors="replace").readlines()[:400]:
+        m = re.match(r'\s*#\s*pragma\s+vpk\s+(\w+)\s*(?:"([^"]*)"|(\S+))?', line)
+        if m:
+            pv[m.group(1)] = m.group(2) if m.group(2) is not None else (m.group(3) or "")
+    if "icon" in pv and not os.path.isabs(pv["icon"]):
+        pv["icon"] = os.path.join(os.path.dirname(o.src), pv["icon"])
+    if "size" in pv:
+        c, _, r = pv["size"].partition("x")
+        pv["cols"], pv["rows"] = int(c), int(r)
+o.title = o.title or pv.get("title") or o.name
+o.version = o.version or pv.get("version", "1.0")
+o.author = o.author if o.author is not None else pv.get("author", "")
+o.cols = o.cols or pv.get("cols", 60)
+o.rows = o.rows or pv.get("rows", 18)
+o.icon = o.icon or pv.get("text", "      | [==] |      ")
+o.icon_png = o.icon_png or pv.get("icon")
+o.saver = o.saver or "saver" in pv
 if not re.fullmatch(r"[a-z0-9_-]{1,23}", o.name):
     raise SystemExit("name: only a-z, 0-9, - and _, up to 23 characters")
 if not (20 <= o.cols <= 76 and 5 <= o.rows <= 20):

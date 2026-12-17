@@ -23,3 +23,8 @@ worm.png. 24 mal 24 Bildpunkte passen genau, andere Größen werden
 verkleinert, durchsichtige Stellen bleiben durchsichtig. In BASIC
 geht auch SYMBOL "bild.png" am Anfang des Programms. Ohne Bild
 bekommt ein BASIC-Programm das Symbol von BASIC.
+
+Ein Symbol malst du in Malen: Neues Icon (I) macht eine Fläche von
+24 mal 24 Bildpunkten, S speichert sie, etwa als spiel.png neben
+spiel.bas. Im Menü von Malen kannst du auch das Icon jedes
+Programms der Übersicht ändern.

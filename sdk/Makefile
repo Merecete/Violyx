@@ -1,12 +1,15 @@
 # Builds a program: make APP=examples/snake NAME=snake TITLE=Snake  (Linux or WSL with gcc, binutils, python3)
 APP ?= examples/hello
 NAME ?= $(notdir $(APP))
-TITLE ?= $(NAME)
+TITLE ?=
 OUT ?= build
 BASE = -O2 -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fpie -fno-asynchronous-unwind-tables -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -I. -fno-tree-loop-distribute-patterns
-CFLAGS = $(BASE) $(EXTRA)
+CFLAGS = $(BASE) $(EXTRA) -I$(dir $(APP))lib -Ihelpers/inc
 # LIBSRC: more C files (a library) built with LIBFLAGS and linked in, LIBOBJ their objects
 LIBSRC ?=
+# the more C files the source names itself (#pragma vpk source "lib/x.c", as for cc in Violyx)
+PSRC := $(addprefix $(dir $(APP)),$(shell sed -n 's/^[ \t]*\#[ \t]*pragma[ \t][ \t]*vpk[ \t][ \t]*source[ \t]//p' $(APP).c 2>/dev/null | tr -d '"'))
+override LIBSRC += $(PSRC)
 LIBOBJ = $(foreach f,$(LIBSRC),$(OUT)/lib-$(NAME)/$(notdir $(f:.c=.o)))
 .DEFAULT_GOAL := $(OUT)/$(NAME).vpk
 # HTTPS=1: helpers/vxhttps.c with Mbed TLS and the root certificates (see helpers/vxhttps.h)
@@ -28,13 +31,13 @@ CACERTS ?= ../third_party/cacert/cacert.pem
 $(OUT)/ca_der.h: ../tools/mkca.py $(CACERTS)
 	@mkdir -p $(OUT)
 	python3 ../tools/mkca.py $@ $(CACERTS)
-$(OUT)/$(NAME).vpk: $(APP).c $(wildcard examples/*.h) violyx.c violyx.h link.ld mkvpk.py $(LIBSRC) $(LIBDEP)
+$(OUT)/$(NAME).vpk: $(APP).c $(wildcard examples/*.h $(dir $(APP))*.h) violyx.c violyx.h link.ld mkvpk.py $(LIBSRC) $(LIBDEP)
 	@mkdir -p $(OUT) $(if $(LIBSRC),$(OUT)/lib-$(NAME))
 	gcc $(CFLAGS) -c $(APP).c -o $(OUT)/$(NAME).o
 	gcc $(CFLAGS) -c violyx.c -o $(OUT)/violyx.o
-	$(foreach f,$(LIBSRC),gcc $(CFLAGS) $(LIBFLAGS) -c $(f) -o $(OUT)/lib-$(NAME)/$(notdir $(f:.c=.o)) &&) true
+	$(foreach f,$(LIBSRC),gcc $(CFLAGS) $(LIBFLAGS) -I$(dir $(f)) -c $(f) -o $(OUT)/lib-$(NAME)/$(notdir $(f:.c=.o)) &&) true
 	ld -m elf_x86_64 -static -nostdlib --no-relax -z max-page-size=0x1000 -z noexecstack -T link.ld -o $(OUT)/$(NAME).elf $(OUT)/$(NAME).o $(OUT)/violyx.o $(LIBOBJ) $(LIBA)
-	python3 mkvpk.py $(OUT)/$(NAME).elf $@ --name $(NAME) --title "$(TITLE)" $(VPKFLAGS)
+	python3 mkvpk.py $(OUT)/$(NAME).elf $@ --name $(NAME) --src $(APP).c $(if $(TITLE),--title "$(TITLE)") $(VPKFLAGS)
 
 # The Vorbis encoder of Xiph.org for XZN's OGG rips (decoding stays with stb_vorbis)
 VB = ../third_party/vorbis/lib

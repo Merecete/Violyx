@@ -21,6 +21,8 @@ typedef uint64_t u64;
 #define UEND    (USTACK + USTKSZ)
 #define MAXCODE (64ull << 20)
 #define MAXHEAP (256ull << 20)
+#define MAXHEAP_CC (448ull << 20) /* the compiler: big tables of numbers in a source (fonts, codebooks);
+                                     still below the lowest stack (USTACK - 496 MB) */
 #define VPK_MAX (32ull << 20)
 #define VPK_HDR 256
 typedef struct __attribute__((packed)) {
@@ -411,7 +413,7 @@ static int upath(proc_t *p, u64 a, char *o) {
         if (!strcmp(o, p->grant[i]))
             return 1;
     return prefix(o, p->base) || prefix(o, "/home") || prefix(o, "/downloads") ||
-           prefix(o, "/drives");
+           (prefix(o, "/drives") && !fsx_foreign_sys(o));
 }
 /* The system files Boot-Cat starts (/system/boot): only the kernel changes them, during an
  * update. No program may write, delete or move them, nor move or delete a folder above them. */
@@ -936,15 +938,15 @@ void proc_syscall(regs *r) {
             break;
         }
         case 25: { /* program menu in the menu bar: "item|item|item" */
-            static char t[320];
+            static char t[640];
             if (!p->w)
                 break;
-            if (ustr(p, a, t, (p->sys || p->lim) ? sizeof t : 200)) {
-                t[119] = 0;
+            if (ustr(p, a, t, (p->sys || p->lim) ? sizeof t : 400)) {
+                t[399] = 0; /* other programs: ASCII, up to 400 characters (with submenus) */
                 for (char *q = t; *q; q++)
                     if ((u8)*q < 32 || (u8)*q > 126)
                         *q = '?';
-                strlcpy_(p->w->amenu, t, 120); /* programs keep the old limit */
+                strlcpy_(p->w->amenu, t, 400);
                 if ((p->sys || p->lim) && ustr(p, a, p->w->amenu, sizeof p->w->amenu)) /* built-in: UTF-8 */
                     for (char *q = p->w->amenu; *q; q++)
                         if ((u8)*q < 32)
@@ -1112,8 +1114,8 @@ void proc_syscall(regs *r) {
             v = (long)(ticks * 10);
             break;
         case 8: {
-            u64 inc = (a + 4095) & ~4095ull;
-            if (inc > MAXHEAP || p->brk - p->hbase + inc > MAXHEAP) {
+            u64 inc = (a + 4095) & ~4095ull, mh = (p->lim & L_RUN) ? MAXHEAP_CC : MAXHEAP;
+            if (inc > mh || p->brk - p->hbase + inc > mh) {
                 v = -1;
                 break;
             }
@@ -1546,6 +1548,11 @@ int prog_run_file(const char *path, const char *base) {
     u8 *b = pkg_read(path, &n, &e);
     if (!b)
         return e;
+    if (vpk_kind(b) == 1) { /* a screen saver: shown once in the next turn of the interface */
+        kfree(b);
+        strlcpy_(saver_try, path, VFS_PATH);
+        return 0;
+    }
     e = load(b, n, base ? base : fsx_home());
     kfree(b);
     return e;
@@ -1749,11 +1756,17 @@ int prog_run(const char *name) {
     return prog_run_file(a, d);
 }
 void *prog_saver_start(const char *name) {
-    if (!safe_name(name) || is_builtin(name) || cur)
+    /* the name of an installed one, or the path of a package that is only being tried */
+    if ((name[0] != '/' && (!safe_name(name) || is_builtin(name))) || cur)
         return 0;
     char a[VFS_PATH], d[VFS_PATH];
-    ksnprintf(a, VFS_PATH, "/programs/%s/app.vpk", name);
-    ksnprintf(d, VFS_PATH, "/programs/%s/data", name);
+    if (name[0] == '/') {
+        strlcpy_(a, name, VFS_PATH);
+        strlcpy_(d, fsx_home(), VFS_PATH);
+    } else {
+        ksnprintf(a, VFS_PATH, "/programs/%s/app.vpk", name);
+        ksnprintf(d, VFS_PATH, "/programs/%s/data", name);
+    }
     u64 n;
     int e = 0;
     u8 *b = pkg_read(a, &n, &e);
@@ -1996,7 +2009,13 @@ int prog_uninstall(const char *name) {
         return VE_INVAL;
     char t[VFS_PATH];
     ksnprintf(t, VFS_PATH, "/programs/%s", name);
-    return fsx_rmtree(t);
+    int r = fsx_rmtree(t);
+    if (!r) { /* an icon of the user for it goes too */
+        char k[40];
+        ksnprintf(k, sizeof k, "p-%s", name);
+        icons_set(k, 0);
+    }
+    return r;
 }
 int prog_scan(prog_info *o, int max, int kind) {
     if (!fs_ok())
@@ -2329,6 +2348,25 @@ static long sys_service(proc_t *p, u64 op, u64 b, u64 c) {
             if (has)
                 memcpy(ic, (const void *)c, sizeof ic);
             v = sys_path(p, b, pa) ? prog_install_basic(pa, has ? ic : 0) : VE_INVAL;
+            break;
+        }
+        case 24: { /* the icons of the Programs overview (Paint): b = icon_ent[c] */
+            if (c <= 0 || c > 200 || !uok(p, b, (u64)c * sizeof(icon_ent), 1)) {
+                v = VE_INVAL;
+                break;
+            }
+            v = icons_list((icon_ent *)b, (int)c);
+            break;
+        }
+        case 25: { /* an icon of the user for a program: b = its key, c = 576 pixels or 0 (its own) */
+            static u8 ic[576];
+            if (!ustr(p, b, t, 32) || (c && !uok(p, c, sizeof ic, 0))) {
+                v = VE_INVAL;
+                break;
+            }
+            if (c)
+                memcpy(ic, (const void *)c, sizeof ic);
+            v = icons_set(t, c ? ic : 0);
             break;
         }
         case 22: { /* can an update go in? b receives the previous version (24 bytes) */

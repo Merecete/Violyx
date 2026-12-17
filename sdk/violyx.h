@@ -117,7 +117,10 @@ static inline long vx_image_slot(int slot, const uint8_t *px, int w, int h) {
 }
 void vx_pixcell_slot(int x, int y, int slot, int ix, int iy);
 /* Program menu: shown in the menu bar after Windows, under the window title. Items are separated
-   by |, for example vx_menu("Info|Music on/off"). Choosing item n sends the key VK_MENU + n. */
+   by |, for example vx_menu("Info|Music on/off"). Choosing item n sends the key VK_MENU + n.
+   Submenus: items with > in front belong to the item above them, which then shows -> and opens
+   them: vx_menu("Game|>New|>Pause|Sound on/off|*Info") (n counts only items that can be
+   chosen: New 0, Pause 1, Sound 2). Up to 400 characters. */
 /* Screen savers: a package built with --saver is not a program in F2 but a screen saver in the
    settings. Violyx starts it in full screen when nobody types and ends it at the first key.
    vx_saver_size gives the size of the screen in pixels (width << 16 | height, below 0 when not

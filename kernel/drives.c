@@ -575,6 +575,23 @@ int fsx_protected(const char *p) {
     }
     return 0;
 }
+/* 1 when p lies in the system or program folders of another Violyx on a drive (a VioFS partition
+ * or stick, /drives/disk1/system ...): only system programs may go there, so a program cannot
+ * change what another installation starts */
+int fsx_foreign_sys(const char *p) {
+    int i;
+    const char *r;
+    if (split(p, &i, &r) != 2 || i < 0 || i >= MAXD || !dr[i].d || !dr[i].vio)
+        return 0;
+    while (*r == '/')
+        r++;
+    for (const char *d = "system"; d; d = d[0] == 's' ? "programs" : 0) {
+        size_t l = strlen(d);
+        if (!strncmp(r, d, l) && (!r[l] || r[l] == '/'))
+            return 1;
+    }
+    return 0;
+}
 int fsx_remove(const char *p) {
     int i, x;
     const char *r;
@@ -634,11 +651,32 @@ static int rootcb(const vfs_ent *e, void *x) {
     rc_t *c = x;
     return strcmp(e->name, "drives") ? c->cb(e, c->a) : 0;
 }
-int fsx_list(const char *p, int (*cb)(const vfs_ent *, void *), void *a) {
+/* Names from a stick or a disc come from outside: one with "/", a control character, "." or ".."
+ * could make a path mean something else, so such entries are not shown at all */
+typedef struct {
+    int (*cb)(const vfs_ent *, void *);
+    void *a;
+} safe_t;
+static int safe_cb(const vfs_ent *e, void *x) {
+    safe_t *s = x;
+    const char *n = e->name;
+    if (!n[0] || !strcmp(n, ".") || !strcmp(n, ".."))
+        return 0;
+    for (; *n; n++)
+        if (*n == '/' || (u8)*n < 32 || *n == 127)
+            return 0;
+    return s->cb(e, s->a);
+}
+int fsx_list(const char *p, int (*cb_)(const vfs_ent *, void *), void *a_) {
     int i;
     const char *r;
     int k = split(p, &i, &r);
     static vfs_ent e;
+    safe_t sf = {cb_, a_};
+    int (*cb)(const vfs_ent *, void *) = cb_;
+    void *a = a_;
+    if (k == 2)
+        cb = safe_cb, a = &sf;
     if (k == 1) {
         for (int n = 0; n < MAXD; n++)
             if (dr[n].d) {

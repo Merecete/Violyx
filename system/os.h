@@ -230,6 +230,14 @@ int prog_install(const char *);
 int prog_install_basic(const char *, const u8 *icon);
 int icon_from_file(const char *path, u8 out[576]); /* 0 made, 1 missing, 2 no usable picture */
 int bas_icon(const char *src, u8 out[576], char *which, int wn); /* the icon of a .bas program */
+/* The icons of the Programs overview (the same as icon_ent in kernel/os.h): key "b-..." a built-in
+ * program, "p-NAME" an installed one; px what it shows, orig its own, over: one of the user */
+typedef struct {
+    char key[32], title[24];
+    u8 has, over, orig[576], px[576];
+} icon_ent;
+int prog_icons(icon_ent *o, int max);
+int prog_icon_set(const char *key, const u8 *px); /* px 0: back to its own */
 int prog_run(const char *);
 int prog_run_file(const char *, const char *);
 int prog_uninstall(const char *);

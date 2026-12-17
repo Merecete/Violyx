@@ -22,6 +22,19 @@ double ceil(double x) {
 double trunc(double x) { return x < 0 ? ceil(x) : floor(x); }
 double round(double x) { return x < 0 ? -floor(-x + 0.5) : floor(x + 0.5); }
 long lround(double x) { return (long)round(x); }
+/* to the nearest whole number, halves to the even one (like the default rounding of the FPU) */
+double rint(double x) {
+    if (!(x > -4.5e15 && x < 4.5e15))
+        return x;
+    double r = floor(x), d = x - r;
+    if (d > 0.5 || (d == 0.5 && fmod(r, 2.0) != 0))
+        r += 1;
+    return r;
+}
+double nearbyint(double x) { return rint(x); }
+float rintf(float x) { return (float)rint(x); }
+long lrint(double x) { return (long)rint(x); }
+float truncf(float x) { return (float)trunc(x); }
 float floorf(float x) { return (float)floor(x); }
 float ceilf(float x) { return (float)ceil(x); }
 float roundf(float x) { return (float)round(x); }

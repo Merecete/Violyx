@@ -759,6 +759,12 @@ int prog_open(const char *name, const char *arg) {
 int prog_install(const char *p) {
     return (int)svc(4, (long)p, 0);
 }
+int prog_icons(icon_ent *o, int max) {
+    return (int)svc(24, (long)o, max);
+}
+int prog_icon_set(const char *key, const u8 *px) {
+    return (int)svc(25, (long)key, (long)px);
+}
 int prog_install_basic(const char *p, const u8 *icon) {
     return (int)svc(23, (long)p, (long)icon);
 }

@@ -682,11 +682,13 @@ static bool expand_macro(Token **rest, Token *tok) {
   return true;
 }
 
+static HashMap cache;
+static HashMap include_guards;
+
 char *search_include_paths(char *filename) {
   if (filename[0] == '/')
     return filename;
 
-  static HashMap cache;
   char *cached = hashmap_get(&cache, filename);
   if (cached)
     return cached;
@@ -800,7 +802,6 @@ static Token *include_file(Token *tok, char *path, Token *filename_tok) {
   // If we read the same file before, and if the file was guarded
   // by the usual #ifndef ... #endif pattern, we may be able to
   // skip the file without opening it.
-  static HashMap include_guards;
   char *guard_name = hashmap_get(&include_guards, path);
   if (guard_name && hashmap_get(&macros, guard_name))
     return tok;
@@ -813,7 +814,15 @@ static Token *include_file(Token *tok, char *path, Token *filename_tok) {
   if (guard_name)
     hashmap_put(&include_guards, path, guard_name);
 
-  return append(tok2, tok);
+  // Violyx: the tokens of the file are new, so they are linked in place instead of copied
+  // (a big header would otherwise take twice the memory)
+  if (tok2->kind == TK_EOF)
+    return tok;
+  Token *last = tok2;
+  while (last->next->kind != TK_EOF)
+    last = last->next;
+  last->next = tok;
+  return tok2;
 }
 
 // Read #line arguments
@@ -1059,6 +1068,15 @@ static char *format_date(struct tm *tm) {
 // __TIME__ is expanded to the current time, e.g. "13:34:03".
 static char *format_time(struct tm *tm) {
   return format("\"%02d:%02d:%02d\"", tm->tm_hour, tm->tm_min, tm->tm_sec);
+}
+
+// Violyx: a fresh start for the next C file of the same program (cc a.c b.c)
+void reset_macros(void) {
+  macros = (HashMap){};
+  pragma_once = (HashMap){};
+  cache = (HashMap){}; // the folders of the next file can find other headers
+  include_guards = (HashMap){};
+  cond_incl = NULL;
 }
 
 void init_macros(void) {

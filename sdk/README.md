@@ -15,6 +15,13 @@ make APP=examples/snake NAME=snake TITLE=Snake VPKFLAGS='--cols 60 --rows 19 --i
 The package ends up in `build/snake.vpk`. Copy it to a stick, open `/drives/usb1` in Files and
 press Enter on it. The program then appears in the Programs overview (F2). Delete it there with Del.
 
+From 0.5.1 on a source can name its settings itself, for `cc` in Violyx and for `make` alike:
+`#pragma vpk title "Snake"`, `size 60x19`, `version "1.1"`, `author "You"`, `icon "snake.png"`
+(next to the source), `text "line1|line2|line3"` (the text icon), `saver`, and
+`source "lib/x.c" ...` for more C files of the program. Then `make APP=/path/to/snake` is enough;
+options given to make still win. Headers of libraries by others can sit in `lib/` next to the
+source, both compilers look there.
+
 The icon in the Programs overview: `--icon` gives it in text, three lines of six characters. From
 Violyx 0.3.5 on, `--icon-png icon.png` adds a picture of 24x24 pixels; transparent pixels let the
 tile show through, all others take the nearest screen colour. Older versions of Violyx show the
@@ -126,4 +133,4 @@ Ready-made screen savers, with their source code, are in the
 
 ## Program menu
 
-`vx_menu("Info|Music on/off")` adds a menu after **Help** in the menu bar, named after your window title. Choosing item n sends the key `VK_MENU + n` to your program. An item that starts with `*`, such as `*Info`, is handled by Violyx: `*Info` shows an Info window with the window title, the system version and the copyright. Call it again to change the items.
+`vx_menu("Info|Music on/off")` adds a menu after **Help** in the menu bar, named after your window title. Choosing item n sends the key `VK_MENU + n` to your program. An item that starts with `*`, such as `*Info`, is handled by Violyx: `*Info` shows an Info window with the window title, the system version and the copyright. Call it again to change the items. Submenus: an item with `>` in front belongs to a submenu of the item above it, which shows `->` and opens it with Enter or Right: `vx_menu("Game|>New|>Pause|Sound on/off|*Info")`. `n` counts only the items that can be chosen (here New 0, Pause 1, Sound 2), so a menu without submenus numbers as always. Long menus scroll with the arrow keys.

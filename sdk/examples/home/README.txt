@@ -23,3 +23,8 @@ worm.png. 24 by 24 pixels fit exactly, other sizes are scaled
 down, transparent parts stay transparent. In BASIC, ICON
 "picture.png" at the start of the program works too. Without a
 picture a BASIC program gets the icon of BASIC.
+
+Paint draws icons: New icon (I) makes an area of 24 by 24 pixels,
+S saves it, for example as game.png next to game.bas. In the menu
+of Paint you can also change the icon of any program in the
+overview.

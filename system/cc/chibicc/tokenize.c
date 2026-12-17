@@ -5,6 +5,13 @@ static File *current_file;
 
 // A list of all input files.
 static File **input_files;
+static int file_no;
+
+// Violyx: the next C file of a program starts its own list of files
+void reset_files(void) {
+  input_files = NULL;
+  file_no = 0;
+}
 
 // True if the current position is at the beginning of a line
 static bool at_bol;
@@ -188,6 +195,13 @@ static bool is_keyword(Token *tok) {
   }
 
   return hashmap_get2(&map, tok->loc, tok->len);
+}
+
+// Violyx: makes the table of keywords before the first C file, so that it outlives the memory
+// given back after each file
+void init_keywords(void) {
+  Token t = {.kind = TK_IDENT, .loc = "int", .len = 3};
+  is_keyword(&t);
 }
 
 static int read_escaped_char(char **new_pos, char *p) {
@@ -810,7 +824,6 @@ Token *tokenize_file(char *path) {
   convert_universal_chars(p);
 
   // Save the filename for assembler .file directive.
-  static int file_no;
   File *file = new_file(path, file_no + 1, p);
 
   // Save the filename for assembler .file directive.

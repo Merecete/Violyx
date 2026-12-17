@@ -14,6 +14,22 @@
 #include <strings.h>
 #include <time.h>
 char *cc_embedded(char *path); /* files built into the compiler (headers), 0 if not */
+/* The memory of the compiler comes from blocks of the driver, given back after each C file
+ * (chibicc itself never frees anything): cc_* in ../driver.c */
+void *cc_malloc(size_t n);
+void *cc_calloc(size_t n, size_t s);
+void *cc_realloc(void *p, size_t n);
+void cc_free(void *p);
+char *cc_strdup(const char *s);
+char *cc_strndup(const char *s, size_t n);
+#ifndef CC_DRIVER
+#define malloc cc_malloc
+#define calloc cc_calloc
+#define realloc cc_realloc
+#define free cc_free
+#define strdup cc_strdup
+#define strndup cc_strndup
+#endif
 #else
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -132,6 +148,9 @@ Token *tokenize_file(char *filename);
 
 char *search_include_paths(char *filename);
 void init_macros(void);
+void reset_macros(void);
+void init_keywords(void);
+void reset_files(void);
 void define_macro(char *name, char *buf);
 void undef_macro(char *name);
 Token *preprocess(Token *tok);
@@ -311,6 +330,8 @@ struct Node {
 Node *new_cast(Node *expr, Type *ty);
 int64_t const_expr(Token **rest, Token *tok);
 Obj *parse(Token *tok);
+void reset_scope(void);
+void init_typenames(void);
 
 //
 // type.c

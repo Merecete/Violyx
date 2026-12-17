@@ -482,6 +482,221 @@ static const struct {
 static prog_info ipr[MAXIP];
 /* The overview draws itself from these, also below a dialog opened from it */
 static int lp_s, lp_top, lp_ni;
+/* ---------- icons of the user: drawn in Paint, in place of a program's own ---------- */
+#define ICDIR "/system/icons"
+#define MAXOV (NP + MAXIP)
+static struct {
+    char key[32];
+    u8 px[576];
+} ov[MAXOV];
+static int nov, ov_loaded, ov_gen;
+static void key_builtin(int i, char *k) { /* "b-" and the English name: "b-laser-defence" */
+    int n = 2;
+    k[0] = 'b';
+    k[1] = '-';
+    for (const char *q = progs[i].en; *q && n < 31; q++)
+        k[n++] = *q >= 'A' && *q <= 'Z' ? *q + 32 : *q == ' ' ? '-' : *q;
+    k[n] = 0;
+}
+static int key_ok(const char *k) {
+    int n = 0;
+    for (; k[n]; n++)
+        if (n >= 31 || !((k[n] >= 'a' && k[n] <= 'z') || (k[n] >= '0' && k[n] <= '9') || k[n] == '-' ||
+                         k[n] == '_'))
+            return 0;
+    return n > 2 && (k[0] == 'b' || k[0] == 'p') && k[1] == '-';
+}
+static int ov_write(const char *key, const u8 *px);
+static int icon_unpng(const u8 *d, u32 n, u8 *px);
+static void ov_load(void) {
+    if (ov_loaded)
+        return;
+    ov_loaded = 1;
+    nov = 0;
+    fs_item *it;
+    int n = fs_ok() ? fs_load(ICDIR, &it) : -1;
+    if (n < 0)
+        return;
+    static u8 b[4096];
+    for (int i = 0; i < n && nov < MAXOV; i++) {
+        int l = strlen(it[i].name), old = l > 4 && !strcmp(it[i].name + l - 4, ".icn");
+        if (it[i].dir || l < 5 || l > 35 || (!old && strcmp(it[i].name + l - 4, ".png")))
+            continue;
+        char k[32];
+        memcpy(k, it[i].name, l - 4);
+        k[l - 4] = 0;
+        char a[VFS_PATH];
+        ksnprintf(a, VFS_PATH, ICDIR "/%s", it[i].name);
+        if (!key_ok(k))
+            continue;
+        if (old) { /* the raw colours of the first 0.5.1 builds: from now on a PNG */
+            if (fsx_read(a, ov[nov].px, 576) != 576 || ov_write(k, ov[nov].px))
+                continue;
+            fsx_remove(a);
+        } else {
+            int64_t m = fsx_read(a, b, sizeof b);
+            if (m <= 0 || icon_unpng(b, (u32)m, ov[nov].px))
+                continue;
+        }
+        int dup = 0; /* x.icn and x.png both there: one entry */
+        for (int j = 0; j < nov; j++)
+            dup |= !strcmp(ov[j].key, k);
+        if (dup)
+            continue;
+        strlcpy_(ov[nov].key, k, 32);
+        nov++;
+    }
+    kfree(it);
+}
+/* The icons are kept as PNG files of 24x24 pixels (palette, colour 0 transparent), so any picture
+ * program can open them; the chunk "vxIc" holds the 576 colour numbers, which is what Violyx reads
+ * back (Paint writes it too). */
+static u32 png_crc(u32 c, const u8 *b, u32 n) {
+    c = ~c;
+    for (u32 i = 0; i < n; i++) {
+        c ^= b[i];
+        for (int k = 0; k < 8; k++)
+            c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
+    return ~c;
+}
+static u8 *png_be(u8 *o, u32 v) {
+    o[0] = (u8)(v >> 24), o[1] = (u8)(v >> 16), o[2] = (u8)(v >> 8), o[3] = (u8)v;
+    return o + 4;
+}
+static u8 *png_chunk(u8 *o, const char *t, const u8 *d, u32 n) {
+    o = png_be(o, n);
+    memcpy(o, t, 4);
+    if (n)
+        memcpy(o + 4, d, n);
+    return png_be(o + 4 + n, png_crc(0, o, n + 4));
+}
+static u32 icon_png(const u8 *px, u8 *o) { /* o: 2400 bytes are enough */
+    static const u8 vx[16][3] = { /* colours 0-15 as in the default scheme (as Paint) */
+        {0x08, 0x06, 0x0F}, {0x1C, 0x12, 0x30}, {0x16, 0x0F, 0x28}, {0x2A, 0x1C, 0x4A},
+        {0x4A, 0x2C, 0x8A}, {0x6B, 0x5B, 0x95}, {0x9A, 0x7A, 0xE0}, {0xB8, 0xA2, 0xF0},
+        {0x04, 0x03, 0x08}, {0xA9, 0x70, 0xFF}, {0xE0, 0x40, 0xFF}, {0xDC, 0xCC, 0xFF},
+        {0xFF, 0x5C, 0xC8}, {0x08, 0x06, 0x0F}, {0xC9, 0xA0, 0xFF}, {0xF4, 0xEC, 0xFF}};
+    static const u8 L[6] = {0, 95, 135, 175, 215, 255};
+    u8 *p = o, h[13], pl[768], raw[24 * 25];
+    memcpy(p, "\x89PNG\r\n\x1A\n", 8);
+    p += 8;
+    png_be(h, 24);
+    png_be(h + 4, 24);
+    h[8] = 8, h[9] = 3, h[10] = h[11] = h[12] = 0;
+    p = png_chunk(p, "IHDR", h, 13);
+    for (int i = 0; i < 256; i++) {
+        u8 *c = pl + i * 3;
+        if (i < 16)
+            memcpy(c, vx[i], 3);
+        else if (i < 232)
+            c[0] = L[(i - 16) / 36], c[1] = L[(i - 16) / 6 % 6], c[2] = L[(i - 16) % 6];
+        else
+            c[0] = c[1] = c[2] = (u8)(8 + 10 * (i - 232));
+    }
+    p = png_chunk(p, "PLTE", pl, 768);
+    static const u8 t0[1] = {0};
+    p = png_chunk(p, "tRNS", t0, 1);
+    p = png_chunk(p, "vxIc", px, 576);
+    for (int y = 0; y < 24; y++) {
+        raw[y * 25] = 0;
+        memcpy(raw + y * 25 + 1, px + y * 24, 24);
+    }
+    u8 z[2 + 5 + sizeof raw + 4], *q = z; /* zlib: one stored block */
+    u32 a = 1, b = 0, n = sizeof raw;
+    for (u32 i = 0; i < n; i++)
+        a = (a + raw[i]) % 65521, b = (b + a) % 65521;
+    *q++ = 0x78, *q++ = 0x01, *q++ = 1;
+    *q++ = (u8)n, *q++ = (u8)(n >> 8), *q++ = (u8)~n, *q++ = (u8)(~n >> 8);
+    memcpy(q, raw, n);
+    q = png_be(q + n, (b << 16) | a);
+    p = png_chunk(p, "IDAT", z, (u32)(q - z));
+    p = png_chunk(p, "IEND", 0, 0);
+    return (u32)(p - o);
+}
+/* the 576 colour numbers of an icon PNG made by Violyx (its chunk vxIc); 0 = found */
+static int icon_unpng(const u8 *d, u32 n, u8 *px) {
+    if (n < 8 || memcmp(d, "\x89PNG", 4))
+        return 1;
+    for (u32 i = 8; i + 12 <= n;) {
+        u32 l = (u32)d[i] << 24 | (u32)d[i + 1] << 16 | (u32)d[i + 2] << 8 | d[i + 3];
+        if (l > n || i + 12 + l > n)
+            return 1;
+        if (!memcmp(d + i + 4, "vxIc", 4) && l == 576) {
+            memcpy(px, d + i + 8, 576);
+            return 0;
+        }
+        i += 12 + l;
+    }
+    return 1;
+}
+static int ov_write(const char *key, const u8 *px) {
+    static u8 b[2400];
+    char a[VFS_PATH];
+    ksnprintf(a, VFS_PATH, ICDIR "/%s.png", key);
+    fsx_mkdir(ICDIR, fs_now());
+    return fsx_write(a, b, icon_png(px, b), fs_now());
+}
+static const u8 *ov_get(const char *key) {
+    ov_load();
+    for (int i = 0; i < nov; i++)
+        if (!strcmp(ov[i].key, key))
+            return ov[i].px;
+    return 0;
+}
+int icons_list(icon_ent *o, int max) {
+    static prog_info pi[MAXIP];
+    int c = 0, ni = prog_scan(pi, MAXIP, 0);
+    for (int i = 0; i < NP + ni && c < max; i++) {
+        icon_ent *e = &o[c];
+        memset(e, 0, sizeof *e);
+        if (i < NP) {
+            int dup = 0; /* the same program twice in the table (test entries) */
+            for (int j = 0; j < i; j++)
+                dup |= progs[j].fn == progs[i].fn;
+            if (dup)
+                continue;
+            key_builtin(i, e->key);
+            strlcpy_(e->title, TR(progs[i].n, progs[i].en), 24);
+            if (progs[i].px) {
+                e->has = 1;
+                memcpy(e->orig, progs[i].px, 576);
+            }
+        } else {
+            prog_info *q = &pi[i - NP];
+            ksnprintf(e->key, 32, "p-%s", q->name);
+            strlcpy_(e->title, q->title, 24);
+            if (q->haspx) {
+                e->has = 1;
+                memcpy(e->orig, q->px, 576);
+            }
+        }
+        const u8 *u = ov_get(e->key);
+        e->over = u != 0;
+        memcpy(e->px, u ? u : e->orig, 576);
+        c++;
+    }
+    return c;
+}
+int icons_set(const char *key, const u8 *px) {
+    if (!key_ok(key) || !fs_ok())
+        return VE_INVAL;
+    char a[VFS_PATH];
+    ksnprintf(a, VFS_PATH, ICDIR "/%s.png", key);
+    int r;
+    if (px)
+        r = ov_write(key, px);
+    else {
+        r = fsx_remove(a);
+        if (r == VE_NOENT)
+            r = 0;
+    }
+    ksnprintf(a, VFS_PATH, ICDIR "/%s.icn", key); /* one of the first builds */
+    fsx_remove(a);
+    ov_loaded = 0; /* read again, and the overview draws its tiles anew */
+    ov_gen++;
+    return r;
+}
 static void lp_draw(void) {
     int s = lp_s, top = lp_top, all = NP + lp_ni;
     int x, y, rows = (all + PC - 1) / PC;
@@ -492,10 +707,20 @@ static void lp_draw(void) {
         fill(tx, ty, 15, 6, ' ', AT(bg, C_LAV));
         int inst = i >= NP;
         const u8 *px = inst ? (ipr[i - NP].haspx ? ipr[i - NP].px : 0) : progs[i].px;
+        { /* a picture of the user in its place */
+            char k[32];
+            if (inst)
+                ksnprintf(k, 32, "p-%s", ipr[i - NP].name);
+            else
+                key_builtin(i, k);
+            const u8 *u = ov_get(k);
+            if (u)
+                px = u;
+        }
         if (px) { /* a picture: transparent where 0, so the tile shows through */
             static u8 tile[PC * PV][2][576];
             static int key[PC * PV], bank[PC * PV];
-            int t = i - top * PC, k = i * 2 + sel + 1;
+            int t = i - top * PC, k = (i * 2 + sel + 1) + ov_gen * 4096; /* a new picture: new cells */
             if (key[t] != k) { /* other content, other id: the screen draws the cells anew */
                 key[t] = k;
                 bank[t] ^= 1;

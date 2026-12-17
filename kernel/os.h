@@ -297,6 +297,15 @@ typedef struct {
     u8 haspx;     /* a picture icon: 24x24 pixels, 0 transparent */
     u8 px[576];
 } prog_info;
+/* Icons of the Programs overview, for Paint: key "b-..." a built-in program, "p-NAME" an
+ * installed one; px what it shows now, orig its own (has: it has a picture), over: a picture of
+ * the user replaces it (kept in /system/icons/KEY.icn) */
+typedef struct {
+    char key[32], title[24];
+    u8 has, over, orig[576], px[576];
+} icon_ent;
+int icons_list(icon_ent *o, int max);
+int icons_set(const char *key, const u8 *px); /* px 0: back to its own */
 void proc_syscall(regs *);
 void proc_fault(regs *);
 void proc_tick(regs *);
@@ -379,6 +388,7 @@ void examples_lang(int from); /* the language changed: unchanged examples follow
 int fsx_rename(const char *, const char *);
 int fsx_list(const char *, int (*)(const vfs_ent *, void *), void *);
 int fsx_protected(const char *);
+int fsx_foreign_sys(const char *);
 int fsx_rmtree(const char *);
 int fsx_copy(const char *, const char *);
 int fsx_quiet(const char *);
@@ -442,7 +452,8 @@ typedef struct win {
     char aname[20];  /* program name for its menu and Info window */
     int fixed;       /* program window: keeps the violet colours whatever the colour scheme */
     int full;        /* covers the whole screen without a frame while it is in front */
-    char amenu[320]; /* menu of the program, items separated by |, chosen items arrive as K_MENU + n
+    char amenu[640]; /* menu of the program, items separated by |, ">" in front: in the submenu of the
+                      * entry above; chosen items arrive as K_MENU + n (n counts what can be chosen)
                       */
     int ownkeys;     /* Ctrl+Arrows go to the program (an editor selects with them) instead
                         of moving and resizing the window */
@@ -492,6 +503,8 @@ extern int cfg_saver, cfg_swait;
 extern const int saver_min[SWAITS];
 const char *saver_name(int);
 void saver_run(int kind);
+void saver_run_file(const char *path);
+extern char saver_try[];
 const u8 *clock_picture(int pw, int ph);
 key_t key_wait(void);
 int ui_wait(key_t *);

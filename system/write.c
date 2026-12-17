@@ -1227,11 +1227,13 @@ static void ed_open(const char *f) {
     e->nums = e->lang == L_C || e->lang == L_HASH || e->lang == L_BAS;
     win_t *mw = win_open(TR("Unbenannt", "Untitled"), 4, 2, 72, 20, &ed_app, e);
     win_menu(mw, TR("Schreiben", "Write"),
-             TR("Öffnen (Strg+O)|Speichern (Strg+S)|Speichern unter|Suchen (Strg+F)|Ersetzen (Strg+R)|"
-                "Gehe zu Zeile (Strg+L)|Zeilennummern an/aus|Starten (F8)|Neues C-Programm|"
-                "Neues BASIC-Programm|BASIC-Befehle|Als Programm installieren|*Info",
-                "Open (Ctrl+O)|Save (Ctrl+S)|Save as|Find (Ctrl+F)|Replace (Ctrl+R)|Go to line (Ctrl+L)|"
-                "Line numbers on/off|Start (F8)|New C program|New BASIC program|BASIC commands|Install as program|*Info"));
+             /* in submenus; what can be chosen keeps its number: Open 0 ... Install 11, Info 12 */
+             TR("Datei|>Öffnen (Strg+O)|>Speichern (Strg+S)|>Speichern unter|Bearbeiten|>Suchen (Strg+F)|"
+                ">Ersetzen (Strg+R)|>Gehe zu Zeile (Strg+L)|>Zeilennummern an/aus|Programmieren|>Starten (F8)|"
+                ">Neues C-Programm|>Neues BASIC-Programm|>BASIC-Befehle|>Als Programm installieren|*Info",
+                "File|>Open (Ctrl+O)|>Save (Ctrl+S)|>Save as|Edit|>Find (Ctrl+F)|>Replace (Ctrl+R)|"
+                ">Go to line (Ctrl+L)|>Line numbers on/off|Programming|>Start (F8)|>New C program|"
+                ">New BASIC program|>BASIC commands|>Install as program|*Info"));
     if (!mw) {
         kfree(b);
         kfree(e);

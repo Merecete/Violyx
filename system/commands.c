@@ -105,7 +105,8 @@ static const struct {
     {"view bild", "DATEI", "FILE", "Öffnet ein Bild im Bildbetrachter.",
      "Opens a picture in the image viewer."},
     {"cc", "DATEI.c [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c [-o X.vpk] [-s 60x18] [-t Title]",
-     "Übersetzt ein C-Programm zu einem Paket.", "Compiles a C program into a package."},
+     "Übersetzt ein C-Programm zu einem Paket. Ohne Optionen nimmt cc Titel, Größe und Icon aus den #pragma vpk-Zeilen der Quelle (cc ohne Datei: alles).",
+     "Compiles a C program into a package. Without options cc takes title, size and icon from the #pragma vpk lines of the source (cc without a file: everything)."},
     {"basic", "DATEI.bas", "FILE.bas", "Startet ein BASIC-Programm (ohne Datei: alle Befehle). Beispiele: /home/Examples.",
      "Starts a BASIC program (without a file: all commands). Examples: /home/Examples."},
     {"df", "", "", "Zeigt den freien Platz der Systemplatte.",
@@ -560,7 +561,7 @@ static void sh_exec(sh_t *s) {
     } else if (!strcmp(c, "cc")) {
         /* the files become whole paths from here, the rest goes to the compiler as it is */
         static char cl[VFS_PATH];
-        int n = 0, err = 0, path_next = 1, first = 1;
+        int n = 0, err = 0, raw_next = 0;
         cl[0] = 0;
         const char *w = a;
         while (*w && !err) {
@@ -578,15 +579,15 @@ static void sh_exec(sh_t *s) {
                 w++;
             wd[k] = 0;
             const char *out = wd;
-            if (wd[0] != '-' && (path_next || first)) {
+            /* every C file and the values of -o, -i, -I are files; -t, -s, -v, -a, -D, -E have text */
+            if (wd[0] != '-' && !raw_next) {
                 if (sh_path(s, wd, p)) {
                     err = 1;
                     break;
                 }
                 out = p;
-                first = 0;
             }
-            path_next = !strcmp(wd, "-o") || !strcmp(wd, "-I");
+            raw_next = wd[0] == '-' && !raw_next && wd[1] && strchr("tsvaDE", wd[1]) && !wd[2];
             int has_sp = strchr(out, ' ') != 0;
             int m = ksnprintf(cl + n, sizeof cl - (size_t)n, has_sp ? "%s\"%s\"" : "%s%s",
                               n ? " " : "", out);

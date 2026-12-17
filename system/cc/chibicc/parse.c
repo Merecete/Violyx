@@ -69,7 +69,16 @@ struct Initializer {
   // Only one member can be initialized for a union.
   // `mem` is used to clarify which member is initialized.
   Member *mem;
+
+  // Violyx: a plain number in the initializer of a global variable, kept without a Node
+  // (big tables of numbers would otherwise need hundreds of megabytes)
+  bool is_num;
+  int64_t num;
+  double fnum;
 };
+
+static int gvar_init; // inside the initializer of a global variable
+static bool is_unsigned_lit(Token *t) { return t->ty && t->ty->is_unsigned; }
 
 // For local variable initializer.
 typedef struct InitDesg InitDesg;
@@ -402,6 +411,21 @@ static Type *declspec(Token **rest, Token *tok, VarAttr *attr) {
   bool is_atomic = false;
 
   while (is_typename(tok)) {
+    // Violyx: GCC attributes before a declaration, as in
+    // __attribute__((noinline, noreturn)) static void f(void): skipped
+    if (equal(tok, "__attribute__")) {
+      tok = skip(tok->next, "(");
+      for (int depth = 1; depth > 0; tok = tok->next) {
+        if (tok->kind == TK_EOF)
+          error_tok(tok, "unterminated __attribute__");
+        if (equal(tok, "("))
+          depth++;
+        else if (equal(tok, ")"))
+          depth--;
+      }
+      continue;
+    }
+
     // Handle storage class specifiers.
     if (equal(tok, "typedef") || equal(tok, "static") || equal(tok, "extern") ||
         equal(tok, "inline") || equal(tok, "_Thread_local") || equal(tok, "__thread")) {
@@ -1274,6 +1298,28 @@ static void initializer2(Token **rest, Token *tok, Initializer *init) {
     return;
   }
 
+  if (gvar_init && is_numeric(init->ty)) {
+    Token *t = tok;
+    bool neg = equal(t, "-");
+    if (neg || equal(t, "+"))
+      t = t->next;
+    if (t->kind == TK_NUM && (equal(t->next, ",") || equal(t->next, "}"))) {
+      bool fl_lit = is_flonum(t->ty), fl_dst = is_flonum(init->ty);
+      if (fl_lit == fl_dst || (!fl_lit && fl_dst)) {
+        init->is_num = true;
+        if (fl_lit)
+          init->fnum = neg ? -(double)t->fval : (double)t->fval;
+        else {
+          init->num = neg ? -t->val : t->val;
+          init->fnum = is_unsigned_lit(t) ? (double)(uint64_t)init->num : (double)init->num;
+          if (neg && is_unsigned_lit(t))
+            init->fnum = -(double)(uint64_t)t->val;
+        }
+        *rest = t->next;
+        return;
+      }
+    }
+  }
   init->expr = assign(rest, tok);
 }
 
@@ -1450,6 +1496,18 @@ write_gvar_data(Relocation *cur, Initializer *init, Type *ty, char *buf, int off
                            init->mem->ty, buf, offset);
   }
 
+  if (init->is_num) {
+    if (ty->kind == TY_FLOAT)
+      *(float *)(buf + offset) = (float)init->fnum;
+    else if (ty->kind == TY_DOUBLE)
+      *(double *)(buf + offset) = init->fnum;
+    else if (ty->kind == TY_LDOUBLE)
+      *(long double *)(buf + offset) = init->fnum;
+    else
+      write_buf(buf + offset, init->num, ty->size);
+    return cur;
+  }
+
   if (!init->expr)
     return cur;
 
@@ -1484,7 +1542,9 @@ write_gvar_data(Relocation *cur, Initializer *init, Type *ty, char *buf, int off
 // objects to a flat byte array. It is a compile error if an
 // initializer list contains a non-constant expression.
 static void gvar_initializer(Token **rest, Token *tok, Obj *var) {
+  gvar_init++;
   Initializer *init = initializer(rest, tok, var->ty, &var->ty);
+  gvar_init--;
 
   Relocation head = {};
   char *buf = calloc(1, var->ty->size);
@@ -1503,7 +1563,7 @@ static bool is_typename(Token *tok) {
       "typedef", "enum", "static", "extern", "_Alignas", "signed", "unsigned",
       "const", "volatile", "auto", "register", "restrict", "__restrict",
       "__restrict__", "_Noreturn", "float", "double", "typeof", "inline",
-      "_Thread_local", "__thread", "_Atomic",
+      "_Thread_local", "__thread", "_Atomic", "__attribute__",
     };
 
     for (int i = 0; i < sizeof(kw) / sizeof(*kw); i++)
@@ -1511,6 +1571,12 @@ static bool is_typename(Token *tok) {
   }
 
   return hashmap_get2(&map, tok->loc, tok->len) || find_typedef(tok);
+}
+
+// Violyx: the same for the table of type names (see init_keywords)
+void init_typenames(void) {
+  Token t = {.kind = TK_KEYWORD, .loc = "int", .len = 3};
+  is_typename(&t);
 }
 
 // asm-stmt = "asm" ("volatile" | "inline")* "(" string-literal ")"
@@ -2620,7 +2686,20 @@ static Token *attribute_list(Token *tok, Type *ty) {
         continue;
       }
 
-      error_tok(tok, "unknown attribute");
+      // Violyx: other attributes (unused, noinline ...) are skipped with their arguments
+      tok = tok->next;
+      if (equal(tok, "(")) {
+        int depth = 0;
+        do {
+          if (tok->kind == TK_EOF)
+            error_tok(tok, "unterminated attribute");
+          if (equal(tok, "("))
+            depth++;
+          else if (equal(tok, ")"))
+            depth--;
+          tok = tok->next;
+        } while (depth > 0);
+      }
     }
 
     tok = skip(tok, ")");
@@ -3332,6 +3411,21 @@ static void declare_builtin_functions(void) {
   ty->params = copy_type(ty_int);
   builtin_alloca = new_gvar("alloca", ty);
   builtin_alloca->is_definition = false;
+
+  // Violyx: GCC's __builtin_setjmp/__builtin_longjmp as functions of the C library
+  // (system/cc/lib/crt_violyx.s), the buffer is void *[5]
+  Type *sj = func_type(ty_int);
+  sj->params = copy_type(pointer_to(ty_void));
+  new_gvar("__builtin_setjmp", sj)->is_definition = false;
+  Type *lj = func_type(ty_void);
+  lj->params = copy_type(pointer_to(ty_void));
+  lj->params->next = copy_type(ty_int);
+  new_gvar("__builtin_longjmp", lj)->is_definition = false;
+}
+
+// Violyx: the names of one C file are not seen in the next one
+void reset_scope(void) {
+  scope = calloc(1, sizeof(Scope));
 }
 
 // program = (typedef | function-definition | global-variable)*

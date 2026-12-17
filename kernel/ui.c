@@ -875,42 +875,52 @@ static int mkey(int i) {
     char c = mname(i)[0];
     return c >= 'A' && c <= 'Z' ? c + 32 : c;
 }
-/* Builds menu items from the program's "a|b|c" string */
-static const mi *prog_items(void) {
-    static mi it[13];
+/* The program menu from its "a|b|c" string. An entry with ">" in front belongs to a submenu: the
+ * entry above it opens that submenu (shown with "->"). "*" in front: handled here ("*Info").
+ * Choosing an entry sends K_MENU + n, n counting only the entries that can be chosen, in order:
+ * programs without submenus number their entries as always. */
+#define PMAX 128
+static struct {
+    const char *t;
+    u8 sub, sys; /* in a submenu; "*" */
+    int leaf;    /* the n of K_MENU + n, -1 for an entry that opens a submenu */
+} pe[PMAX];
+static int prog_parse(void) {
     static char buf[sizeof((win_t *)0)->amenu];
-    strlcpy_(buf, win_top()->amenu, sizeof buf);
-    int n = 0;
+    win_t *w = win_top();
+    strlcpy_(buf, w ? w->amenu : "", sizeof buf);
+    int n = 0, leaf = 0;
     char *p = buf;
-    while (*p && n < 12) {
-        if (*p == '*')
+    while (*p && n < PMAX) {
+        pe[n].sub = *p == '>';
+        if (pe[n].sub)
             p++;
-        it[n].de = it[n].en = p;
-        it[n].fn = 0;
-        it[n].hkde = it[n].hken = 0;
+        pe[n].sys = *p == '*';
+        if (pe[n].sys)
+            p++;
+        pe[n].t = p;
         n++;
         while (*p && *p != '|')
             p++;
         if (*p)
             *p++ = 0;
     }
-    memset(&it[n], 0, sizeof it[n]);
-    return it;
+    for (int i = 0; i < n; i++) /* followed by submenu entries: it opens them */
+        pe[i].leaf = !pe[i].sub && i + 1 < n && pe[i + 1].sub ? -1 : leaf++;
+    return n;
 }
 static void prog_pick(int i) {
     win_t *w = win_top();
-    const char *q = w ? w->amenu : "";
-    for (int k = 0; k < i && *q; q++)
-        if (*q == '|')
-            k++;
-    if (*q == '*') {
+    if (!w) /* the program has ended meanwhile */
+        return;
+    if (pe[i].sys) {
         about_prog(w, w->aname[0] ? w->aname : w->title);
         return;
     }
     if (w && w->app->key) {
         key_t k;
         memset(&k, 0, sizeof k);
-        k.key = (u16)(K_MENU + i);
+        k.key = (u16)(K_MENU + pe[i].leaf);
         w->app->key(w, k);
     }
 }
@@ -1053,43 +1063,182 @@ key_t key_wait(void) {
     }
     return k;
 }
+/* One list of a menu: a frame, the entries, keys on the right, "->" where a submenu opens; when
+ * the screen is too low it shows a part and scrolls with the choice (arrows in the frame) */
+static void mbox(int x, int y, int wd, const char **lab, const char **hk, const u8 *par, int n, int sel,
+                 int *top) {
+    int rows = H - 2 - y - 1; /* above the status bar */
+    if (rows > n)
+        rows = n;
+    if (rows < 1)
+        rows = 1;
+    if (sel < *top)
+        *top = sel;
+    if (sel >= *top + rows)
+        *top = sel - rows + 1;
+    if (*top > n - rows)
+        *top = n - rows;
+    if (*top < 0)
+        *top = 0;
+    fill(x, y, wd, rows + 2, ' ', A_DLG);
+    frame(x, y, wd, rows + 2, 0, A_DLG);
+    shadow(x, y, wd, rows + 2);
+    for (int r = 0; r < rows; r++) {
+        int i = *top + r;
+        u8 a = i == sel ? A_SEL : A_DLG;
+        fill(x + 1, y + 1 + r, wd - 2, 1, ' ', a);
+        text(x + 2, y + 1 + r, a, lab[i]);
+        if (par[i])
+            text(x + wd - 4, y + 1 + r, a, "->");
+        else if (hk[i])
+            text(x + wd - 2 - strlen(hk[i]), y + 1 + r, a, hk[i]);
+    }
+    if (*top > 0)
+        put(x + wd / 2, y, 0x1E, A_DLG);
+    if (*top + rows < n)
+        put(x + wd / 2, y + rows + 1, 0x1F, A_DLG);
+}
+static int mwidth(const char **lab, const char **hk, const u8 *par, int n) {
+    int wd = 0;
+    for (int i = 0; i < n; i++) {
+        int l = 0;
+        for (const char *p = lab[i]; *p; l++)
+            u8dec(&p);
+        if (par[i])
+            l += 4;
+        else if (hk[i])
+            l += strlen(hk[i]) + 2;
+        if (l > wd)
+            wd = l;
+    }
+    return wd + 4;
+}
+/* the next entry starting with letter c after s, or -1; *hits: how many there are */
+static int mletter(const char **lab, int n, int s, int c, int *hits) {
+    int first = -1, after = -1;
+    *hits = 0;
+    for (int i = 0; i < n; i++) {
+        char d = lab[i][0];
+        if (d >= 'A' && d <= 'Z')
+            d += 32;
+        if (d == (char)c) {
+            ++*hits;
+            if (first < 0)
+                first = i;
+            if (after < 0 && i > s)
+                after = i;
+        }
+    }
+    return after >= 0 ? after : first;
+}
 static void menu(int m) {
-    int s = 0;
+    int s = 0, top = 0, sub = 0, ss = 0, stop = 0;
+    static const char *lab[PMAX], *hk[PMAX], *slab[PMAX], *shk[PMAX];
+    static u8 par[PMAX], spar[PMAX];
+    static int idx[PMAX], sidx[PMAX]; /* list place -> entry */
     for (;;) {
         ui_render();
         bar(m);
         if (m >= NM)
             m = 0;
-        const mi *it = m == 3 ? prog_items() : m == 1 ? app_items() : menus[m].it;
-        int n = 0, wd = 0;
-        for (; it[n].de; n++) {
-            int l = 0;
-            for (const char *p = MT(it[n]); *p; l++)
-                u8dec(&p);
-            if (it[n].hkde)
-                l += strlen(MK(it[n])) + 2;
-            if (l > wd)
-                wd = l;
+        const mi *it = 0;
+        int n = 0, all = 0;
+        if (m == 3) { /* the program: entries of the top list, with submenus */
+            all = prog_parse();
+            for (int i = 0; i < all; i++)
+                if (!pe[i].sub) {
+                    lab[n] = pe[i].t;
+                    hk[n] = 0;
+                    par[n] = pe[i].leaf < 0;
+                    idx[n++] = i;
+                }
+        } else {
+            it = m == 1 ? app_items() : menus[m].it;
+            for (; it[n].de && n < PMAX; n++) {
+                lab[n] = MT(it[n]);
+                hk[n] = it[n].hkde ? MK(it[n]) : 0;
+                par[n] = 0;
+                idx[n] = n;
+            }
         }
-        wd += 4;
-        int x = mx(m) - 1, y = 1;
+        if (!n)
+            return;
+        if (s >= n)
+            s = n - 1;
+        int wd = mwidth(lab, hk, par, n), x = mx(m) - 1, y = 1;
         if (x + wd >= W - 2)
             x = W - wd - 2;
-        fill(x, y, wd, n + 2, ' ', A_DLG);
-        frame(x, y, wd, n + 2, 0, A_DLG);
-        shadow(x, y, wd, n + 2);
-        for (int i = 0; i < n; i++) {
-            u8 a = i == s ? A_SEL : A_DLG;
-            fill(x + 1, y + 1 + i, wd - 2, 1, ' ', a);
-            text(x + 2, y + 1 + i, a, MT(it[i]));
-            if (it[i].hkde)
-                text(x + wd - 2 - strlen(MK(it[i])), y + 1 + i, a, MK(it[i]));
-        }
+        mbox(x, y, wd, lab, hk, par, n, s, &top);
+        /* the submenu of the chosen entry, right of it (left when there is no room) */
+        int sn = 0;
+        if (sub && m == 3 && par[s]) {
+            for (int i = idx[s] + 1; i < all && pe[i].sub; i++) {
+                slab[sn] = pe[i].t;
+                shk[sn] = 0;
+                spar[sn] = 0;
+                sidx[sn++] = i;
+            }
+            if (ss >= sn)
+                ss = sn - 1;
+            int sw = mwidth(slab, shk, spar, sn), sx = x + wd - 1, sy = y + (s - top);
+            if (sx + sw > W - 1)
+                sx = x - sw + 1;
+            if (sx < 0)
+                sx = 0;
+            if (sy + sn + 2 > H - 1)
+                sy = H - 1 - (sn + 2);
+            if (sy < 1)
+                sy = 1;
+            mbox(sx, sy, sw, slab, shk, spar, sn, ss, &stop);
+        } else
+            sub = 0;
         cx = -1;
         present();
         key_t k;
         if (!ui_wait(&k))
             continue;
+        if (sub) { /* keys in the submenu */
+            switch (k.key) {
+                case K_ESC:
+                case K_LEFT:
+                    sub = 0;
+                    break;
+                case K_F10:
+                    return;
+                case K_UP:
+                    ss = (ss + sn - 1) % sn;
+                    break;
+                case K_DOWN:
+                    ss = (ss + 1) % sn;
+                    break;
+                case K_HOME:
+                    ss = 0;
+                    break;
+                case K_END:
+                    ss = sn - 1;
+                    break;
+                case K_PGUP:
+                    ss = ss > 8 ? ss - 8 : 0;
+                    break;
+                case K_PGDN:
+                    ss = ss + 8 < sn ? ss + 8 : sn - 1;
+                    break;
+                case K_ENTER:
+                    prog_pick(sidx[ss]);
+                    return;
+                default:
+                    if (k.key < 256) {
+                        int hits, f = mletter(slab, sn, ss, k.key, &hits);
+                        if (hits == 1) {
+                            prog_pick(sidx[f]);
+                            return;
+                        }
+                        if (hits > 1)
+                            ss = f;
+                    }
+            }
+            continue;
+        }
         switch (k.key) {
             case K_ESC:
             case K_F10:
@@ -1100,46 +1249,60 @@ static void menu(int m) {
             case K_DOWN:
                 s = (s + 1) % n;
                 break;
-            case K_LEFT:
-                m = (m + NM - 1) % NM;
+            case K_HOME:
                 s = 0;
                 break;
+            case K_END:
+                s = n - 1;
+                break;
+            case K_PGUP:
+                s = s > 8 ? s - 8 : 0;
+                break;
+            case K_PGDN:
+                s = s + 8 < n ? s + 8 : n - 1;
+                break;
+            case K_LEFT:
+                m = (m + NM - 1) % NM;
+                s = top = 0;
+                break;
             case K_RIGHT:
+                if (par[s]) { /* into the submenu */
+                    sub = 1;
+                    ss = stop = 0;
+                    break;
+                }
                 m = (m + 1) % NM;
-                s = 0;
+                s = top = 0;
                 break;
             case K_ENTER:
                 outb(0xE9, 'm');
+                if (par[s]) {
+                    sub = 1;
+                    ss = stop = 0;
+                    break;
+                }
                 if (m == 3)
-                    prog_pick(s);
+                    prog_pick(idx[s]);
                 else
                     menu_run(it, s);
                 return;
             default:
                 if (k.key < 256) {
-                    int hits = 0, first = -1, after = -1;
-                    for (int i = 0; i < n; i++) {
-                        char c = MT(it[i])[0];
-                        if (c >= 'A' && c <= 'Z')
-                            c += 32;
-                        if (c == (char)k.key) {
-                            hits++;
-                            if (first < 0)
-                                first = i;
-                            if (after < 0 && i > s)
-                                after = i;
-                        }
-                    }
-                    if (hits == 1) {
+                    int hits, f = mletter(lab, n, s, k.key, &hits);
+                    if (hits == 1 && !par[f]) {
                         outb(0xE9, 'h');
                         if (m == 3)
-                            prog_pick(first);
+                            prog_pick(idx[f]);
                         else
-                            menu_run(it, first);
+                            menu_run(it, f);
                         return;
                     }
-                    if (hits > 1)
-                        s = after >= 0 ? after : first;
+                    if (hits == 1) { /* the letter of a submenu: it opens */
+                        s = f;
+                        sub = 1;
+                        ss = stop = 0;
+                    } else if (hits > 1)
+                        s = f;
                 }
         }
     }
@@ -1911,6 +2074,15 @@ void ui_run(void) {
         key_t k;
         while (!key_poll(&k)) {
             ui_keys_free = 1; /* held keys belong to the window in front */
+            if (saver_try[0]) { /* a screen saver package is being tried (run, the compiler) */
+                static char t[VFS_PATH];
+                strlcpy_(t, saver_try, VFS_PATH);
+                saver_try[0] = 0;
+                ui_keys_free = 0;
+                saver_run_file(t);
+                input = ticks;
+                continue;
+            }
             /* screen saver after the chosen time without a key */
             if (cfg_saver && ticks - input >= (u64)saver_min[cfg_swait] * 6000) {
                 ui_keys_free = 0;

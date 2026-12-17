@@ -1,10 +1,12 @@
-/* Paint ("Malen"): draws pictures of 80x50 pixels, a program in ring 3. In the window every pixel
+/* Paint ("Malen"): draws pictures of 80x50 pixels and program icons of 24x24, a program in ring 3. In the window every pixel
  * has the same size: one cell wide and half a cell high (the half-block character), or a whole
  * multiple of that when the window is big enough. Colours: 0-15 Violyx, 16-231 colour cube,
  * 232-255 grey. Pictures are saved as PNG (640x400, each pixel 8x8), with the 80x50 colour
  * numbers in an extra chunk "vxPt", so Paint opens its own pictures exactly as they were. The
  * old format "VWP1" + 4000 colour bytes still opens. A PNG can be set as background in the image
- * viewer (H). */
+ * viewer (H). Icons: 24x24 pixels as the Programs overview shows them, colour 0 transparent;
+ * saved as a PNG of 24x24 (transparent where 0, as cc and BASIC take it) with the chunk "vxIc",
+ * given to a program in the overview, or a program's own icon changed (kernel: icons_set). */
 #ifdef HOST
 #include <stdint.h>
 #include <string.h>
@@ -13,9 +15,9 @@ typedef uint16_t u16;
 #else
 #include "os.h"
 #endif
-#define PW    80
-#define PH    50
-#define WSZ   (PW * PH)
+#define WSZ 4000 /* room for the biggest: a picture of 80x50 */
+#define IW  24   /* an icon: 24x24 */
+static int PW = 80, PH = 50, icon; /* what is being painted now: a picture, or an icon */
 /* Fills the connected area. Each pixel goes on the stack at most once. */
 static void pf_fill(u8 *c, int x, int y, u8 v) {
     static u16 st[WSZ];
@@ -95,31 +97,38 @@ static void rgb_of(int i, u8 *o) {
     else
         o[0] = o[1] = o[2] = (u8)(8 + 10 * (i - 232));
 }
-#define PS   8 /* one picture pixel = 8x8 pixels in the PNG */
-#define PNGW (PW * PS)
-#define PNGH (PH * PS)
+#define PS   8 /* one picture pixel = 8x8 pixels in the PNG; an icon pixel is one */
+#define PNGW (80 * PS)
+#define PNGH (50 * PS)
 /* Makes the PNG: 256 colours with a palette, the image data as "stored" deflate blocks (no
- * compression, so no zlib is needed), plus the chunk vxPt. Returns the length. */
+ * compression, so no zlib is needed), plus the chunk vxPt (a picture) or vxIc (an icon, whose
+ * colour 0 is transparent). Returns the length. */
 static long png_make(const u8 *c, u8 *o) {
     static const u8 sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     u8 *p = o, h[13], pl[768];
+    int ps = icon ? 1 : PS, w = PW * ps, hh = PH * ps;
     memcpy(p, sig, 8);
     p += 8;
-    be32(h, PNGW);
-    be32(h + 4, PNGH);
+    be32(h, (u32)w);
+    be32(h + 4, (u32)hh);
     h[8] = 8, h[9] = 3, h[10] = h[11] = h[12] = 0; /* 8 bit, palette */
     p = chunk(p, "IHDR", h, 13);
     for (int i = 0; i < 256; i++)
         rgb_of(i, pl + i * 3);
     p = chunk(p, "PLTE", pl, 768);
-    p = chunk(p, "vxPt", c, WSZ);
+    if (icon) {
+        static const u8 t0[1] = {0}; /* colour 0 fully transparent */
+        p = chunk(p, "tRNS", t0, 1);
+        p = chunk(p, "vxIc", c, IW * IW);
+    } else
+        p = chunk(p, "vxPt", c, WSZ);
     /* raw lines: a filter byte 0, then the colour numbers */
     static u8 raw[PNGH * (PNGW + 1)];
     long rn = 0;
-    for (int y = 0; y < PNGH; y++) {
+    for (int y = 0; y < hh; y++) {
         raw[rn++] = 0;
-        for (int x = 0; x < PNGW; x++)
-            raw[rn++] = c[(y / PS) * PW + x / PS];
+        for (int x = 0; x < w; x++)
+            raw[rn++] = c[(y / ps) * PW + x / ps];
     }
     /* zlib: header, stored blocks of at most 65535 bytes, Adler-32 */
     u8 *z = p + 8, *q = z; /* the IDAT data is written in place, its chunk header later */
@@ -143,8 +152,9 @@ static long png_make(const u8 *c, u8 *o) {
     p = chunk(p, "IEND", 0, 0);
     return p - o;
 }
-/* A PNG made by Paint: the colour numbers from its chunk vxPt. 0 = found */
-static int png_own(const u8 *d, long n, u8 *out) {
+/* A PNG made by Paint: the colour numbers from its chunk vxPt (picture) or vxIc (icon, *ic = 1).
+ * 0 = found */
+static int png_own(const u8 *d, long n, u8 *out, int *ic) {
     if (n < 8 || memcmp(d, "\x89PNG", 4))
         return 1;
     for (long i = 8; i + 12 <= n;) {
@@ -153,13 +163,27 @@ static int png_own(const u8 *d, long n, u8 *out) {
             return 1;
         if (!memcmp(d + i + 4, "vxPt", 4) && l == WSZ) {
             memcpy(out, d + i + 8, WSZ);
+            *ic = 0;
+            return 0;
+        }
+        if (!memcmp(d + i + 4, "vxIc", 4) && l == IW * IW) {
+            memcpy(out, d + i + 8, IW * IW);
+            *ic = 1;
             return 0;
         }
         i += 12 + (long)l;
     }
     return 1;
 }
-static int own_png; /* the last pimport found a picture of Paint */
+/* a small PNG (up to 64x64): it opens as an icon */
+static int png_small(const u8 *d, long n) {
+    if (n < 24 || memcmp(d, "\x89PNG", 4) || memcmp(d + 12, "IHDR", 4))
+        return 0;
+    u32 w = (u32)d[16] << 24 | (u32)d[17] << 16 | (u32)d[18] << 8 | d[19];
+    u32 h = (u32)d[20] << 24 | (u32)d[21] << 16 | (u32)d[22] << 8 | d[23];
+    return w && h && w <= 64 && h <= 64;
+}
+static int own_png, got_icon; /* the last pimport: a picture of Paint; an icon */
 /* Loads a PNG, JPEG, GIF or BMP picture: cut to the shape of the screen, scaled down to 80x50
  * and turned into the 256 colours. A start for painting over it. */
 static int pimport(const char *p, u8 *out) {
@@ -178,14 +202,22 @@ static int pimport(const char *p, u8 *out) {
         return VE_NOSPC;
     }
     int64_t n = fsx_read(p, d, e.size);
-    if (n > 0 && !png_own(d, (long)n, out)) { /* one of our own pictures: exactly as it was */
+    got_icon = 0;
+    if (n > 0 && !png_own(d, (long)n, out, &got_icon)) { /* one of our own: exactly as it was */
         own_png = 1;
         kfree(d);
         kfree(o);
         return 0;
     }
+    if (n > 0 && png_small(d, (long)n)) { /* a small picture: an icon, made as cc makes it */
+        long k = prog_decode(4, d, (u64)n, out, IW * IW, 0, 0, 0, 0, 0);
+        kfree(d);
+        kfree(o);
+        got_icon = 1;
+        return k == IW * IW ? 0 : VE_FORMAT;
+    }
     long k = n < 0 ? (long)n
-                   : prog_decode(3, d, (u64)n, o, 12 + WSZ, PW, PH, ((long)W << 16) | (H * 2),
+                   : prog_decode(3, d, (u64)n, o, 12 + WSZ, 80, 50, ((long)W << 16) | (H * 2),
                                  15000, 0);
     if (k == 12 + WSZ)
         memcpy(out, o + 12, WSZ);
@@ -218,6 +250,8 @@ static const struct {
           {223, "Beige", "Beige"}};
 #define NCL ((int)(sizeof CL / sizeof CL[0]))
 static const char *cname(int c) {
+    if (icon && c == 0)
+        return TR("Durchsichtig", "Transparent");
     for (int i = 0; i < NCL; i++)
         if (CL[i].c == c)
             return TR(CL[i].de, CL[i].en);
@@ -227,18 +261,35 @@ static const char *cname(int c) {
 static const char *const PK_de[] = {
     "Pfeile|Bewegen", "Leertaste|Malen", "D|Stift ab oder auf (malt beim Bewegen)",
     "Tab|Farbe wählen", "W|Strichstärke wählen", "P|Farbe unter dem Stift aufnehmen",
-    "F|Fläche füllen", "U|Rückgängig", "N|Neues Bild", "O|Öffnen (PNG, JPEG ...)", "S|Speichern (als PNG)",
-    "F10|Menü", "Esc|Beenden (fragt nach dem Speichern)", 0};
+    "F|Fläche füllen", "U|Rückgängig", "N|Neues Bild", "I|Neues Icon (24 x 24)",
+    "O|Öffnen (PNG, JPEG ...)", "S|Speichern (als PNG)",
+    "F10|Menü, auch: Icon eines Programms", "|ändern, einem Programm geben", "Esc|Beenden (fragt nach dem Speichern)", 0};
 static const char *const PK_en[] = {
     "Arrows|Move", "Space|Paint", "D|Pen down or up (paints while moving)", "Tab|Choose colour",
     "W|Choose line width", "P|Pick the colour under the pen", "F|Fill area", "U|Undo",
-    "N|New image", "O|Open (PNG, JPEG ...)", "S|Save (as PNG)", "F10|Menu",
-    "Esc|Quit (asks about saving)", 0};
-enum { M_NONE, M_COL, M_ALL, M_SIZE, M_KEYS };
+    "N|New image", "I|New icon (24 x 24)", "O|Open (PNG, JPEG ...)", "S|Save (as PNG)",
+    "F10|Menu, also: change the icon", "|of a program, give it to one", "Esc|Quit (asks about saving)", 0};
+enum { M_NONE, M_COL, M_ALL, M_SIZE, M_KEYS, M_PROG };
+enum { PA_EDIT, PA_GIVE, PA_RESET }; /* what the list of programs is for */
 typedef struct {
-    int px, py, col, pen, size, dirty, mode, sel, top, gc, gr;
+    int px, py, col, pen, size, dirty, mode, sel, top, gc, gr, act;
     char path[VFS_PATH];
+    char key[32], ktitle[24]; /* the icon of this program is being changed */
 } paint_t;
+/* the programs of the overview with their icons, for the list */
+#define MAXIE 100
+static icon_ent ie[MAXIE];
+static int nie, lix[MAXIE], nl;
+/* picture or icon: the size, the pen in the middle */
+static void set_mode(paint_t *p, int ic) {
+    icon = ic;
+    PW = ic ? IW : 80;
+    PH = ic ? IW : 50;
+    p->px = PW / 2;
+    p->py = PH / 2;
+    if (!ic && p->col == 0)
+        p->col = 196;
+}
 static paint_t P_;
 static void undo_save(void) {
     memcpy(und, cv, WSZ);
@@ -299,12 +350,19 @@ static void list_draw(win_t *w, paint_t *p, const char *title, int n, int lw) {
         for (int x = 1; x < bw - 1; x++)
             cput(w, x0 + x, y0 + 1 + i, ' ', a);
         if (p->mode == M_COL) {
-            if (k < NCL) {
+            if (icon && k == 0) { /* an icon: transparent, shown as a chequer */
                 ui_fixed = 1;
-                cput8(w, x0 + 2, y0 + 1 + i, 0xDB, CL[k].c, CL[k].c);
-                cput8(w, x0 + 3, y0 + 1 + i, 0xDB, CL[k].c, CL[k].c);
+                cput8(w, x0 + 2, y0 + 1 + i, 0xDF, 240, 236);
+                cput8(w, x0 + 3, y0 + 1 + i, 0xDF, 236, 240);
                 ui_fixed = 0;
-                ctext(w, x0 + 5, y0 + 1 + i, a, TR(CL[k].de, CL[k].en));
+                ctext(w, x0 + 5, y0 + 1 + i, a, TR("Durchsichtig", "Transparent"));
+            } else if (k - icon < NCL) {
+                int q = k - icon;
+                ui_fixed = 1;
+                cput8(w, x0 + 2, y0 + 1 + i, 0xDB, CL[q].c, CL[q].c);
+                cput8(w, x0 + 3, y0 + 1 + i, 0xDB, CL[q].c, CL[q].c);
+                ui_fixed = 0;
+                ctext(w, x0 + 5, y0 + 1 + i, a, TR(CL[q].de, CL[q].en));
             } else
                 ctext(w, x0 + 5, y0 + 1 + i, a, TR("Alle 256 Farben ...", "All 256 colours ..."));
         } else {
@@ -345,6 +403,8 @@ static void keys_draw(win_t *w) {
     while (t[n])
         n++;
     int bw = 54, bh = n + 4, x0 = (cw(w) - bw) / 2, y0 = (ch(w) - bh) / 2;
+    if (x0 < 0)
+        x0 = 0;
     if (y0 < 0)
         y0 = 0;
     box(w, x0, y0, bw, bh, TR("Tasten", "Keys"), TR("Esc oder F1 schließt", "Esc or F1 closes"));
@@ -360,6 +420,64 @@ static void keys_draw(win_t *w) {
         ctext(w, x0 + 14, y0 + 1 + i, AT(C_RAISE, C_LAV), b + 1);
     }
 }
+/* The list of programs: their names on the left (* = an icon of the user), the icon of the
+ * chosen one big on the right, transparent parts as a chequer */
+static void prog_draw(win_t *w, paint_t *p) {
+    static const char *td[3] = {"Icon eines Programms ändern", "Icon einem Programm geben",
+                                "Original-Icon zurück"},
+                      *te[3] = {"Change the icon of a program", "Give the icon to a program",
+                                "Back to the original icon"};
+    int rows = 12, lw = 24, bw = lw + 2 + IW + 6, bh = rows + 5;
+    int x0 = (cw(w) - bw) / 2, y0 = (ch(w) - bh) / 2;
+    if (x0 < 0)
+        x0 = 0;
+    if (y0 < 0)
+        y0 = 0;
+    box(w, x0, y0, bw, bh, TR(td[p->act], te[p->act]),
+        p->act == PA_RESET ? TR("Enter stellt zurück, Esc zurück", "Enter resets, Esc back")
+                           : TR("Enter wählt, Esc zurück", "Enter chooses, Esc back"));
+    if (!nl) {
+        ctext(w, x0 + 2, y0 + 2, AT(C_RAISE, C_LAV),
+              p->act == PA_RESET ? TR("Kein Programm hat ein eigenes Icon.", "No program has an icon of yours.")
+                                 : TR("Keine Programme gefunden.", "No programs found."));
+        return;
+    }
+    if (p->sel < p->top)
+        p->top = p->sel;
+    if (p->sel >= p->top + rows)
+        p->top = p->sel - rows + 1;
+    for (int i = 0; i < rows && p->top + i < nl; i++) {
+        int k = p->top + i, on = k == p->sel;
+        u8 a = on ? AT(C_SEL, C_GLOW) : AT(C_RAISE, C_LAV);
+        for (int x = 1; x < lw + 1; x++)
+            cput(w, x0 + x, y0 + 1 + i, ' ', a);
+        char t[32];
+        ksnprintf(t, 32, "%s%s", ie[lix[k]].over ? "* " : "  ", ie[lix[k]].title);
+        t[lw - 1] = 0;
+        ctext(w, x0 + 1, y0 + 1 + i, a, t);
+    }
+    /* the chosen icon: one pixel = one cell wide and half a cell high */
+    const u8 *ic = ie[lix[p->sel]].px;
+    int has = ie[lix[p->sel]].has || ie[lix[p->sel]].over, ix = x0 + lw + 3;
+    ui_fixed = 1;
+    for (int y = 0; y < IW / 2; y++)
+        for (int x = 0; x < IW; x++) {
+            u8 c[2];
+            for (int h = 0; h < 2; h++) {
+                int Y = 2 * y + h;
+                u8 v = has ? ic[Y * IW + x] : 0;
+                c[h] = v ? v : (u8)(((x + Y) & 1) ? 240 : 236);
+            }
+            cput8(w, ix + x, y0 + 1 + y, 0xDF, c[0], c[1]);
+        }
+    ui_fixed = 0;
+    if (!has)
+        ctext(w, ix, y0 + 1 + IW / 2, AT(C_RAISE, C_MID), TR("(nur ein Text-Icon)", "(a text icon only)"));
+    if (p->top > 0) /* more above or below: arrows at the left end of the frame */
+        cput(w, x0 + 2, y0, 0x18, AT(C_RAISE, C_NEON));
+    if (p->top + rows < nl)
+        cput(w, x0 + 2, y0 + bh - 1, 0x19, AT(C_RAISE, C_NEON));
+}
 static const char *pbase(const char *q) {
     const char *b = q;
     for (; *q; q++)
@@ -371,8 +489,11 @@ static void pa_draw(win_t *w) {
     paint_t *p = w->st;
     int cols = cw(w), rows = ch(w) - 1, hr = rows * 2;
     char t[48];
-    ksnprintf(t, 48, "%s%s", p->dirty ? "* " : "",
-              p->path[0] ? pbase(p->path) : TR("Malen", "Paint"));
+    if (p->key[0])
+        ksnprintf(t, 48, "%s%s %s", p->dirty ? "* " : "", TR("Icon von", "Icon of"), p->ktitle);
+    else
+        ksnprintf(t, 48, "%s%s", p->dirty ? "* " : "",
+                  p->path[0] ? pbase(p->path) : icon ? TR("Neues Icon", "New icon") : TR("Malen", "Paint"));
     win_title(w, t);
     /* one pixel = s cells wide and s half-cells high: the same size everywhere */
     int s = cols / PW < hr / PH ? cols / PW : hr / PH;
@@ -415,6 +536,8 @@ static void pa_draw(win_t *w) {
                                (!under(p, ix, iy + 1) && Y % s == s - 1);
                     v = !edge ? (u8)p->col : (p->col == 231 || p->col == C_GLOW) ? 16 : 231;
                 }
+                if (icon && v == 0) /* transparent: a chequer, one square per pixel */
+                    v = (u8)(((ix + iy) & 1) ? 240 : 236);
                 c[h] = v;
             }
             if (c[0] == 0xFF && c[1] == 0xFF)
@@ -433,8 +556,13 @@ static void pa_draw(win_t *w) {
     for (int x = 0; x < cols; x++)
         cput(w, x, rows, ' ', a);
     ui_fixed = 1; /* the colour sample keeps the colour of the picture */
-    cput8(w, 1, rows, 0xDB, (u8)p->col, (u8)p->col);
-    cput8(w, 2, rows, 0xDB, (u8)p->col, (u8)p->col);
+    if (icon && p->col == 0) {
+        cput8(w, 1, rows, 0xDF, 240, 236);
+        cput8(w, 2, rows, 0xDF, 236, 240);
+    } else {
+        cput8(w, 1, rows, 0xDB, (u8)p->col, (u8)p->col);
+        cput8(w, 2, rows, 0xDB, (u8)p->col, (u8)p->col);
+    }
     ui_fixed = 0;
     const char *cn = cname(p->col);
     char num[8];
@@ -443,17 +571,24 @@ static void pa_draw(win_t *w) {
         cn = num;
     }
     char st[96];
-    ksnprintf(st, 96, TR("%s   Strich %d   %d,%d   Stift %s", "%s   Width %d   %d,%d   Pen %s"), cn,
-              p->size, p->px, p->py, p->pen ? TR("ab", "down") : TR("auf", "up"));
+    if (p->key[0]) /* the icon of a program: where S puts it, and how it becomes a file */
+        ksnprintf(st, 96, TR("%s   %d,%d   S: für %s   Speichern unter: als Datei",
+                             "%s   %d,%d   S: for %s   Save as: as a file"),
+                  cn, p->px, p->py, p->ktitle);
+    else
+        ksnprintf(st, 96, TR("%s%s   Strich %d   %d,%d   Stift %s", "%s%s   Width %d   %d,%d   Pen %s"),
+                  icon ? "Icon 24x24   " : "", cn, p->size, p->px, p->py, p->pen ? TR("ab", "down") : TR("auf", "up"));
     ctext(w, 4, rows, a, st);
     if (p->mode == M_COL)
-        list_draw(w, p, TR("Farbe", "Colour"), NCL + 1, 22);
+        list_draw(w, p, TR("Farbe", "Colour"), NCL + 1 + icon, 22);
     else if (p->mode == M_SIZE)
         list_draw(w, p, TR("Strichstärke", "Line width"), 3, 20);
     else if (p->mode == M_ALL)
         grid_draw(w, p);
     else if (p->mode == M_KEYS)
         keys_draw(w);
+    else if (p->mode == M_PROG)
+        prog_draw(w, p);
 }
 /* Asks for the name and saves. 1 = saved */
 static int psave(char *path, int ask) {
@@ -461,13 +596,16 @@ static int psave(char *path, int ask) {
     if (path[0])
         strlcpy_(n, path, VFS_PATH);
     else
-        ksnprintf(n, VFS_PATH, "%s/%s", fsx_home(), TR("bild.png", "picture.png"));
+        ksnprintf(n, VFS_PATH, "%s/%s", fsx_home(), icon ? "icon.png" : TR("bild.png", "picture.png"));
     int l = (int)strlen(n);
     if (l > 4 && !strcmp(n + l - 4, ".vwp")) /* old pictures are saved as PNG from now on */
         memcpy(n + l - 4, ".png", 5);
     if ((ask || !path[0]) &&
-        !dlg_input(TR("Speichern", "Save"), TR("Pfad und Dateiname:", "Path and file name:"), n,
-                   VFS_PATH - 1))
+        !dlg_input(TR("Speichern", "Save"),
+                   icon ? TR("Pfad und Name (spiel.png neben spiel.bas oder spiel.c):",
+                             "Path and name (game.png next to game.bas or game.c):")
+                        : TR("Pfad und Dateiname:", "Path and file name:"),
+                   n, VFS_PATH - 1))
         return 0;
     l = (int)strlen(n);
     if (l < 5 || strcmp(n + l - 4, ".png")) /* always a .png at the end */
@@ -484,11 +622,25 @@ static int psave(char *path, int ask) {
     strlcpy_(path, q, VFS_PATH);
     return 1;
 }
-/* Opens a picture: a PNG made by Paint or an old .vwp exactly, any other picture as a start to
- * paint over (it gets a new name when saved) */
+/* The icon goes to a program of the overview: it shows it from now on in place of its own */
+static int icon_give(paint_t *p, int k) {
+    int r = prog_icon_set(ie[k].key, cv);
+    if (r) {
+        dlg_msg(TR("Icon", "Icon"), vfs_errstr(r, cfg_lang));
+        return 0;
+    }
+    memcpy(ie[k].px, cv, IW * IW);
+    ie[k].over = 1;
+    if (p->key[0] && !strcmp(p->key, ie[k].key))
+        p->dirty = 0;
+    return 1;
+}
+/* Opens a picture: a PNG made by Paint or an old .vwp exactly, a small picture as an icon, any
+ * other picture as a start to paint over (it gets a new name when saved) */
 static void pload(paint_t *p, const char *n) {
     static u8 t[WSZ];
     int r = wfile(n, t), own = !r;
+    got_icon = 0;
     if (r == VE_FORMAT) {
         own_png = 0;
         r = pimport(n, t);
@@ -498,9 +650,11 @@ static void pload(paint_t *p, const char *n) {
         dlg_msg(TR("Malen", "Paint"), vfs_errstr(r, cfg_lang));
         return;
     }
-    undo_save();
+    set_mode(p, got_icon);
+    p->key[0] = 0;
     memcpy(cv, t, WSZ);
-    if (own)
+    undo_save();
+    if (own || got_icon)
         strlcpy_(p->path, n, VFS_PATH);
     else
         p->path[0] = 0;
@@ -518,7 +672,7 @@ static void choose(paint_t *p, int what) {
         p->sel = 0;
         for (int i = 0; i < NCL; i++)
             if (CL[i].c == p->col)
-                p->sel = i;
+                p->sel = i + icon;
     } else if (what == M_SIZE)
         p->sel = p->size - 1;
     else if (what == M_ALL) {
@@ -529,11 +683,120 @@ static void choose(paint_t *p, int what) {
                     p->gc = x, p->gr = y;
     }
 }
+/* the list of programs for one of the three: change an icon, give one, back to the original */
+/* Every icon of the overview as a PNG of 24x24 in /home/Icons: to look at, change and use again */
+static void icons_export(void) {
+    nie = prog_icons(ie, MAXIE);
+    char d[VFS_PATH], a[VFS_PATH];
+    ksnprintf(d, VFS_PATH, "%s/Icons", fsx_home());
+    fsx_mkdir(d, fs_now());
+    int oi = icon, ow = PW, oh = PH, c = 0, err = 0;
+    icon = 1, PW = PH = IW; /* png_make makes an icon */
+    static u8 b[4096];
+    for (int i = 0; i < nie; i++) {
+        if (!ie[i].has && !ie[i].over)
+            continue;
+        char nm[32];
+        int k = 0;
+        for (const char *q = ie[i].title; *q && k < 30; q++) /* a file name from the title */
+            nm[k++] = (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') ||
+                              *q == '-' || *q == '_' || *q == ' '
+                          ? *q
+                          : '-';
+        nm[k] = 0;
+        ksnprintf(a, VFS_PATH, "%s/%s.png", d, nm);
+        if (fsx_write(a, b, (u64)png_make(ie[i].px, b), fs_now()))
+            err++;
+        else
+            c++;
+    }
+    icon = oi, PW = ow, PH = oh;
+    char m[120];
+    ksnprintf(m, sizeof m, TR("%d Icons liegen jetzt in %s.%s", "%d icons are now in %s.%s"), c, d,
+              err ? TR(" Einige ließen sich nicht speichern.", " Some could not be saved.") : "");
+    dlg_msg(TR("Icons", "Icons"), m);
+}
+static void prog_list(paint_t *p, int act) {
+    if (act == PA_GIVE && !icon) {
+        dlg_msg(TR("Icon", "Icon"), TR("Erst ein Icon malen: Neues Icon (I) oder das Icon eines Programms.",
+                                       "Paint an icon first: New icon (I) or the icon of a program."));
+        return;
+    }
+    nie = prog_icons(ie, MAXIE);
+    if (nie < 0)
+        nie = 0;
+    nl = 0;
+    for (int i = 0; i < nie; i++)
+        if (act != PA_RESET || ie[i].over)
+            lix[nl++] = i;
+    p->act = act;
+    p->mode = M_PROG;
+    p->sel = p->top = 0;
+    for (int i = 0; i < nl; i++)
+        if (p->key[0] && !strcmp(ie[lix[i]].key, p->key))
+            p->sel = i;
+}
+static int psave(char *path, int ask);
+static void prog_enter(paint_t *p) {
+    if (!nl) {
+        p->mode = M_NONE;
+        return;
+    }
+    icon_ent *e = &ie[lix[p->sel]];
+    char q[96];
+    if (p->act == PA_EDIT) {
+        if (p->dirty) {
+            int c = dlg_savechoice();
+            if (c == 0 || (c == 1 && !psave(p->path, 0)))
+                return;
+        }
+        set_mode(p, 1);
+        memset(cv, 0, WSZ);
+        if (e->has || e->over)
+            memcpy(cv, e->px, IW * IW);
+        undo_save();
+        strlcpy_(p->key, e->key, 32);
+        strlcpy_(p->ktitle, e->title, 24);
+        p->path[0] = 0;
+        p->dirty = 0;
+        p->mode = M_NONE;
+    } else if (p->act == PA_GIVE) {
+        ksnprintf(q, 96, TR("Dieses Icon für \"%s\" nehmen?", "Use this icon for \"%s\"?"), e->title);
+        if (dlg_confirm(TR("Icon geben", "Give icon"), q) && icon_give(p, lix[p->sel]))
+            p->mode = M_NONE;
+    } else {
+        ksnprintf(q, 96, TR("\"%s\" bekommt sein eigenes Icon zurück?", "\"%s\" gets its own icon back?"),
+                  e->title);
+        if (!dlg_confirm(TR("Original-Icon", "Original icon"), q))
+            return;
+        int r = prog_icon_set(e->key, 0);
+        if (r)
+            dlg_msg(TR("Icon", "Icon"), vfs_errstr(r, cfg_lang));
+        p->mode = M_NONE;
+    }
+}
 static void pa_key(win_t *w, key_t k) {
     paint_t *p = w->st;
     int K = k.key;
+    if (p->mode == M_PROG) {
+        if (K == K_UP && p->sel > 0)
+            p->sel--;
+        else if (K == K_DOWN && p->sel < nl - 1)
+            p->sel++;
+        else if (K == K_PGUP)
+            p->sel = p->sel > 8 ? p->sel - 8 : 0;
+        else if (K == K_PGDN)
+            p->sel = p->sel + 8 < nl ? p->sel + 8 : (nl ? nl - 1 : 0);
+        else if (K == K_HOME)
+            p->sel = 0;
+        else if (K == K_END)
+            p->sel = nl ? nl - 1 : 0;
+        else if (K == K_ENTER)
+            prog_enter(p);
+        return;
+    }
     if (p->mode != M_NONE) { /* one of the small windows is open */
-        int n = p->mode == M_COL ? NCL + 1 : 3;
+        int n = p->mode == M_COL ? NCL + 1 + icon : 3;
         if (p->mode == M_KEYS) {
             if (K == K_F1 || K == K_ENTER)
                 p->mode = M_NONE;
@@ -569,22 +832,33 @@ static void pa_key(win_t *w, key_t k) {
                 if (p->mode == M_SIZE) {
                     p->size = p->sel + 1;
                     p->mode = M_NONE;
-                } else if (p->sel == NCL)
+                } else if (p->sel == NCL + icon)
                     choose(p, M_ALL);
                 else {
-                    p->col = CL[p->sel].c;
+                    p->col = icon && p->sel == 0 ? 0 : CL[p->sel - icon].c;
                     p->mode = M_NONE;
                 }
             }
         }
         return;
     }
-    if (K >= K_MENU && K < K_MENU + 12) { /* the menu: the same as the keys */
-        static const u16 mk[] = {0, K_TAB, 'w', 'd', 'f', 'u', 'n', 'o', 's', 'S', K_F1, 0};
+    if (K >= K_MENU && K < K_MENU + 17) { /* the menu: the same as the keys */
+        /* in the order of the menu: File, Tools, Icon, Keys (Info is handled by Violyx) */
+        static const u16 mk[] = {'n', 'o', 's', 'S', K_TAB, 'w', 'd', 'f', 'u', 'i', 1, 2, 3, 4, K_F1, 0, 0};
         K = mk[K - K_MENU];
+        if (K == 4) {
+            icons_export();
+            return;
+        }
+        if (K >= 1 && K <= 3) {
+            prog_list(p, K == 1 ? PA_EDIT : K == 2 ? PA_GIVE : PA_RESET);
+            return;
+        }
         if (K == 'S') {
-            if (psave(p->path, 1))
+            if (psave(p->path, 1)) {
                 p->dirty = 0;
+                p->key[0] = 0; /* from now on a file of its own */
+            }
             return;
         }
     }
@@ -644,15 +918,28 @@ static void pa_key(win_t *w, key_t k) {
             break;
         }
         case 'n':
+        case 'i': /* a new picture is black, a new icon transparent */
+            if (p->dirty) {
+                int c = dlg_savechoice();
+                if (c == 0 || (c == 1 && !psave(p->path, 0)))
+                    break;
+            }
+            set_mode(p, K == 'i');
+            memset(cv, K == 'i' ? 0 : 16, WSZ);
             undo_save();
-            memset(cv, 16, WSZ); /* a new picture is black */
-            p->dirty = 1;
+            p->path[0] = 0;
+            p->key[0] = 0;
+            p->dirty = 0;
             break;
         case 'o':
             popen_(p);
             break;
         case 's':
-            if (psave(p->path, 0))
+            if (p->key[0]) { /* the icon of a program: it shows the change right away */
+                for (int i = 0; i < nie; i++)
+                    if (!strcmp(ie[i].key, p->key))
+                        icon_give(p, i);
+            } else if (psave(p->path, 0))
                 p->dirty = 0;
             break;
     }
@@ -675,6 +962,12 @@ static int pa_close(win_t *w) {
         return 0;
     if (c == 2)
         return 1;
+    if (p->key[0]) {
+        for (int i = 0; i < nie; i++)
+            if (!strcmp(ie[i].key, p->key))
+                return icon_give(p, i);
+        return 0;
+    }
     return psave(p->path, 0);
 }
 static const app_t pa_app = {pa_draw, pa_key, 0, pa_close, 0, 0};
@@ -705,10 +998,13 @@ void prog_main(void) {
     if (sys_arg(a, VFS_PATH)) /* opened from Files */
         pload(p, a);
     win_menu(w, TR("Malen", "Paint"),
-             TR("*Info|Farbe ... (Tab)|Strichstärke ... (W)|Stift ab/auf (D)|Fläche füllen (F)|"
-                "Rückgängig (U)|Neues Bild (N)|Öffnen ... (O)|Speichern (S)|Speichern unter ...|"
-                "Tasten (F1)",
-                "*Info|Colour ... (Tab)|Line width ... (W)|Pen down/up (D)|Fill area (F)|Undo (U)|"
-                "New image (N)|Open ... (O)|Save (S)|Save as ...|Keys (F1)"));
+             TR("Datei|>Neues Bild (N)|>Öffnen ... (O)|>Speichern (S)|>Speichern unter ...|Werkzeug|"
+                ">Farbe ... (Tab)|>Strichstärke ... (W)|>Stift ab/auf (D)|>Fläche füllen (F)|>Rückgängig (U)|"
+                "Icon|>Neues Icon (I)|>Icon eines Programms ändern ...|>Icon einem Programm geben ...|"
+                ">Original-Icon zurück ...|>Alle Icons als PNG speichern|Tasten (F1)|*Info",
+                "File|>New image (N)|>Open ... (O)|>Save (S)|>Save as ...|Tools|>Colour ... (Tab)|"
+                ">Line width ... (W)|>Pen down/up (D)|>Fill area (F)|>Undo (U)|Icon|>New icon (I)|"
+                ">Change the icon of a program ...|>Give the icon to a program ...|>Back to the original icon ...|"
+                ">Save all icons as PNG|Keys (F1)|*Info"));
 }
 #endif

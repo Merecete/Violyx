@@ -15,6 +15,10 @@ static int pw, ph;
 /* Installed screen savers (packages of kind 1): cfg_saver == SAVERS means the one named in
  * cfg_saver_pkg. */
 char cfg_saver_pkg[24];
+/* A screen saver package that is only being tried (run FILE.vpk, the compiler after building it):
+ * its path; the next turn of the user interface shows it once, see ui_run */
+char saver_try[VFS_PATH];
+static const char *saver_path;
 static char stitle[24];
 static prog_info *spk;
 static int nspk;
@@ -730,7 +734,8 @@ void saver_run(int kind) {
     if (kind == SAVERS) { /* an installed one; without it, the logo */
         memset(buf, 0, (u64)pw * ph);
         sfresh = 1;
-        sp = cfg_saver_pkg[0] ? prog_saver_start(cfg_saver_pkg) : 0;
+        sp = saver_path ? prog_saver_start(saver_path)
+             : cfg_saver_pkg[0] ? prog_saver_start(cfg_saver_pkg) : 0;
         if (!sp)
             kind = 1;
     }
@@ -804,4 +809,10 @@ void saver_run(int kind) {
     buf = 0;
     ui_render();
     ui_show();
+}
+/* Shows the screen saver of a package file once, until a key: the one being tried */
+void saver_run_file(const char *path) {
+    saver_path = path;
+    saver_run(SAVERS);
+    saver_path = 0;
 }
