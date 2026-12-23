@@ -245,6 +245,11 @@ void add_type(Node *node) {
   case ND_COND:
     if (node->then->ty->kind == TY_VOID || node->els->ty->kind == TY_VOID) {
       node->ty = ty_void;
+    } else if ((node->then->ty->kind == TY_STRUCT || node->then->ty->kind == TY_UNION) &&
+               node->els->ty->kind == node->then->ty->kind) {
+      // Violyx: a ? struct : struct keeps the struct; the arithmetic conversion below made a
+      // struct smaller than 4 bytes an int
+      node->ty = node->then->ty;
     } else {
       usual_arith_conv(&node->then, &node->els);
       node->ty = node->then->ty;

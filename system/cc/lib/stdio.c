@@ -537,6 +537,10 @@ int fclose(FILE *f) {
         free(f);
         return r;
     }
+    if (f->fd == -3) { /* fmemopen: the memory stays the caller's */
+        free(f);
+        return r;
+    }
     if (f->fd < 0) {
         free(f->b);
         free(f->path);
@@ -808,6 +812,21 @@ int scanf(const char *f, ...) {
     int r = vsscanf(l, f, ap);
     va_end(ap);
     return r;
+}
+
+/* ---------- reading from memory (the compiler gives its intermediate language to QBE) ---------- */
+FILE *fmemopen(void *buf, size_t size, const char *mode) {
+    if (!mode || mode[0] != 'r') /* only for reading */
+        return 0;
+    FILE *f = calloc(1, sizeof *f);
+    if (!f)
+        return 0;
+    f->fd = -3;
+    f->unget = -1;
+    f->rd = 1;
+    f->b = buf;
+    f->n = f->cap = size;
+    return f;
 }
 
 /* ---------- a stream into memory (the compiler writes its assembly with it) ---------- */

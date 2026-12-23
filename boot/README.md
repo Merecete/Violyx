@@ -1,8 +1,11 @@
 # Boot-Cat
 
-Boot-Cat is the boot loader of Violyx (UEFI, x86-64). Kernel and Boot-Cat speak the Limine boot
-protocol: the definitions are in `kernel/limine.h` (0BSD); no code of the Limine boot loader is
-in Violyx.
+Boot-Cat is the boot loader of Violyx (UEFI, x86-64). Kernel and Boot-Cat speak the Violyx boot
+protocol, `kernel/vxboot.h`: the kernel carries one request, Boot-Cat answers it with one block
+of information. Up to 0.5.1 they used the requests of the Limine boot protocol instead; for the
+change both still understand that older form once (`kernel/bootold.c`: the first start after an
+update comes from the old Boot-Cat; `old_answer` in `bootcat.c`: the previous version kept after
+an update). That part can go when no update from 0.5.1 or older is offered any more.
 
 - **Where the system comes from:** on an installed Violyx from VioFS, `/system/boot` with
   `violyx.elf`, `violyx-alt.elf`, `install.bin` and `boot.conf`. Boot-Cat reads VioFS with the

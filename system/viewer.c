@@ -119,7 +119,7 @@ static int load(view_t *v, const char *path) {
 }
 static void vw_draw(win_t *w) {
     view_t *v = w->st;
-    win_title(w, base(v->path));
+    win_title(w, v->path[0] ? base(v->path) : TR("Bildbetrachter", "Image viewer"));
     cfill(w, AT(C_PANEL, C_LAV));
     int cols = cw(w), rows = ch(w) - 1;
     if (v->px) {
@@ -132,6 +132,13 @@ static void vw_draw(win_t *w) {
                                            : TR("Dieses Bild kann nicht angezeigt werden",
                                                 "This image cannot be displayed");
         ctext(w, (cols - (int)strlen(m)) / 2, rows / 2, AT(C_PANEL, C_HOT), m);
+    } else if (!v->data) { /* started without a picture */
+        const char *m = TR("O: Bild öffnen", "O: open a picture");
+        int l = 0;
+        for (const char *p = m; *p; p++)
+            if ((*p & 0xC0) != 0x80)
+                l++;
+        ctext(w, (cols - l) / 2, rows / 2, AT(C_PANEL, C_MID), m);
     }
     for (int x = 0; x < cols; x++)
         cput(w, x, rows, ' ', AT(C_RAISE, C_LAV));
@@ -146,7 +153,7 @@ static void vw_draw(win_t *w) {
     else
         b[0] = 0;
     ctext(w, 0, rows, AT(C_RAISE, C_LAV), b);
-    const char *h = TR("F Anpassen ", "F Fit ");
+    const char *h = v->data ? TR("O Öffnen  F Anpassen ", "O Open  F Fit ") : TR("O Öffnen ", "O Open ");
     int l = 0;
     for (const char *p = h; *p; p++)
         if ((*p & 0xC0) != 0x80)
@@ -207,9 +214,30 @@ static void as_wall(view_t *v) {
                 TR("Das Bild konnte nicht als Hintergrund gesetzt werden.",
                    "The picture could not be set as background."));
 }
+static void vw_free(win_t *w);
+/* another picture into this window, chosen in the file dialog */
+static void vw_open(win_t *w) {
+    view_t *v = w->st;
+    static char a[VFS_PATH];
+    if (!dlg_pick(TR("Bild öffnen", "Open image"), a, VFS_PATH))
+        return;
+    int r = load(v, a);
+    if (r) {
+        dlg_msg(TR("Bildbetrachter", "Image viewer"),
+                r == VE_NOSPC ? TR("Zu groß zum Anzeigen", "Too large to display")
+                              : vfs_errstr(r, cfg_lang));
+        return;
+    }
+    v->err = 0;
+    decode(v, cw(w), ch(w) - 1);
+}
 static void vw_key(win_t *w, key_t k) {
     view_t *v = w->st;
-    if (k.key == K_MENU + 1 || k.key == 'f' || k.key == 'F') {
+    if (k.key == K_MENU + 0 || k.key == 'o' || k.key == 'O')
+        vw_open(w);
+    else if (!v->data)
+        return;
+    else if (k.key == K_MENU + 1 || k.key == 'f' || k.key == 'F') {
         v->fit = !v->fit;
         decode(v, cw(w), ch(w) - 1);
     } else if (k.key == K_MENU + 2 || k.key == K_ENTER) {
@@ -231,7 +259,7 @@ static void app_view_(const char *path) {
     if (!v)
         return;
     memset(v, 0, sizeof *v);
-    int r = load(v, path);
+    int r = path ? load(v, path) : 0;
     if (r) {
         dlg_msg(TR("Bildbetrachter", "Image viewer"),
                 r == VE_NOSPC ? TR("Zu groß zum Anzeigen", "Too large to display")
@@ -242,13 +270,15 @@ static void app_view_(const char *path) {
     /* first decode for the whole screen, then size the window to the picture */
     int sw, sh;
     ui_screen(&sw, &sh);
-    decode(v, sw - 4, sh - 6);
-    int ww = v->px ? v->cols + 2 : 44, wh = v->px ? v->rows + 3 : 9;
+    if (path)
+        decode(v, sw - 4, sh - 6);
+    int ww = v->px ? v->cols + 2 : path ? 44 : 62, wh = v->px ? v->rows + 3 : path ? 9 : 20;
     if (ww < 44)
         ww = 44;
     if (wh < 9)
         wh = 9;
-    win_t *w = win_open(base(path), 2, 2, ww, wh, &vw_app, v);
+    win_t *w = win_open(path ? base(path) : TR("Bildbetrachter", "Image viewer"), 2, 2, ww, wh,
+                        &vw_app, v);
     if (!w) {
         vw_free(&(win_t){.st = v});
         return;
@@ -256,11 +286,13 @@ static void app_view_(const char *path) {
     v->dc = v->lc = cw(w);
     v->dr = v->lr = ch(w) - 1;
     win_menu(w, TR("Bildbetrachter", "Image viewer"),
-             TR("*Info|Anpassen an/aus (F)|Vollbild (Enter)|Als Hintergrund (H)",
-                "*Info|Fit on/off (F)|Full window (Enter)|Use as background (B)"));
+             TR("Öffnen ... (O)|Anpassen an/aus (F)|Vollbild (Enter)|Als Hintergrund (H)|*Info",
+                "Open ... (O)|Fit on/off (F)|Full window (Enter)|Use as background (B)|*Info"));
 }
 void prog_main(void) {
     static char a[VFS_PATH];
-    if (sys_arg(a, VFS_PATH) || dlg_pick(TR("Bild öffnen", "Open image"), a, VFS_PATH))
-        app_view_(a);
+    /* with a file from Files or the Console, otherwise empty, like any program: O opens one */
+    vfs_ent e;
+    int f = sys_arg(a, VFS_PATH) && !fsx_stat(a, &e) && !e.dir; /* a folder: also empty */
+    app_view_(f ? a : 0);
 }

@@ -84,11 +84,73 @@ static void put_c(unsigned char c, int a) {
     at[cur * CC + col] = (unsigned char)a;
     col++;
 }
+/* The console shows the 256 characters of Violyx (code page 437). Text in UTF-8, as the compiler
+ * and most programs write it, is turned into those: the umlauts, accents and box characters that
+ * exist there, and ? for the rest. A byte that does not start a valid UTF-8 sequence stays as it
+ * is, so programs that write code page 437 themselves still work. */
+static const struct {
+    unsigned short u;
+    unsigned char c;
+} cp437[] = {
+    {0xA0, 255}, {0xA1, 173}, {0xA2, 155}, {0xA3, 156}, {0xA5, 157}, {0xAA, 166}, {0xAB, 174},
+    {0xAC, 170}, {0xB0, 248}, {0xB1, 241}, {0xB2, 253}, {0xB5, 230}, {0xB7, 250}, {0xBA, 167},
+    {0xBB, 175}, {0xBC, 172}, {0xBD, 171}, {0xBF, 168}, {0xC4, 142}, {0xC5, 143}, {0xC6, 146},
+    {0xC7, 128}, {0xC9, 144}, {0xD1, 165}, {0xD6, 153}, {0xDC, 154}, {0xDF, 225}, {0xE0, 133},
+    {0xE1, 160}, {0xE2, 131}, {0xE4, 132}, {0xE5, 134}, {0xE6, 145}, {0xE7, 135}, {0xE8, 138},
+    {0xE9, 130}, {0xEA, 136}, {0xEB, 137}, {0xEC, 141}, {0xED, 161}, {0xEE, 140}, {0xEF, 139},
+    {0xF1, 164}, {0xF2, 149}, {0xF3, 162}, {0xF4, 147}, {0xF6, 148}, {0xF7, 246}, {0xF9, 151},
+    {0xFA, 163}, {0xFB, 150}, {0xFC, 129}, {0xFF, 152}, {0x192, 159}, {0x393, 226}, {0x398, 233},
+    {0x3A3, 228}, {0x3A6, 232}, {0x3A9, 234}, {0x3B1, 224}, {0x3B4, 235}, {0x3B5, 238},
+    {0x3C0, 227}, {0x3C3, 229}, {0x3C4, 231}, {0x3C6, 237}, {0x207F, 252}, {0x20A7, 158},
+    {0x2219, 249}, {0x221A, 251}, {0x221E, 236}, {0x2229, 239}, {0x2248, 247}, {0x2261, 240},
+    {0x2264, 243}, {0x2265, 242}, {0x2310, 169}, {0x2320, 244}, {0x2321, 245}, {0x2500, 196},
+    {0x2502, 179}, {0x250C, 218}, {0x2510, 191}, {0x2514, 192}, {0x2518, 217}, {0x251C, 195},
+    {0x2524, 180}, {0x252C, 194}, {0x2534, 193}, {0x253C, 197}, {0x2550, 205}, {0x2551, 186},
+    {0x2552, 213}, {0x2553, 214}, {0x2554, 201}, {0x2555, 184}, {0x2556, 183}, {0x2557, 187},
+    {0x2558, 212}, {0x2559, 211}, {0x255A, 200}, {0x255B, 190}, {0x255C, 189}, {0x255D, 188},
+    {0x255E, 198}, {0x255F, 199}, {0x2560, 204}, {0x2561, 181}, {0x2562, 182}, {0x2563, 185},
+    {0x2564, 209}, {0x2565, 210}, {0x2566, 203}, {0x2567, 207}, {0x2568, 208}, {0x2569, 202},
+    {0x256A, 216}, {0x256B, 215}, {0x256C, 206}, {0x2580, 223}, {0x2584, 220}, {0x2588, 219},
+    {0x258C, 221}, {0x2590, 222}, {0x2591, 176}, {0x2592, 177}, {0x2593, 178}, {0x25A0, 254}
+};
+static unsigned char to_cp437(unsigned u) {
+    for (unsigned i = 0; i < sizeof cp437 / sizeof cp437[0]; i++)
+        if (cp437[i].u == u)
+            return cp437[i].c;
+    return '?';
+}
+static unsigned char u8b[4];
+static int u8n, u8need; /* bytes of an unfinished sequence (a write may end in the middle) */
+static void put_b(unsigned char c, int a) {
+    if (u8need) {
+        if ((c & 0xC0) == 0x80) {
+            u8b[u8n++] = c;
+            if (u8n < u8need)
+                return;
+            unsigned u = u8need == 2 ? (u8b[0] & 31u) << 6 | (u8b[1] & 63u)
+                         : u8need == 3 ? (u8b[0] & 15u) << 12 | (u8b[1] & 63u) << 6 | (u8b[2] & 63u)
+                                       : (u8b[0] & 7u) << 18 | (u8b[1] & 63u) << 12 | (u8b[2] & 63u) << 6 | (u8b[3] & 63u);
+            u8need = 0;
+            put_c(u < 128 ? (unsigned char)u : to_cp437(u), a);
+            return;
+        }
+        for (int i = 0; i < u8n; i++) /* not UTF-8 after all: the bytes as they are */
+            put_c(u8b[i], a);
+        u8need = 0;
+    }
+    if (c >= 0xC2 && c <= 0xF4) {
+        u8b[0] = c;
+        u8n = 1;
+        u8need = c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        return;
+    }
+    put_c(c, a);
+}
 long __os_write(int fd, const char *b, long n) {
     if (!con_open())
         return -1;
     for (long i = 0; i < n; i++)
-        put_c((unsigned char)b[i], fd == 2 ? attr_err : attr_out);
+        put_b((unsigned char)b[i], fd == 2 ? attr_err : attr_out);
     scroll = 0;
     if (vx_ms() - last >= 40) /* not more often than 25 times a second */
         draw(0);

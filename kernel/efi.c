@@ -1,14 +1,11 @@
 #include "os.h"
-#include "limine.h"
+#include "vxboot.h"
 /* UEFI variables: the installer adds a start entry "Violyx" to the boot menu of the firmware, so a
  * Violyx installed next to another system starts first: Boot-Cat then lists the other systems
  * itself. Only the runtime services of the firmware are used; Boot-Cat does not move them (no
  * SetVirtualAddressMap), so they run at their physical addresses, which are mapped one to one in
  * the lower half for this. */
-#define REQ __attribute__((used, section(".limine_requests"))) static volatile
-REQ struct limine_efi_system_table_request streq = {.id = LIMINE_EFI_SYSTEM_TABLE_REQUEST,
-                                                    .revision = 0};
-REQ struct limine_efi_memmap_request emreq = {.id = LIMINE_EFI_MEMMAP_REQUEST, .revision = 0};
+extern const vxb_info *boot; /* main.c: what Boot-Cat handed over */
 
 #define EA __attribute__((ms_abi))
 typedef u64 EA (*getvar_f)(const u16 *, const u8 *, u32 *, u64 *, void *);
@@ -65,10 +62,10 @@ static int efi_init(void) {
     if (state)
         return state > 0;
     state = -1;
-    if (!streq.response || !emreq.response || !streq.response->address)
+    if (!boot || !boot->efi_st || !boot->efi_map)
         return 0;
-    const u8 *m = (const u8 *)emreq.response->memmap;
-    u64 sz = emreq.response->memmap_size, ds = emreq.response->desc_size;
+    const u8 *m = (const u8 *)boot->efi_map;
+    u64 sz = boot->efi_map_size, ds = boot->efi_desc_size;
     if (!m || ds < sizeof(efi_md) || sz / ds > 4096)
         return 0;
     for (u64 o = 0; o + ds <= sz; o += ds) {
@@ -77,7 +74,7 @@ static int efi_init(void) {
         if ((d->attr >> 63) || d->type == 3 || d->type == 4)
             idmap(d->phys, d->pages * 4096, d->type == 11 || d->type == 12);
     }
-    u64 a = (u64)streq.response->address;
+    u64 a = boot->efi_st;
     if (a >= hhdm_off())
         a -= hhdm_off();
     idmap(a, sizeof(efi_st), 0);

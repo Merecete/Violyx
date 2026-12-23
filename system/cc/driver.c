@@ -1,9 +1,12 @@
-/* cc: the C compiler of Violyx. chibicc (by Rui Ueyama, MIT license) turns the C file into
- * assembly, vas makes the finished program out of it together with the C library, and the result
- * is packed as .vpk next to the source.
+/* cc: the C compiler of Violyx. chibicc (by Rui Ueyama, MIT license) reads the C file, QBE (by
+ * Quentin Carbonneaux, MIT license, third_party/qbe) optimizes it and writes the assembly (see
+ * chibicc/qbegen.c), vas makes the finished program out of it together with the C library, and
+ * the result is packed as .vpk next to the source.
  *
  *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME[=VALUE]]
- *      [-I folder] [-S]
+ *      [-I folder] [-S] [-O0]
+ *
+ * -O0 makes the code without QBE, as before Violyx 0.5.2 (slower, for comparing).
  *
  * The program icon: -i gives a PNG (24x24, other sizes are scaled). Without -i, cc looks for
  * NAME.png next to the source, then in icons/ beside it and in ../icons/ (the layout of the SDK:
@@ -53,7 +56,7 @@ bool file_exists(char *path) {
 
 static void usage(void) {
     printf(TR("Aufruf: cc DATEI.c [MEHR.c ...] [-o PROGRAMM.vpk] [-t Titel] [-s 60x18]\n"
-              "       [-i Icon.png] [-v 1.0] [-a Autor] [-saver] [-D NAME] [-I Ordner] [-S]\n"
+              "       [-i Icon.png] [-v 1.0] [-a Autor] [-saver] [-D NAME] [-I Ordner] [-S] [-O0]\n"
               "In der Konsole: cc spiel.c   danach: run spiel.vpk oder install spiel.vpk\n"
               "Das Icon (PNG, 24x24) findet cc auch ohne -i: spiel.png neben der Quelle,\n"
               "in icons/ oder ../icons/. Die Quelle kann selbst nennen, wie das Programm\n"
@@ -61,7 +64,7 @@ static void usage(void) {
               "text, saver und source \"lib/teil.c\" für weitere C-Dateien. Header aus\n"
               "Bibliotheken anderer liegen im Ordner lib/ neben der Quelle.\n",
               "Usage: cc FILE.c [MORE.c ...] [-o PROGRAM.vpk] [-t Title] [-s 60x18]\n"
-              "       [-i icon.png] [-v 1.0] [-a Author] [-saver] [-D NAME] [-I dir] [-S]\n"
+              "       [-i icon.png] [-v 1.0] [-a Author] [-saver] [-D NAME] [-I dir] [-S] [-O0]\n"
               "In the Console: cc game.c   then: run game.vpk or install game.vpk\n"
               "The icon (PNG, 24x24) is also found without -i: game.png next to the source,\n"
               "in icons/ or ../icons/. The source can say itself what the program becomes:\n"
@@ -346,6 +349,8 @@ int main(int argc, char **argv) {
             strarray_push(&include_paths, a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : "."));
         else if (!strcmp(a, "-S"))
             keep_s = 1;
+        else if (!strcmp(a, "-O0")) /* without the optimizer QBE, as before 0.5.2 */
+            opt_qbe = false;
         else if (!strcmp(a, "-E") && i + 1 < argc)
             cc_result = argv[++i];
         else if (!strcmp(a, "-r"))

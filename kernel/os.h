@@ -454,9 +454,10 @@ typedef struct win {
     char aname[20];  /* program name for its menu and Info window */
     int fixed;       /* program window: keeps the violet colours whatever the colour scheme */
     int full;        /* covers the whole screen without a frame while it is in front */
-    char amenu[640]; /* menu of the program, items separated by |, ">" in front: in the submenu of the
+    char amenu[1024]; /* menu of the program, items separated by |, ">" in front: in the submenu of the
                       * entry above; chosen items arrive as K_MENU + n (n counts what can be chosen)
                       */
+    int umenu;       /* the program writes its menu in UTF-8 (umlauts), from 0.5.2 on */
     int ownkeys;     /* Ctrl+Arrows go to the program (an editor selects with them) instead
                         of moving and resizing the window */
     u8 ownframe[4];  /* a frame of its own (XZN, its colour theme), 256-colour indices: line,

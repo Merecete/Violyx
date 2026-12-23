@@ -1,13 +1,10 @@
 #include "os.h"
-#include "limine.h"
-#define REQ __attribute__((used, section(".limine_requests"))) static volatile
-REQ LIMINE_BASE_REVISION(3);
-REQ struct limine_framebuffer_request fbreq = {.id = LIMINE_FRAMEBUFFER_REQUEST, .revision = 0};
-REQ struct limine_memmap_request mmreq = {.id = LIMINE_MEMMAP_REQUEST, .revision = 0};
-REQ struct limine_hhdm_request hhreq = {.id = LIMINE_HHDM_REQUEST, .revision = 0};
-REQ struct limine_rsdp_request rsreq = {.id = LIMINE_RSDP_REQUEST, .revision = 0};
-REQ struct limine_kernel_file_request kfreq = {.id = LIMINE_KERNEL_FILE_REQUEST, .revision = 0};
-REQ struct limine_module_request modreq = {.id = LIMINE_MODULE_REQUEST, .revision = 0};
+#include "vxboot.h"
+/* What Boot-Cat hands over (the Violyx boot protocol, vxboot.h) */
+__attribute__((used, section(".vxboot"))) static volatile vxb_request vxreq = {
+    {VXB_MAGIC0, VXB_MAGIC1}, VXB_VERSION, 0};
+const vxb_info *boot;
+int boot_old(vxb_info *o); /* bootold.c: started by the Boot-Cat of 0.5.1 or older */
 
 typedef struct __attribute__((packed)) {
     u16 lo, sel;
@@ -203,11 +200,11 @@ void *dma32_alloc(size_t n) {
     return (void *)(a + hhdm);
 }
 static void mem_init(void) {
-    struct limine_memmap_response *m = mmreq.response;
+    const vxb_mem *m = (const vxb_mem *)boot->mem;
     u64 best = 0, len = 0;
-    for (u64 i = 0; i < m->entry_count; i++) {
-        struct limine_memmap_entry *e = m->entries[i];
-        if (e->type != LIMINE_MEMMAP_USABLE)
+    for (u64 i = 0; i < boot->mem_count; i++) {
+        const vxb_mem *e = &m[i];
+        if (e->type != VXB_USABLE)
             continue;
         mem_total_kb += e->length / 1024;
         if (e->length > len) {
@@ -217,10 +214,10 @@ static void mem_init(void) {
     }
     if (len < (1 << 22))
         panic(TR("Zu wenig Speicher", "Not enough memory"));
-    for (u64 i = 0; i < m->entry_count; i++) {
-        struct limine_memmap_entry *e = m->entries[i];
+    for (u64 i = 0; i < boot->mem_count; i++) {
+        const vxb_mem *e = &m[i];
         u64 b = e->base, l = e->length;
-        if (e->type != LIMINE_MEMMAP_USABLE || b == best || b >= 0x100000000ull)
+        if (e->type != VXB_USABLE || b == best || b >= 0x100000000ull)
             continue;
         if (b + l > 0x100000000ull)
             l = 0x100000000ull - b;
@@ -467,7 +464,7 @@ void reboot(void) {
 void poweroff(void) {
     sys_stop(1);
     outb(0xE9, 'O');
-    u64 r = rsreq.response ? (u64)rsreq.response->address : 0;
+    u64 r = boot->rsdp;
     if (r >= hhdm)
         r -= hhdm;
     acpi_poweroff(r);
@@ -479,15 +476,14 @@ void poweroff(void) {
 /* Is d the drive Violyx was started from? Compares the disk ID (MBR) or the disk GUID (GPT)
  * that the boot loader reports. */
 int boot_drive(blkdev *d) {
-    struct limine_file *k = kfreq.response ? kfreq.response->kernel_file : 0;
-    if (!k || !d || d->gone)
+    if (!d || d->gone)
         return 0;
     static u8 s[512];
-    if (k->mbr_disk_id && !d->rd(d, 0, s) && *(u32 *)(s + 440) == k->mbr_disk_id)
+    if (boot->mbr_disk_id && !d->rd(d, 0, s) && *(u32 *)(s + 440) == boot->mbr_disk_id)
         return 1;
     static const u8 nul[16];
-    if (memcmp(&k->gpt_disk_uuid, nul, 16) && !d->rd(d, 1, s) && !memcmp(s, "EFI PART", 8) &&
-        !memcmp(s + 56, &k->gpt_disk_uuid, 16))
+    if (memcmp(boot->gpt_disk_guid, nul, 16) && !d->rd(d, 1, s) && !memcmp(s, "EFI PART", 8) &&
+        !memcmp(s + 56, boot->gpt_disk_guid, 16))
         return 1;
     /* The ISO written to a stick has neither: running without an installed system, a stick
      * with the Violyx ISO counts as the boot drive */
@@ -499,28 +495,18 @@ int boot_drive(blkdev *d) {
 /* unique GUID of the partition the kernel was loaded from, 0 if unknown */
 const u8 *boot_part_guid(void) {
     static const u8 nul[16];
-    struct limine_file *k = kfreq.response ? kfreq.response->kernel_file : 0;
-    return k && memcmp(&k->gpt_part_uuid, nul, 16) ? (const u8 *)&k->gpt_part_uuid : 0;
+    return memcmp(boot->gpt_part_guid, nul, 16) ? boot->gpt_part_guid : 0;
 }
 /* the file the boot loader loaded the system from, for example /boot/violyx.elf */
 const char *boot_kernel_path(void) {
-    struct limine_file *k = kfreq.response ? kfreq.response->kernel_file : 0;
-    return k && k->path ? k->path : "";
+    return boot->kernel.path;
 }
 int fs_live(void) {
-    return kfreq.response && kfreq.response->kernel_file &&
-           kfreq.response->kernel_file->media_type == LIMINE_MEDIA_TYPE_OPTICAL;
+    return boot->optical != 0;
 }
-/* The screens the boot loader has found: how many and how big. Violyx draws on the first. */
+/* The screen the boot loader has set up and its size: Violyx draws on it. */
 void fb_list(char *o, int n) {
-    int c = fbreq.response ? (int)fbreq.response->framebuffer_count : 0;
-    int k = ksnprintf(o, n, "%d", c);
-    for (int i = 0; i < c && i < 3 && k < n - 14; i++) {
-        struct limine_framebuffer *f = fbreq.response->framebuffers[i];
-        k += ksnprintf(o + k, n - k, "%s%dx%d", i ? ", " : " (", (int)f->width, (int)f->height);
-    }
-    if (c && k < n - 2)
-        ksnprintf(o + k, n - k, c > 3 ? ", ...)" : ")");
+    ksnprintf(o, n, "1 (%dx%d)", (int)boot->fb_width, (int)boot->fb_height);
 }
 /* The stack guard: a random value behind the local arrays of a function; if a function writes
  * past its array, the value is wrong at its end and Violyx stops instead of running on with a
@@ -546,13 +532,16 @@ __attribute__((no_stack_protector)) static void guard_init(void) {
 }
 __attribute__((no_stack_protector)) void kmain(void) {
     guard_init();
-    if (!LIMINE_BASE_REVISION_SUPPORTED || !fbreq.response || !fbreq.response->framebuffer_count ||
-        !mmreq.response || !hhreq.response)
+    static vxb_info old;
+    if (vxreq.info && ((const vxb_info *)vxreq.info)->version >= 1)
+        boot = (const vxb_info *)vxreq.info;
+    else if (boot_old(&old)) /* the first start after an update from 0.5.1 or older */
+        boot = &old;
+    else
         halt();
-    hhdm = hhreq.response->offset;
-    struct limine_framebuffer *f = fbreq.response->framebuffers[0];
-    fb_init(f->address, f->width, f->height, f->pitch, f->bpp, f->red_mask_shift,
-            f->green_mask_shift, f->blue_mask_shift);
+    hhdm = boot->hhdm;
+    fb_init((void *)boot->fb, boot->fb_width, boot->fb_height, boot->fb_pitch, (u16)boot->fb_bpp,
+            boot->fb_red_shift, boot->fb_green_shift, boot->fb_blue_shift);
     ui_init();
     STEP("Violyx " VERSION " diagnostics: screen ok");
     STEP("cpu_init");
@@ -567,7 +556,7 @@ __attribute__((no_stack_protector)) void kmain(void) {
     pit_check();
     STEP(pit_ok ? "  Timer ok" : "  kein Timer-Interrupt, TSC");
     {
-        u64 r = rsreq.response ? (u64)rsreq.response->address : 0;
+        u64 r = boot->rsdp;
         if (r >= hhdm)
             r -= hhdm;
         pci_ecam = acpi_mcfg(r);
@@ -614,8 +603,8 @@ __attribute__((no_stack_protector)) void kmain(void) {
     void cd_fake(void);
     cd_fake();
 #endif
-    if (modreq.response && modreq.response->module_count)
-        install_set_image(modreq.response->modules[0]->address, modreq.response->modules[0]->size);
+    if (boot->module_count)
+        install_set_image((void *)boot->modules[0].address, boot->modules[0].size);
     STEP("fs_init (file system)");
     fs_init();
     STEP("cfg_load");

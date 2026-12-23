@@ -1,0 +1,11 @@
+QBE 1.3 (https://c9x.me/compile/), MIT licence (LICENSE), as the optimizing backend of the
+C compiler cc of Violyx. Only the files for amd64 are here, and main.c is replaced by violyx.c.
+Changes for Violyx:
+  - violyx.c: qbe_compile() instead of a program of its own
+  - parse.c: floating-point literals read without fscanf
+  - amd64/emit.c: no endbr64; the constant of a 32-bit instruction written as 32 bits;
+    the names of floating-point constants without quotes
+  - ops.h, amd64/isel.c, amd64/emit.c: an instruction sqrt (sqrtss, sqrtsd)
+  - amd64/isel.c: a comparison used only by a jump moves down to it (cmp; jcc)
+  - amd64/emit.c: copies between xmm registers with movaps; multiplying by 2, 4, 8 ... a shift
+  - gvn.c: the same integer division or remainder in a block is worked out once

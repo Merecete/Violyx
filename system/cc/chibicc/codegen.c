@@ -1368,7 +1368,7 @@ static void assign_lvar_offsets(Obj *prog) {
       var->offset = -bottom;
     }
 
-    fn->stack_size = align_to(bottom, 16);
+    fn->stack_size = align_to(bottom, 16) + 48; // Violyx: room to keep rbx, r12-r15 (setjmp)
   }
 }
 
@@ -1464,6 +1464,13 @@ static void store_gp(int r, int offset, int sz) {
   }
 }
 
+// Violyx: the functions QBE makes, as its intermediate language, and the aggregate types they use
+static FILE *qbe_fns, *qbe_tys;
+static char *qbe_fbuf, *qbe_tbuf;
+static size_t qbe_flen, qbe_tlen;
+bool opt_qbe = true;
+static char *cs_regs[] = {"%rbx", "%r12", "%r13", "%r14", "%r15"};
+
 static void emit_text(Obj *prog) {
   for (Obj *fn = prog; fn; fn = fn->next) {
     if (!fn->is_function || !fn->is_definition)
@@ -1473,6 +1480,19 @@ static void emit_text(Obj *prog) {
     // if no one is referencing them.
     if (!fn->is_live)
       continue;
+
+    if (opt_qbe && qbe_can(fn)) {
+      if (!qbe_fns) {
+        qbe_fns = open_memstream(&qbe_fbuf, &qbe_flen);
+        qbe_tys = open_memstream(&qbe_tbuf, &qbe_tlen);
+      }
+      qbe_function(fn, qbe_fns, qbe_tys);
+      continue;
+    }
+
+    // A function that calls setjmp keeps rbx and r12-r15 of its caller in its frame: functions
+    // made by QBE use them, and a longjmp back into this one does not bring them back.
+    bool save_cs = qbe_calls_setjmp(fn);
 
     if (fn->is_static)
       println("  .local %s", fn->name);
@@ -1489,6 +1509,9 @@ static void emit_text(Obj *prog) {
     println("  mov %%rsp, %%rbp");
     println("  sub $%d, %%rsp", fn->stack_size);
     println("  mov %%rsp, %d(%%rbp)", fn->alloca_bottom->offset);
+    if (save_cs) // below all locals: assign_lvar_offsets left 48 bytes there
+      for (int i = 0; i < 5; i++)
+        println("  mov %s, %d(%%rbp)", cs_regs[i], -fn->stack_size + i * 8);
 
     // Save arg registers if function is variadic
     if (fn->va_area) {
@@ -1504,7 +1527,7 @@ static void emit_text(Obj *prog) {
 
       // va_elem
       println("  movl $%d, %d(%%rbp)", gp * 8, off);          // gp_offset
-      println("  movl $%d, %d(%%rbp)", fp * 8 + 48, off + 4); // fp_offset
+      println("  movl $%d, %d(%%rbp)", fp * 16 + 48, off + 4); // fp_offset (as the ABI: 16 a register)
       println("  movq %%rbp, %d(%%rbp)", off + 8);            // overflow_arg_area
       println("  addq $16, %d(%%rbp)", off + 8);
       println("  movq %%rbp, %d(%%rbp)", off + 16);           // reg_save_area
@@ -1518,13 +1541,13 @@ static void emit_text(Obj *prog) {
       println("  movq %%r8, %d(%%rbp)", off + 56);
       println("  movq %%r9, %d(%%rbp)", off + 64);
       println("  movsd %%xmm0, %d(%%rbp)", off + 72);
-      println("  movsd %%xmm1, %d(%%rbp)", off + 80);
-      println("  movsd %%xmm2, %d(%%rbp)", off + 88);
-      println("  movsd %%xmm3, %d(%%rbp)", off + 96);
-      println("  movsd %%xmm4, %d(%%rbp)", off + 104);
-      println("  movsd %%xmm5, %d(%%rbp)", off + 112);
-      println("  movsd %%xmm6, %d(%%rbp)", off + 120);
-      println("  movsd %%xmm7, %d(%%rbp)", off + 128);
+      println("  movsd %%xmm1, %d(%%rbp)", off + 88);
+      println("  movsd %%xmm2, %d(%%rbp)", off + 104);
+      println("  movsd %%xmm3, %d(%%rbp)", off + 120);
+      println("  movsd %%xmm4, %d(%%rbp)", off + 136);
+      println("  movsd %%xmm5, %d(%%rbp)", off + 152);
+      println("  movsd %%xmm6, %d(%%rbp)", off + 168);
+      println("  movsd %%xmm7, %d(%%rbp)", off + 184);
     }
 
     // Save passed-by-register arguments to the stack
@@ -1573,6 +1596,9 @@ static void emit_text(Obj *prog) {
 
     // Epilogue
     println(".L.return.%s:", fn->name);
+    if (save_cs)
+      for (int i = 0; i < 5; i++)
+        println("  mov %d(%%rbp), %s", -fn->stack_size + i * 8, cs_regs[i]);
     println("  mov %%rbp, %%rsp");
     println("  pop %%rbp");
     println("  ret");
@@ -1588,5 +1614,35 @@ void codegen(Obj *prog, FILE *out) {
 
   assign_lvar_offsets(prog);
   emit_data(prog);
+  if (opt_qbe)
+    qbe_prepare(prog);
   emit_text(prog);
+
+  // the functions for QBE: its types first, then the functions; QBE writes their assembly
+  if (qbe_fns) {
+    fclose(qbe_fns);
+    fclose(qbe_tys);
+    char *il = NULL;
+    size_t il_len = 0;
+    FILE *m = open_memstream(&il, &il_len);
+    fwrite(qbe_tbuf, 1, qbe_tlen, m);
+    fwrite(qbe_fbuf, 1, qbe_flen, m);
+    fclose(m);
+    free(qbe_tbuf);
+    free(qbe_fbuf);
+    qbe_fns = qbe_tys = NULL;
+    qbe_reset();
+    if (getenv("CC_IL")) { // for looking at it: CC_IL=file
+      FILE *d = fopen(getenv("CC_IL"), "w");
+      if (d) {
+        fwrite(il, 1, il_len, d);
+        fclose(d);
+      }
+    }
+    FILE *in = fmemopen(il, il_len, "r");
+    fflush(output_file);
+    qbe_compile(in, output_file);
+    fclose(in);
+    free(il);
+  }
 }

@@ -120,7 +120,10 @@ void vx_pixcell_slot(int x, int y, int slot, int ix, int iy);
    by |, for example vx_menu("Info|Music on/off"). Choosing item n sends the key VK_MENU + n.
    Submenus: items with > in front belong to the item above them, which then shows -> and opens
    them: vx_menu("Game|>New|>Pause|Sound on/off|*Info") (n counts only items that can be
-   chosen: New 0, Pause 1, Sound 2). Up to 400 characters. */
+   chosen: New 0, Pause 1, Sound 2). Up to 400 characters of ASCII. From Violyx 0.5.2 on, after
+   vx_sys(23, 23, 1, 0) (it returns 0 there, an error before) the menu may be UTF-8, with
+   umlauts, and up to 1000 characters: if (vx_sys(23, 23, 1, 0) == 0) vx_menu("Öffnen|...");
+   else vx_menu("Oeffnen|..."); */
 /* Screen savers: a package built with --saver is not a program in F2 but a screen saver in the
    settings. Violyx starts it in full screen when nobody types and ends it at the first key.
    vx_saver_size gives the size of the screen in pixels (width << 16 | height, below 0 when not

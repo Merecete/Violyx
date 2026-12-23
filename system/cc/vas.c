@@ -782,6 +782,19 @@ static void instr(as_t *a, const char *mn, opnd *o, int n) {
                 sse(a, &e, ss[i].pfx, ss[i].op, &o[0], &o[1]);
                 return;
             }
+    /* movaps / movapd / movups / movupd from a register into memory (QBE saves xmm0-7 so) */
+    if ((!strcmp(mn, "movaps") || !strcmp(mn, "movapd") || !strcmp(mn, "movups") ||
+         !strcmp(mn, "movupd")) && n == 2) {
+        u8 p = mn[5] == 'd' ? 0x66 : 0;
+        u8 op = mn[3] == 'a' ? 0x28 : 0x10;
+        if (is_x(&o[1]) && (is_x(&o[0]) || is_m(&o[0])))
+            sse(a, &e, p, op, &o[0], &o[1]);
+        else if (is_x(&o[0]) && is_m(&o[1]))
+            sse(a, &e, p, (u8)(op + 1), &o[1], &o[0]);
+        else
+            bad(a, mn);
+        return;
+    }
     if ((!strcmp(mn, "movsd") || !strcmp(mn, "movss")) && n == 2) {
         u8 p = mn[4] == 'd' ? 0xF2 : 0xF3;
         if (is_x(&o[1]) && (is_x(&o[0]) || is_m(&o[0])))
@@ -1470,6 +1483,15 @@ static void line(as_t *a, char *l) {
         if (!q && *p == '#') {
             *p = 0;
             break;
+        }
+        if (!q && p[0] == '/' && p[1] == '*') { /* C comments within the line (QBE writes them) */
+            char *e = strstr(p + 2, "*/");
+            if (!e) {
+                *p = 0;
+                break;
+            }
+            for (char *c = p; c < e + 2; c++)
+                *c = ' ';
         }
     }
     char *p = (char *)skipsp(l);

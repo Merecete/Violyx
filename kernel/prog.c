@@ -753,6 +753,10 @@ static long win_control(proc_t *p, u64 op, u64 b, u64 c) {
         case 21: /* 1: Ctrl+Arrows go to the program instead of moving the window */
             w->ownkeys = b != 0;
             return 0;
+        case 23: /* 1: the menu (vx_menu) comes in UTF-8, with umlauts; Violyx before 0.5.2
+                    answers VE_INVAL, so a program knows to write it in ASCII */
+            w->umenu = b != 0;
+            return 0;
         case 19: /* name of the program menu */
             if (!ustr(p, b, t, 20))
                 return VE_INVAL;
@@ -938,19 +942,31 @@ void proc_syscall(regs *r) {
             break;
         }
         case 25: { /* program menu in the menu bar: "item|item|item" */
-            static char t[640];
+            static char t[1024];
             if (!p->w)
                 break;
-            if (ustr(p, a, t, (p->sys || p->lim) ? sizeof t : 400)) {
+            int utf = p->sys || p->lim || p->w->umenu;
+            if (ustr(p, a, t, utf ? sizeof t : 400)) {
                 t[399] = 0; /* other programs: ASCII, up to 400 characters (with submenus) */
                 for (char *q = t; *q; q++)
                     if ((u8)*q < 32 || (u8)*q > 126)
                         *q = '?';
                 strlcpy_(p->w->amenu, t, 400);
-                if ((p->sys || p->lim) && ustr(p, a, p->w->amenu, sizeof p->w->amenu)) /* built-in: UTF-8 */
-                    for (char *q = p->w->amenu; *q; q++)
-                        if ((u8)*q < 32)
-                            *q = '?';
+                if (utf && ustr(p, a, p->w->amenu, sizeof p->w->amenu)) { /* UTF-8 */
+                    u8 *q = (u8 *)p->w->amenu;
+                    while (*q) { /* control characters and broken sequences become ? */
+                        int n = *q < 0x80 ? 1 : (*q >> 5) == 6 ? 2 : (*q >> 4) == 14 ? 3 : (*q >> 3) == 30 ? 4 : 0;
+                        int ok = n > 0 && !(n == 1 && *q < 32);
+                        for (int k = 1; ok && k < n; k++)
+                            if ((q[k] & 0xC0) != 0x80)
+                                ok = 0;
+                        if (!ok) {
+                            *q++ = '?';
+                            continue;
+                        }
+                        q += n;
+                    }
+                }
                 if (!p->w->aname[0])
                     strlcpy_(p->w->aname, p->w->title, 20);
                 v = 0;

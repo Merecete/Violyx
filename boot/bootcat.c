@@ -3,15 +3,15 @@
  * It finds the system of an installed Violyx in VioFS (/system/boot, with boot.conf), or on a
  * live medium on its FAT partition or the ISO 9660 file system of a CD; lists other systems of
  * the computer as a boot manager; shows the menu of the new and the previous version after an
- * update; and starts the kernel. Kernel and Boot-Cat speak the Limine boot protocol (the
- * definitions in kernel/limine.h, 0BSD): framebuffer, memory map, HHDM, RSDP, kernel file,
- * modules, EFI system table and EFI memory map, base revision 3.
+ * update; and starts the kernel. Kernel and Boot-Cat speak the Violyx boot protocol
+ * (kernel/vxboot.h): screen, memory map, the direct map of memory, ACPI, where the kernel came
+ * from, modules, EFI system table and EFI memory map. A kernel of 0.5.1 or older (the previous
+ * version after an update) gets the same in the older form it expects (old_answer).
  *
  * Copyright (c) 2026, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #include "efi.h"
-#define LIMINE_API_REVISION 0
-#include "../kernel/limine.h"
+#include "../kernel/vxboot.h"
 #include "font.h"
 #include "../kernel/viofs.h"
 
@@ -1071,34 +1071,21 @@ static u64 memmap_type(u32 t) {
         case M_BS_CODE:
         case M_BS_DATA:
         case M_CONVENTIONAL:
-            return LIMINE_MEMMAP_USABLE;
+            return VXB_USABLE;
         case M_LOADER_CODE:
-            return LIMINE_MEMMAP_KERNEL_AND_MODULES;
+            return VXB_KERNEL;
         case M_LOADER_DATA:
-            return LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE;
+            return VXB_LOADER;
         case M_ACPI_RECLAIM:
-            return LIMINE_MEMMAP_ACPI_RECLAIMABLE;
+            return VXB_ACPI_RECLAIM;
         case M_ACPI_NVS:
-            return LIMINE_MEMMAP_ACPI_NVS;
+            return VXB_ACPI_NVS;
         case M_UNUSABLE:
-            return LIMINE_MEMMAP_BAD_MEMORY;
+            return VXB_BAD;
         default:
-            return LIMINE_MEMMAP_RESERVED;
+            return VXB_RESERVED;
     }
 }
-/* a request of the kernel: its four ID words somewhere in the loaded image */
-static u64 *find_req(const u64 id[4]) {
-    for (u64 o = 0; o + 48 <= k_size; o += 8) {
-        u64 *q = (u64 *)(k_phys + o);
-        if (q[0] == id[0] && q[1] == id[1] && q[2] == id[2] && q[3] == id[3])
-            return q;
-    }
-    return 0;
-}
-static const u64 R_HHDM[4] = LIMINE_HHDM_REQUEST, R_FB[4] = LIMINE_FRAMEBUFFER_REQUEST,
-                 R_RSDP[4] = LIMINE_RSDP_REQUEST, R_KFILE[4] = LIMINE_KERNEL_FILE_REQUEST,
-                 R_MOD[4] = LIMINE_MODULE_REQUEST, R_EST[4] = LIMINE_EFI_SYSTEM_TABLE_REQUEST,
-                 R_EMAP[4] = LIMINE_EFI_MEMMAP_REQUEST, R_MAP[4] = LIMINE_MEMMAP_REQUEST;
 #define V(x) ((u64)(x) + HHDM) /* what the kernel sees of a physical address */
 
 __attribute__((noreturn)) static void jump(u64 cr3, u64 rsp, u64 entry, void *gdtr) {
@@ -1261,6 +1248,121 @@ static void *take(u64 n) {
     return r;
 }
 #define TAKE(T) ((T *)take(sizeof(T)))
+/* ---------- the older form: a kernel of Violyx 0.5.1 or older ----------
+ * Up to 0.5.1 kernel and Boot-Cat used the requests of the Limine boot protocol: four ID words
+ * each, the answer at word 5, in the layout below. A kernel without the Violyx request (the
+ * previous version kept after an update) gets the same information that way. Can go once no
+ * such kernel can be in violyx-alt.elf any more. */
+static u64 *find_old(u64 a, u64 b) {
+    for (u64 o = 0; o + 48 <= k_size; o += 8) {
+        u64 *q = (u64 *)(k_phys + o);
+        if (q[0] == 0xc7b1dd30df4c8b88ull && q[1] == 0x0a82e883a194f07bull && q[2] == a && q[3] == b)
+            return q;
+    }
+    return 0;
+}
+typedef struct {
+    u64 revision, address, size, path, cmdline;
+    u32 media, unused, tftp_ip, tftp_port, partition_index, mbr_disk_id;
+    u8 disk_guid[16], part_guid[16], uuid[16];
+} old_file;
+typedef struct {
+    u64 address, width, height, pitch;
+    u16 bpp;
+    u8 model, red_size, red_shift, green_size, green_shift, blue_size, blue_shift, unused[7];
+    u64 edid_size, edid, mode_count, modes;
+} old_fb;
+static u64 old_file_of(const vxb_info *vi, const vxb_file *f) {
+    old_file *o = TAKE(old_file);
+    o->address = f->address;
+    o->size = f->size;
+    o->path = V(f->path);
+    o->cmdline = V(f->path + slen(f->path));
+    o->media = vi->optical;
+    o->partition_index = vi->partition_index;
+    o->mbr_disk_id = vi->mbr_disk_id;
+    memcpy(o->disk_guid, vi->gpt_disk_guid, 16);
+    memcpy(o->part_guid, vi->gpt_part_guid, 16);
+    return V(o);
+}
+static void old_answer(vxb_info *vi, vxb_mem *ment, u64 *mptr) {
+    for (u64 o = 0; o + 24 <= k_size; o += 8) { /* the base revision: 3 is what the old kernels ask */
+        u64 *b = (u64 *)(k_phys + o);
+        if (b[0] == 0xf9562b2d5c95a6c8ull && b[1] == 0x6a7b384944536bdcull) {
+            if (b[2] > 3)
+                fail("The kernel needs a newer boot protocol");
+            b[1] = b[2];
+            b[2] = 0;
+            break;
+        }
+    }
+    u64 *q, *r;
+    if ((q = find_old(0x48dcf1cb8ad2b852ull, 0x63984e959a98244bull))) { /* direct map */
+        r = (u64 *)take(16);
+        r[1] = vi->hhdm;
+        q[5] = V(r);
+    }
+    if ((q = find_old(0x9d5827dcd881dd75ull, 0xa3148604f6fab11bull))) { /* screen */
+        old_fb *f = TAKE(old_fb);
+        f->address = vi->fb;
+        f->width = vi->fb_width;
+        f->height = vi->fb_height;
+        f->pitch = vi->fb_pitch;
+        f->bpp = (u16)vi->fb_bpp;
+        f->model = 1;
+        f->red_size = f->green_size = f->blue_size = 8;
+        f->red_shift = vi->fb_red_shift;
+        f->green_shift = vi->fb_green_shift;
+        f->blue_shift = vi->fb_blue_shift;
+        u64 *l = (u64 *)take(8);
+        *l = V(f);
+        r = (u64 *)take(24);
+        r[1] = 1;
+        r[2] = V(l);
+        q[5] = V(r);
+    }
+    if (vi->rsdp && (q = find_old(0xc5e77b6b397e7b43ull, 0x27637845accdcf3cull))) {
+        r = (u64 *)take(16);
+        r[1] = vi->rsdp;
+        q[5] = V(r);
+    }
+    if ((q = find_old(0xad97e90e83f1ed67ull, 0x31eb5d1c5ff23b69ull))) { /* the kernel file */
+        r = (u64 *)take(16);
+        r[1] = old_file_of(vi, &vi->kernel);
+        q[5] = V(r);
+    }
+    if ((q = find_old(0x3e7e279702be32afull, 0xca1c4f3bd1280ceeull))) { /* modules */
+        u64 *l = (u64 *)take(8 * VXB_MAXMOD);
+        for (u64 i = 0; i < vi->module_count; i++)
+            l[i] = old_file_of(vi, &vi->modules[i]);
+        r = (u64 *)take(24);
+        r[1] = vi->module_count;
+        r[2] = V(l);
+        q[5] = V(r);
+    }
+    if ((q = find_old(0x5ceba5163eaaf6d6ull, 0x0a6981610cf65fccull))) { /* EFI system table */
+        r = (u64 *)take(16);
+        r[1] = vi->efi_st;
+        q[5] = V(r);
+    }
+    if ((q = find_old(0x7df62a431d6872d5ull, 0xa4fcdfb3e57306c8ull))) { /* EFI memory map */
+        r = (u64 *)take(40);
+        r[1] = vi->efi_map;
+        r[2] = vi->efi_map_size;
+        r[3] = vi->efi_desc_size;
+        r[4] = vi->efi_desc_version;
+        q[5] = V(r);
+    }
+    if ((q = find_old(0x67cf3d9d378a806full, 0xe304acdfc50c3c62ull))) { /* memory map */
+        for (u64 i = 0; i < vi->mem_count; i++)
+            mptr[i] = V(&ment[i]);
+        r = (u64 *)take(24);
+        r[1] = vi->mem_count;
+        r[2] = V(mptr);
+        q[5] = V(r);
+    }
+}
+
 /* A system file from VioFS, or else its copy on the boot partition (/system/boot/x -> /boot/x):
  * a damaged or deleted file in VioFS does not stop Violyx from starting */
 static u8 *load_any(const char *path, u32 type, u64 *n) {
@@ -1354,60 +1456,43 @@ status API efi_main(handle image, system_table *st) {
 #endif
     load_kernel(kf, kn);
 
-    /* answers for the kernel: one block of bootloader memory */
+    /* the answer for the kernel, in one block of bootloader memory */
     rp = (u8 *)pages(16, M_LOADER_DATA, 0);
-    struct limine_file *kfile = TAKE(struct limine_file), *mfile[MAXMOD];
-    char *kpath = (char *)take(128);
-    memcpy(kpath, e->path, slen(e->path) + 1);
-    kfile->revision = 0;
-    kfile->address = (void *)V(kf);
-    kfile->size = kn;
-    kfile->path = (char *)V(kpath);
-    kfile->cmdline = (char *)V(kpath + slen(kpath));
-    kfile->media_type = optical ? LIMINE_MEDIA_TYPE_OPTICAL : LIMINE_MEDIA_TYPE_GENERIC;
-    kfile->partition_index = part_index;
-    kfile->mbr_disk_id = mbr_id;
-    memcpy(&kfile->gpt_disk_uuid, disk_guid, 16);
-    memcpy(&kfile->gpt_part_uuid, part_guid, 16);
-    int nm = 0;
-    for (int i = 0; i < e->nmods; i++) {
+    vxb_info *vi = TAKE(vxb_info);
+    vi->version = VXB_VERSION;
+    vi->size = sizeof *vi;
+    vi->hhdm = HHDM;
+    memcpy(vi->kernel.path, e->path, slen(e->path) < 127 ? slen(e->path) + 1 : 127);
+    vi->kernel.address = V(kf);
+    vi->kernel.size = kn;
+    vi->optical = optical ? 1 : 0;
+    vi->partition_index = part_index;
+    vi->mbr_disk_id = mbr_id;
+    memcpy(vi->gpt_disk_guid, disk_guid, 16);
+    memcpy(vi->gpt_part_guid, part_guid, 16);
+    for (int i = 0; i < e->nmods && vi->module_count < VXB_MAXMOD; i++) {
         u64 mn;
         u8 *m = load_any(e->mods[i], M_LOADER_CODE, &mn);
         if (!m)
             continue;
-        struct limine_file *f = TAKE(struct limine_file);
-        char *mp = (char *)take(128);
-        memcpy(mp, e->mods[i], slen(e->mods[i]) + 1);
-        *f = *kfile;
-        f->address = (void *)V(m);
+        vxb_file *f = &vi->modules[vi->module_count++];
+        f->address = V(m);
         f->size = mn;
-        f->path = (char *)V(mp);
-        f->cmdline = (char *)V(mp + slen(mp));
-        mfile[nm++] = f;
+        memcpy(f->path, e->mods[i], slen(e->mods[i]) < 127 ? slen(e->mods[i]) + 1 : 127);
     }
-    struct limine_file **mlist = (struct limine_file **)take(8 * MAXMOD);
-    for (int i = 0; i < nm; i++)
-        mlist[i] = (struct limine_file *)V(mfile[i]);
-
-    struct limine_framebuffer *lf = TAKE(struct limine_framebuffer);
-    struct limine_framebuffer **lfl = (struct limine_framebuffer **)take(8);
     gop_info *gi = G->mode->info;
-    lf->address = (void *)V(G->mode->fb);
-    lf->width = gi->w;
-    lf->height = gi->h;
-    lf->pitch = (u64)gi->scan * 4;
-    lf->bpp = 32;
-    lf->memory_model = LIMINE_FRAMEBUFFER_RGB;
-    lf->red_mask_size = lf->green_mask_size = lf->blue_mask_size = 8;
-    lf->red_mask_shift = rgb_order ? 16 : 0;
-    lf->green_mask_shift = 8;
-    lf->blue_mask_shift = rgb_order ? 0 : 16;
-    *lfl = (struct limine_framebuffer *)V(lf);
-
-    u64 rsdp = 0;
+    vi->fb = V(G->mode->fb);
+    vi->fb_width = gi->w;
+    vi->fb_height = gi->h;
+    vi->fb_pitch = (u64)gi->scan * 4;
+    vi->fb_bpp = 32;
+    vi->fb_red_shift = rgb_order ? 16 : 0;
+    vi->fb_green_shift = 8;
+    vi->fb_blue_shift = rgb_order ? 0 : 16;
     for (u64 i = 0; i < ST->ntables; i++)
-        if (memeq(&ST->tables[i].g, &G_ACPI20, 16) || (!rsdp && memeq(&ST->tables[i].g, &G_ACPI10, 16)))
-            rsdp = (u64)ST->tables[i].table;
+        if (memeq(&ST->tables[i].g, &G_ACPI20, 16) || (!vi->rsdp && memeq(&ST->tables[i].g, &G_ACPI10, 16)))
+            vi->rsdp = (u64)ST->tables[i].table;
+    vi->efi_st = (u64)ST;
 
     /* stack, GDT and room for the memory maps, all before the last memory map */
     u64 stack = pages(16, M_LOADER_DATA, 1);
@@ -1420,8 +1505,8 @@ status API efi_main(handle image, system_table *st) {
     } *gdtr = (void *)(gdt + 8);
     gdtr->lim = 7 * 8 - 1;
     gdtr->base = (u64)gdt; /* reloaded by the kernel soon; until then one to one and HHDM */
-    struct limine_memmap_entry *ment = (struct limine_memmap_entry *)pages(MAXMAP * 24 / PAGE + 1, M_LOADER_DATA, 0);
-    struct limine_memmap_entry **mptr = (struct limine_memmap_entry **)pages(MAXMAP * 8 / PAGE + 1, M_LOADER_DATA, 0);
+    vxb_mem *ment = (vxb_mem *)pages(MAXMAP * sizeof(vxb_mem) / PAGE + 1, M_LOADER_DATA, 0);
+    u64 *mptr = (u64 *)pages(MAXMAP * 8 / PAGE + 1, M_LOADER_DATA, 0); /* for old_answer */
     u64 msize = 0, mkey, dsize;
     u32 dver;
     BS->get_memory_map(&msize, 0, &mkey, &dsize, &dver);
@@ -1455,52 +1540,18 @@ status API efi_main(handle image, system_table *st) {
     if (!BS->handle_proto(IMG, &G_LOADED_IMAGE, (void **)&li))
         map_big((u64)li->base & ~(BIG - 1), (u64)li->base & ~(BIG - 1), li->size + BIG, 0);
 
-    /* answer the requests in the kernel */
-    u64 *q;
-    u64 *base = 0;
-    for (u64 o = 0; o + 24 <= k_size; o += 8) {
-        u64 *b = (u64 *)(k_phys + o);
-        if (b[0] == 0xf9562b2d5c95a6c8ull && b[1] == 0x6a7b384944536bdcull) {
-            base = b;
+    /* the request of the kernel */
+    static const u64 R_VX[4] = {VXB_MAGIC0, VXB_MAGIC1, 0, 0};
+    u64 *vq = 0;
+    for (u64 o = 0; o + 32 <= k_size; o += 8) {
+        u64 *q = (u64 *)(k_phys + o);
+        if (q[0] == R_VX[0] && q[1] == R_VX[1]) {
+            vq = q;
             break;
         }
     }
-    if (base) {
-        if (base[2] > 3)
-            fail("The kernel needs a newer boot protocol");
-        base[1] = base[2]; /* the revision used */
-        base[2] = 0;       /* supported */
-    }
-    struct limine_hhdm_response *hh = TAKE(struct limine_hhdm_response);
-    hh->offset = HHDM;
-    if ((q = find_req(R_HHDM)))
-        q[5] = V(hh);
-    struct limine_framebuffer_response *fr = TAKE(struct limine_framebuffer_response);
-    fr->framebuffer_count = 1;
-    fr->framebuffers = (struct limine_framebuffer **)V(lfl);
-    if ((q = find_req(R_FB)))
-        q[5] = V(fr);
-    struct limine_rsdp_response *rr = TAKE(struct limine_rsdp_response);
-    rr->address = (void *)rsdp;
-    if (rsdp && (q = find_req(R_RSDP)))
-        q[5] = V(rr);
-    struct limine_kernel_file_response *kr = TAKE(struct limine_kernel_file_response);
-    kr->kernel_file = (struct limine_file *)V(kfile);
-    if ((q = find_req(R_KFILE)))
-        q[5] = V(kr);
-    struct limine_module_response *mr = TAKE(struct limine_module_response);
-    mr->module_count = (u64)nm;
-    mr->modules = (struct limine_file **)V(mlist);
-    if ((q = find_req(R_MOD)))
-        q[5] = V(mr);
-    struct limine_efi_system_table_response *sr = TAKE(struct limine_efi_system_table_response);
-    sr->address = (void *)ST;
-    if ((q = find_req(R_EST)))
-        q[5] = V(sr);
-    struct limine_efi_memmap_response *er = TAKE(struct limine_efi_memmap_response);
-    u64 *qe = find_req(R_EMAP);
-    struct limine_memmap_response *mm = TAKE(struct limine_memmap_response);
-    u64 *qm = find_req(R_MAP);
+    if (vq && vq[2] > VXB_VERSION)
+        fail("The kernel needs a newer Boot-Cat");
 
     /* the last memory map, and goodbye to the firmware */
     for (int tries = 0;; tries++) {
@@ -1534,26 +1585,24 @@ status API efi_main(handle image, system_table *st) {
     if (n < MAXMAP) {
         ment[n].base = fbp;
         ment[n].length = (fbn + PAGE - 1) & ~(PAGE - 1);
-        ment[n].type = LIMINE_MEMMAP_FRAMEBUFFER;
+        ment[n].type = VXB_SCREEN;
         n++;
     }
     /* keep it sorted: the framebuffer entry goes to its place */
     for (u64 i = n - 1; i > 0 && ment[i].base < ment[i - 1].base; i--) {
-        struct limine_memmap_entry t = ment[i];
+        vxb_mem t = ment[i];
         ment[i] = ment[i - 1];
         ment[i - 1] = t;
     }
-    for (u64 i = 0; i < n; i++)
-        mptr[i] = (struct limine_memmap_entry *)V(&ment[i]);
-    mm->entry_count = n;
-    mm->entries = (struct limine_memmap_entry **)V(mptr);
-    if (qm)
-        qm[5] = V(mm);
-    er->memmap = (void *)V(emap);
-    er->memmap_size = msize;
-    er->desc_size = dsize;
-    er->desc_version = dver;
-    if (qe)
-        qe[5] = V(er);
+    vi->mem_count = n;
+    vi->mem = V(ment);
+    vi->efi_map = V(emap);
+    vi->efi_map_size = msize;
+    vi->efi_desc_size = dsize;
+    vi->efi_desc_version = dver;
+    if (vq)
+        vq[3] = V(vi);
+    else
+        old_answer(vi, ment, mptr);
     jump((u64)pml4, V(stack + 16 * PAGE), k_entry, gdtr);
 }

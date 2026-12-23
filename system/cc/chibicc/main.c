@@ -315,6 +315,12 @@ static void parse_args(int argc, char **argv) {
       exit(0);
     }
 
+    // Violyx: -O0 makes every function the old way, without QBE
+    if (!strcmp(argv[i], "-O0")) {
+      opt_qbe = false;
+      continue;
+    }
+
     // These options are ignored for now.
     if (!strncmp(argv[i], "-O", 2) ||
         !strncmp(argv[i], "-W", 2) ||

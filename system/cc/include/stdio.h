@@ -48,4 +48,5 @@ int remove(const char *);
 int rename(const char *, const char *);
 void perror(const char *);
 FILE *open_memstream(char **, size_t *);
+FILE *fmemopen(void *, size_t, const char *);
 #endif

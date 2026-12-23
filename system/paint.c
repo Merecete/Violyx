@@ -259,20 +259,23 @@ static const char *cname(int c) {
 }
 /* the keys, shown with F1 ("key|what it does") */
 static const char *const PK_de[] = {
-    "Pfeile|Bewegen", "Leertaste|Malen", "D|Stift ab oder auf (malt beim Bewegen)",
-    "Tab|Farbe wählen", "W|Strichstärke wählen", "P|Farbe unter dem Stift aufnehmen",
+    "Pfeile|Bewegen", "Leertaste|Malen (gehalten: beim Bewegen)", "D|Stift ab oder auf (malt beim Bewegen)",
+    "Tab|Farbe wählen", "W|Strichstärke wählen", "P|Pipette: Farbe aus dem Bild",
     "F|Fläche füllen", "U|Rückgängig", "N|Neues Bild", "I|Neues Icon (24 x 24)",
     "O|Öffnen (PNG, JPEG ...)", "S|Speichern (als PNG)",
     "F10|Menü, auch: Icon eines Programms", "|ändern, einem Programm geben", "Esc|Beenden (fragt nach dem Speichern)", 0};
 static const char *const PK_en[] = {
-    "Arrows|Move", "Space|Paint", "D|Pen down or up (paints while moving)", "Tab|Choose colour",
-    "W|Choose line width", "P|Pick the colour under the pen", "F|Fill area", "U|Undo",
+    "Arrows|Move", "Space|Paint (held: while moving)", "D|Pen down or up (paints while moving)", "Tab|Choose colour",
+    "W|Choose line width", "P|Pipette: colour from the picture", "F|Fill area", "U|Undo",
     "N|New image", "I|New icon (24 x 24)", "O|Open (PNG, JPEG ...)", "S|Save (as PNG)",
     "F10|Menu, also: change the icon", "|of a program, give it to one", "Esc|Quit (asks about saving)", 0};
 enum { M_NONE, M_COL, M_ALL, M_SIZE, M_KEYS, M_PROG };
 enum { PA_EDIT, PA_GIVE, PA_RESET }; /* what the list of programs is for */
 typedef struct {
     int px, py, col, pen, size, dirty, mode, sel, top, gc, gr, act;
+    int pick;   /* the pipette: the arrows look for a colour, Space or Enter takes it */
+    int stroke; /* Space is held: one stroke, one step of undo */
+    u64 st_t;   /* when Space was last seen: a pause starts a new stroke */
     char path[VFS_PATH];
     char key[32], ktitle[24]; /* the icon of this program is being changed */
 } paint_t;
@@ -363,8 +366,10 @@ static void list_draw(win_t *w, paint_t *p, const char *title, int n, int lw) {
                 cput8(w, x0 + 3, y0 + 1 + i, 0xDB, CL[q].c, CL[q].c);
                 ui_fixed = 0;
                 ctext(w, x0 + 5, y0 + 1 + i, a, TR(CL[q].de, CL[q].en));
-            } else
+            } else if (k - icon == NCL)
                 ctext(w, x0 + 5, y0 + 1 + i, a, TR("Alle 256 Farben ...", "All 256 colours ..."));
+            else
+                ctext(w, x0 + 5, y0 + 1 + i, a, TR("Pipette: aus dem Bild ...", "Pipette: from the picture ..."));
         } else {
             static const char *sd[3] = {"Fein (1 Pixel)", "Mittel (2 x 2)", "Breit (3 x 3)"},
                               *se[3] = {"Thin (1 pixel)", "Medium (2 x 2)", "Wide (3 x 3)"};
@@ -525,16 +530,14 @@ static void pa_draw(win_t *w) {
                 }
                 int ix = vx + X / s, iy = vy + Y / s;
                 u8 v = cv[iy * PW + ix];
-                if (blink && under(p, ix, iy)) { /* the pen: its colour, with a light/dark edge */
-                    int edge;
-                    if (s == 1)
-                        edge = ix == p->px && iy == p->py;
-                    else
-                        edge = (!under(p, ix - 1, iy) && X % s == 0) ||
-                               (!under(p, ix + 1, iy) && X % s == s - 1) ||
-                               (!under(p, ix, iy - 1) && Y % s == 0) ||
-                               (!under(p, ix, iy + 1) && Y % s == s - 1);
-                    v = !edge ? (u8)p->col : (p->col == 231 || p->col == C_GLOW) ? 16 : 231;
+                if (blink && under(p, ix, iy)) { /* the pen: exactly the colour chosen */
+                    u8 pc = p->pick ? cv[p->py * PW + p->px] : (u8)p->col;
+                    v = pc;
+                    if (p->pick) { /* the pipette: a frame around one pixel, the colour inside */
+                        int edge = (X % s == 0 || X % s == s - 1 || Y % s == 0 || Y % s == s - 1) || s == 1;
+                        if (edge)
+                            v = (pc == 231 || pc == C_GLOW) ? 16 : 231;
+                    }
                 }
                 if (icon && v == 0) /* transparent: a chequer, one square per pixel */
                     v = (u8)(((ix + iy) & 1) ? 240 : 236);
@@ -556,22 +559,27 @@ static void pa_draw(win_t *w) {
     for (int x = 0; x < cols; x++)
         cput(w, x, rows, ' ', a);
     ui_fixed = 1; /* the colour sample keeps the colour of the picture */
-    if (icon && p->col == 0) {
+    int shown = p->pick ? cv[p->py * PW + p->px] : p->col; /* the pipette shows what it finds */
+    if (icon && shown == 0) {
         cput8(w, 1, rows, 0xDF, 240, 236);
         cput8(w, 2, rows, 0xDF, 236, 240);
     } else {
-        cput8(w, 1, rows, 0xDB, (u8)p->col, (u8)p->col);
-        cput8(w, 2, rows, 0xDB, (u8)p->col, (u8)p->col);
+        cput8(w, 1, rows, 0xDB, (u8)shown, (u8)shown);
+        cput8(w, 2, rows, 0xDB, (u8)shown, (u8)shown);
     }
     ui_fixed = 0;
-    const char *cn = cname(p->col);
+    const char *cn = icon && shown == 0 ? TR("Durchsichtig", "Transparent") : cname(shown);
     char num[8];
     if (!cn) {
-        ksnprintf(num, 8, "%d", p->col);
+        ksnprintf(num, 8, "%d", shown);
         cn = num;
     }
     char st[96];
-    if (p->key[0]) /* the icon of a program: where S puts it, and how it becomes a file */
+    if (p->pick)
+        ksnprintf(st, 96, TR("Pipette: %s   Leertaste oder Enter nimmt sie, Esc bricht ab",
+                             "Pipette: %s   Space or Enter takes it, Esc cancels"),
+                  cn);
+    else if (p->key[0]) /* the icon of a program: where S puts it, and how it becomes a file */
         ksnprintf(st, 96, TR("%s   %d,%d   S: für %s   Speichern unter: als Datei",
                              "%s   %d,%d   S: for %s   Save as: as a file"),
                   cn, p->px, p->py, p->ktitle);
@@ -580,7 +588,7 @@ static void pa_draw(win_t *w) {
                   icon ? "Icon 24x24   " : "", cn, p->size, p->px, p->py, p->pen ? TR("ab", "down") : TR("auf", "up"));
     ctext(w, 4, rows, a, st);
     if (p->mode == M_COL)
-        list_draw(w, p, TR("Farbe", "Colour"), NCL + 1 + icon, 22);
+        list_draw(w, p, TR("Farbe", "Colour"), NCL + 2 + icon, 28);
     else if (p->mode == M_SIZE)
         list_draw(w, p, TR("Strichstärke", "Line width"), 3, 20);
     else if (p->mode == M_ALL)
@@ -796,7 +804,7 @@ static void pa_key(win_t *w, key_t k) {
         return;
     }
     if (p->mode != M_NONE) { /* one of the small windows is open */
-        int n = p->mode == M_COL ? NCL + 1 + icon : 3;
+        int n = p->mode == M_COL ? NCL + 2 + icon : 3;
         if (p->mode == M_KEYS) {
             if (K == K_F1 || K == K_ENTER)
                 p->mode = M_NONE;
@@ -834,7 +842,10 @@ static void pa_key(win_t *w, key_t k) {
                     p->mode = M_NONE;
                 } else if (p->sel == NCL + icon)
                     choose(p, M_ALL);
-                else {
+                else if (p->sel == NCL + icon + 1) {
+                    p->mode = M_NONE;
+                    p->pick = 1;
+                } else {
                     p->col = icon && p->sel == 0 ? 0 : CL[p->sel - icon].c;
                     p->mode = M_NONE;
                 }
@@ -842,10 +853,19 @@ static void pa_key(win_t *w, key_t k) {
         }
         return;
     }
-    if (K >= K_MENU && K < K_MENU + 17) { /* the menu: the same as the keys */
+    if (K >= K_MENU && K < K_MENU + 18) { /* the menu: the same as the keys */
         /* in the order of the menu: File, Tools, Icon, Keys (Info is handled by Violyx) */
-        static const u16 mk[] = {'n', 'o', 's', 'S', K_TAB, 'w', 'd', 'f', 'u', 'i', 1, 2, 3, 4, K_F1, 0, 0};
+        static const u16 mk[] = {'n', 'o', 's', 'S', K_TAB, 'p', 'w', 'd', 'f', 'u',
+                                 'i', 5, 1, 2, 3, 4, K_F1, 0};
         K = mk[K - K_MENU];
+        if (K == 5) { /* the picture as a PNG somewhere, without changing what it belongs to */
+            char n[VFS_PATH];
+            strlcpy_(n, p->key[0] ? "" : p->path, VFS_PATH);
+            if (p->key[0]) /* the icon of a program: a file named after it */
+                ksnprintf(n, VFS_PATH, "%s/%s.png", fsx_home(), p->ktitle);
+            psave(n, 1);
+            return;
+        }
         if (K == 4) {
             icons_export();
             return;
@@ -862,6 +882,15 @@ static void pa_key(win_t *w, key_t k) {
             return;
         }
     }
+    if (p->pick) { /* the pipette: only moving, taking and cancelling */
+        if (K == ' ' || K == K_ENTER || K == 'p' || K == 'P') {
+            p->col = cv[p->py * PW + p->px];
+            p->pick = 0;
+            return;
+        }
+        if (K != K_LEFT && K != K_RIGHT && K != K_UP && K != K_DOWN)
+            return;
+    }
     int nx = p->px, ny = p->py;
     if (K == K_LEFT && nx)
         nx--;
@@ -874,7 +903,19 @@ static void pa_key(win_t *w, key_t k) {
     if (nx != p->px || ny != p->py) {
         p->px = nx;
         p->py = ny;
-        if (p->pen)
+        /* paints with the pen down, or while Space is held (scan code 0x39) */
+        int held = !p->pick && key_down(0x39);
+        if (ticks - p->st_t > 70)
+            p->stroke = 0;
+        if (held)
+            p->st_t = ticks;
+        if (held && !p->stroke) {
+            undo_save();
+            p->stroke = 1;
+        }
+        if (!held)
+            p->stroke = 0;
+        if (!p->pick && (p->pen || held))
             dab(p);
         return;
     }
@@ -891,7 +932,7 @@ static void pa_key(win_t *w, key_t k) {
             choose(p, M_SIZE);
             break;
         case 'p':
-            p->col = cv[p->py * PW + p->px];
+            p->pick = 1;
             break;
         case 'd':
             p->pen = !p->pen;
@@ -900,8 +941,13 @@ static void pa_key(win_t *w, key_t k) {
                 dab(p);
             }
             break;
-        case ' ':
-            undo_save();
+        case ' ': /* held down it repeats: one undo for the whole stroke */
+            if (ticks - p->st_t > 70)
+                p->stroke = 0;
+            p->st_t = ticks;
+            if (!p->stroke)
+                undo_save();
+            p->stroke = 1;
             dab(p);
             break;
         case 'f':
@@ -947,6 +993,10 @@ static void pa_key(win_t *w, key_t k) {
 /* Esc: first closes a small window, then asks about saving */
 static int pa_close(win_t *w) {
     paint_t *p = w->st;
+    if (p->pick) {
+        p->pick = 0;
+        return 0;
+    }
     if (p->mode == M_ALL) {
         p->mode = M_COL;
         return 0;
@@ -999,11 +1049,12 @@ void prog_main(void) {
         pload(p, a);
     win_menu(w, TR("Malen", "Paint"),
              TR("Datei|>Neues Bild (N)|>Öffnen ... (O)|>Speichern (S)|>Speichern unter ...|Werkzeug|"
-                ">Farbe ... (Tab)|>Strichstärke ... (W)|>Stift ab/auf (D)|>Fläche füllen (F)|>Rückgängig (U)|"
-                "Icon|>Neues Icon (I)|>Icon eines Programms ändern ...|>Icon einem Programm geben ...|"
+                ">Farbe ... (Tab)|>Pipette (P)|>Strichstärke ... (W)|>Stift ab/auf (D)|>Fläche füllen (F)|"
+                ">Rückgängig (U)|Icon|>Neues Icon (I)|>Als PNG-Datei speichern ...|>Icon eines Programms ändern ...|>Icon einem Programm geben ...|"
                 ">Original-Icon zurück ...|>Alle Icons als PNG speichern|Tasten (F1)|*Info",
                 "File|>New image (N)|>Open ... (O)|>Save (S)|>Save as ...|Tools|>Colour ... (Tab)|"
-                ">Line width ... (W)|>Pen down/up (D)|>Fill area (F)|>Undo (U)|Icon|>New icon (I)|"
+                ">Pipette (P)|>Line width ... (W)|>Pen down/up (D)|>Fill area (F)|>Undo (U)|Icon|>New icon (I)|"
+                ">Save as a PNG file ...|"
                 ">Change the icon of a program ...|>Give the icon to a program ...|>Back to the original icon ...|"
                 ">Save all icons as PNG|Keys (F1)|*Info"));
 }

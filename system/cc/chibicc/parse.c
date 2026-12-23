@@ -1286,6 +1286,18 @@ static void initializer2(Token **rest, Token *tok, Initializer *init) {
   }
 
   if (init->ty->kind == TY_UNION) {
+    // Violyx: a union can be initialized with another union too (`union U x = f();`), not
+    // only its first member with the value
+    if (!equal(tok, "{")) {
+      Token *start = tok;
+      Node *expr = assign(rest, tok);
+      add_type(expr);
+      if (expr->ty->kind == TY_UNION) {
+        init->expr = expr;
+        return;
+      }
+      tok = start;
+    }
     union_initializer(rest, tok, init);
     return;
   }
@@ -1396,7 +1408,7 @@ static Node *create_lvar_init(Initializer *init, Type *ty, InitDesg *desg, Token
     return node;
   }
 
-  if (ty->kind == TY_UNION) {
+  if (ty->kind == TY_UNION && !init->expr) {
     Member *mem = init->mem ? init->mem : ty->members;
     InitDesg desg2 = {desg, 0, mem};
     return create_lvar_init(init->children[mem->idx], mem->ty, &desg2, tok);
@@ -2096,10 +2108,44 @@ static double eval_double(Node *node) {
 // However, if a given expression is of form `A.x op= C`, the input is
 // converted to `tmp = &A, (*tmp).x = (*tmp).x op C` to handle assignments
 // to bitfields.
+// Violyx: an expression without side effects, cheap to work out twice
+static bool pure_expr(Node *n, int depth) {
+  if (depth > 8)
+    return false;
+  switch (n->kind) {
+  case ND_VAR:
+  case ND_NUM:
+    return true;
+  case ND_MEMBER:
+  case ND_DEREF:
+  case ND_CAST:
+  case ND_ADDR:
+    return pure_expr(n->lhs, depth + 1);
+  case ND_ADD:
+  case ND_SUB:
+  case ND_MUL:
+  case ND_BITAND:
+  case ND_BITOR:
+  case ND_SHL:
+  case ND_SHR:
+    return pure_expr(n->lhs, depth + 1) && pure_expr(n->rhs, depth + 1);
+  }
+  return false;
+}
+
 static Node *to_assign(Node *binary) {
   add_type(binary->lhs);
   add_type(binary->rhs);
   Token *tok = binary->tok;
+
+  // Violyx: `A op= B` as `A = A op B` when A has no side effects (a variable, a member of one,
+  // an element a[i], *p): without the pointer to A that the general way below takes, a local
+  // variable (the counter of a loop) can stay in a register (QBE, qbegen.c)
+  if (!binary->lhs->ty->is_atomic && pure_expr(binary->lhs, 0) &&
+      (binary->lhs->kind == ND_VAR || binary->lhs->kind == ND_MEMBER ||
+       binary->lhs->kind == ND_DEREF))
+    return new_binary(ND_ASSIGN, binary->lhs,
+                      new_binary(binary->kind, binary->lhs, binary->rhs, tok), tok);
 
   // Convert `A.x op= C` to `tmp = &A, (*tmp).x = (*tmp).x op C`.
   if (binary->lhs->kind == ND_MEMBER) {
@@ -3319,7 +3365,7 @@ static Token *function(Token *tok, Type *basety, VarAttr *attr) {
   fn->params = locals;
 
   if (ty->is_variadic)
-    fn->va_area = new_lvar("__va_area__", array_of(ty_char, 136));
+    fn->va_area = new_lvar("__va_area__", array_of(ty_char, 200));
   fn->alloca_bottom = new_lvar("__alloca_size__", pointer_to(ty_char));
 
   tok = skip(tok, "{");

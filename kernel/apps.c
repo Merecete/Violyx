@@ -718,19 +718,34 @@ static void lp_draw(void) {
                 px = u;
         }
         if (px) { /* a picture: transparent where 0, so the tile shows through */
-            static u8 tile[PC * PV][2][576];
+            static u8 tile[PC * PV][2][32 * 32];
             static int key[PC * PV], bank[PC * PV];
-            int t = i - top * PC, k = (i * 2 + sel + 1) + ov_gen * 4096; /* a new picture: new cells */
+            int t = i - top * PC, k = (i * 2 + sel + 1) + ov_gen * 4096 + (cfg_scheme << 24); /* a new picture: new cells */
             if (key[t] != k) { /* other content, other id: the screen draws the cells anew */
                 key[t] = k;
                 bank[t] ^= 1;
             }
             u8 *b = tile[t][bank[t]];
-            for (int q = 0; q < 576; q++)
-                b[q] = px[q] ? px[q] : bg;
-            for (int r = 0; r < 3; r++)
-                for (int c = 0; c < 6; c++)
-                    gput(tx + 4 + c, ty + 1 + r, (u8)(224 + t + 8 * bank[t]), b, 24, c, r);
+            u8 id = (u8)(224 + t + 8 * bank[t]);
+            if (cfg_scheme == 1 || cfg_scheme == 3) {
+                /* Dark, Yellow: black windows; each icon stands on a dark grey tile of its own,
+                   32 x 32 dots with the icon in the middle, so black shows */
+                u8 tc = 234; /* just lighter than black */
+                for (int q = 0; q < 32 * 32; q++) {
+                    int qx = q % 32 - 4, qy = q / 32 - 4;
+                    u8 v = qx >= 0 && qx < 24 && qy >= 0 && qy < 24 ? px[qy * 24 + qx] : 0;
+                    b[q] = v ? v : tc;
+                }
+                for (int r = 0; r < 4; r++)
+                    for (int c = 0; c < 8; c++)
+                        gput(tx + 3 + c, ty + r, id, b, 32, c, r);
+            } else {
+                for (int q = 0; q < 576; q++)
+                    b[q] = px[q] ? px[q] : bg;
+                for (int r = 0; r < 3; r++)
+                    for (int c = 0; c < 6; c++)
+                        gput(tx + 4 + c, ty + 1 + r, id, b, 24, c, r);
+            }
         } else
             for (int r = 0; r < 3; r++) {
                 const char *ic = inst ? ipr[i - NP].icon[r] : progs[i].ic[r];

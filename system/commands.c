@@ -745,6 +745,8 @@ static void sh_complete(sh_t *s) {
     ksnprintf(nt, sizeof nt, "%s%s%s", quote ? "\"" : "", dirp, name);
     if (ncand == 1) {
         int k = (int)strlen(nt);
+        if (k > (int)sizeof nt - 3) /* a very long name: no room for the end, and it would not */
+            return;                 /* fit into the input line anyway */
         if (cdir[0])
             nt[k++] = '/';
         else {

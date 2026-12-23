@@ -26,7 +26,7 @@ static const char *hdr(const char *h, const char *end, const char *n) {
     }
     return 0;
 }
-static int xtoi(const char **p) {
+static int xtoi(const char **p) { /* a chunk length; more than 1 GB counts as 1 GB */
     int v = 0;
     for (;; (*p)++) {
         char c = **p;
@@ -35,7 +35,7 @@ static int xtoi(const char **p) {
                                                : -1;
         if (d < 0)
             break;
-        v = v * 16 + d;
+        v = v < (1 << 26) ? v * 16 + d : 1 << 30; /* never overflows into a negative length */
     }
     return v;
 }
@@ -50,8 +50,8 @@ static int unchunk(char *b, int n) {
         p = q + 2;
         if (!l)
             break;
-        if (p + l > e)
-            l = e - p;
+        if (l > e - p)
+            l = (int)(e - p);
         memmove(o, p, l);
         o += l;
         p += l + 2;

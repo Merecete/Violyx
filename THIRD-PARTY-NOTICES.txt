@@ -14,10 +14,6 @@ included when Violyx is redistributed, also as a prebuilt image.
 Component                License
   What it does, where the license text is
 ------------------------------------------------------------------
-kernel/limine.h          0BSD
-  definitions of the Limine boot protocol, the way Boot-Cat
-  hands the kernel what it needs (no code of the Limine boot
-  loader is in Violyx), in the file header
 lwIP 2.2.1               BSD-3-Clause
   TCP/IP stack, third_party/lwip/COPYING
 Mbed TLS 3.6.7           Apache-2.0 (chosen from
@@ -59,6 +55,9 @@ Spleen 8x16              BSD-2-Clause
 chibicc                  MIT
   the C compiler cc (system/cc/chibicc, adapted, and
   system/cc/include-cc), system/cc/chibicc/LICENSE
+QBE 1.3                  MIT
+  the optimizing backend of the C compiler cc
+  (third_party/qbe, adapted), third_party/qbe/LICENSE
 ATSC A/52 tables         data from a public standard
   two number tables of the AC3 decoder in XZN (latab, hth in
   sdk/examples/xzncodec.h), from ATSC A/52:2018

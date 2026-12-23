@@ -14,7 +14,7 @@ INC     = -Ikernel/lwip_port -Ikernel/libc -I$(LW)/include -I$(MB)/include -Iker
 # the parts of Mbed TLS the kernel needs to check the signature of an update (kernel/sig.c)
 KMB     = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
 KMBOBJ  = $(patsubst %,build/mb/%.o,$(KMB))
-OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o $(LWOBJ) $(KMBOBJ)
+OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootold.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o $(LWOBJ) $(KMBOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
 build/font.h: tools/mkfont.py
 	@mkdir -p build
@@ -128,11 +128,25 @@ CCHOST  = build/host/chibicc
 CCLIB   = string stdlib stdio ctype math misc vx
 CCC     = $(filter-out $(CCDIR)/chibicc/main.c,$(wildcard $(CCDIR)/chibicc/*.c))
 CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
-CCOBJ   = $(patsubst $(CCDIR)/chibicc/%.c,build/cc/c_%.o,$(CCC)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o
+CCOBJ   = $(patsubst $(CCDIR)/chibicc/%.c,build/cc/c_%.o,$(CCC)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/qbe.o
+# QBE (third_party/qbe), the optimizing backend of cc: all its files as one object that shows only
+# qbe_compile, so its names do not meet those of chibicc and the C library
+QBESRC  = $(wildcard third_party/qbe/*.c) $(wildcard third_party/qbe/amd64/*.c)
+QBEHDR  = third_party/qbe/all.h third_party/qbe/ops.h third_party/qbe/amd64/all.h
+build/cc/qbe.o: $(QBESRC) $(QBEHDR)
+	@mkdir -p build/cc/qbe
+	$(foreach f,$(QBESRC),$(CC) $(CCU) -std=gnu99 -Ithird_party/qbe -c $(f) -o build/cc/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o &&) true
+	ld -r -o build/cc/qbe/all.o $(foreach f,$(QBESRC),build/cc/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o)
+	objcopy --keep-global-symbol=qbe_compile build/cc/qbe/all.o $@
+build/host/qbe.o: $(QBESRC) $(QBEHDR)
+	@mkdir -p build/host/qbe
+	$(foreach f,$(QBESRC),gcc -O2 -std=gnu99 -w -Ithird_party/qbe -c $(f) -o build/host/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o &&) true
+	ld -r -o build/host/qbe/all.o $(foreach f,$(QBESRC),build/host/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o)
+	objcopy --keep-global-symbol=qbe_compile build/host/qbe/all.o $@
 CCHDR   = $(wildcard $(CCDIR)/include/*.h) $(wildcard $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h
-$(CCHOST): $(wildcard $(CCDIR)/chibicc/*.c) $(CCDIR)/chibicc/chibicc.h
+$(CCHOST): $(wildcard $(CCDIR)/chibicc/*.c) $(CCDIR)/chibicc/chibicc.h build/host/qbe.o
 	@mkdir -p build/host
-	gcc -O2 -std=c11 -w -o $@ $(wildcard $(CCDIR)/chibicc/*.c)
+	gcc -O2 -std=c11 -w -o $@ $(wildcard $(CCDIR)/chibicc/*.c) build/host/qbe.o
 # the C library for programs, one assembly file per source (static names stay apart)
 CCLS    = $(patsubst %,build/cc/lib/%.s,$(CCLIB) violyx)
 build/cc/lib/violyx.s: sdk/violyx.c sdk/violyx.h $(CCHOST) $(CCHDR)
@@ -185,10 +199,10 @@ build/fat.o: build/cp437.h kernel/fat.h kernel/viofs.h
 build/iso9660.o: build/cp437.h kernel/iso9660.h kernel/viofs.h
 build/cdda.o: build/cp437.h kernel/cdda.h kernel/viofs.h
 # the licence texts, shown under System > About Violyx > L
-LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE system/cc/chibicc/LICENSE third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
+LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE system/cc/chibicc/LICENSE third_party/qbe/LICENSE third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
 build/licdata.h: $(LICFILES) tools/mkccdata.py
 	@mkdir -p build
-	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'chibicc=system/cc/chibicc/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
+	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'chibicc=system/cc/chibicc/LICENSE' 'QBE=third_party/qbe/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
 build/ui.o: build/licdata.h
 build/drives.o: kernel/iso9660.h
 build/exfat.o: build/cp437.h kernel/exfat.h kernel/viofs.h
@@ -234,7 +248,7 @@ BCMBF   = -U_WIN32 -U_WIN64 -U_MSC_VER -nostdinc -isystem $(shell clang -print-r
 build/boot/mb/%.o: $(MB)/library/%.c boot/bc_mbed_config.h
 	@mkdir -p build/boot/mb
 	$(BCC) $(BCMBF) -c $< -o $@
-build/boot/BOOTX64.EFI: boot/bootcat.c boot/efi.h kernel/limine.h kernel/viofs.c kernel/viofs.h build/font.h build/keymode system/update_key.h boot/bc_mbed_config.h $(if $(KEY),$(BCMBOBJ))
+build/boot/BOOTX64.EFI: boot/bootcat.c boot/efi.h kernel/vxboot.h kernel/viofs.c kernel/viofs.h build/font.h build/keymode system/update_key.h boot/bc_mbed_config.h $(if $(KEY),$(BCMBOBJ))
 	@mkdir -p build/boot
 	$(BCC) $(if $(KEY),-DBC_SIGNED -Isystem $(BCMBF:-w=)) -c boot/bootcat.c -o build/boot/bootcat.o
 	$(BCC) -c kernel/viofs.c -o build/boot/viofs.o

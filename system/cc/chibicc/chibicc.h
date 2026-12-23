@@ -171,6 +171,8 @@ struct Obj {
 
   // Local variable
   int offset;
+  int qslot; // Violyx: its slot in QBE (qbegen.c)
+  int qcalls; // Violyx: how often the program calls this function (qbegen.c, for inlining)
 
   // Global variable or function
   bool is_function;
@@ -448,6 +450,18 @@ void add_type(Node *node);
 //
 
 void codegen(Obj *prog, FILE *out);
+
+//
+// qbegen.c (Violyx): functions for the optimizing backend QBE
+//
+
+bool qbe_can(Obj *fn);
+void qbe_prepare(Obj *prog);
+bool qbe_calls_setjmp(Obj *fn);
+void qbe_function(Obj *fn, FILE *out, FILE *types);
+void qbe_reset(void);
+int qbe_compile(FILE *in, FILE *out); // third_party/qbe: IL in, assembly out
+extern bool opt_qbe;                   // 0: everything the old way (cc -O0)
 int align_to(int n, int align);
 
 //
