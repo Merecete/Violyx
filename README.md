@@ -1,6 +1,6 @@
 # Violyx
 
-**A keyboard-optimised 64-bit operating system for x86 PCs, built on a 256-colour grid.**
+**A keyboard-optimised 64-bit operating system for x86 PCs, built on a 256-colour grid of 8x16-pixel characters (640x400 or more, enlarged to fit the screen).**
 
 Violyx is written from scratch, with its own kernel, drivers, file system, boot loader and
 programs. There is no Linux underneath. It boots on UEFI with its own boot loader Boot-Cat, goes
