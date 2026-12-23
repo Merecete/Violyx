@@ -116,7 +116,7 @@ The finished images are in the `build` folder.
 
 - UEFI only, no start on old BIOS computers
 - The browser has no JavaScript and no style sheets, many modern sites will not work
-- Network cards: Intel E1000 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
+- Network cards: Intel E1000, I217/I218/I219 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
 - One monitor, no sound over HDMI
 - Installing next to another system needs a GPT disk
 - Windows (NTFS) is only reduced to the end of its last data, nothing is moved
