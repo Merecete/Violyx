@@ -78,7 +78,7 @@ used for the build tools.
 
 ## Try it
 
-Download `Violyx_v0.5.1.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
+Download `Violyx_v0.5.2.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
 
 **VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, turn on
 *Enable EFI* under System, and start it from the ISO. For internet, choose the network adapter
@@ -92,7 +92,7 @@ qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.5.1.iso -m 512 -nic user,model
 
 On a Mac with Homebrew, use `-bios "$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd"`.
 
-**Real PC:** write `Violyx_v0.5.1.img` to a USB stick (for example with Rufus in DD mode, this
+**Real PC:** write `Violyx_v0.5.2.img` to a USB stick (for example with Rufus in DD mode, this
 erases the stick), turn off Secure Boot and start from the stick.
 
 Once it runs, **F1** shows the help and **F2** all programs. All keys are in the
