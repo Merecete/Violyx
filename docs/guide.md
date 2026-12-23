@@ -70,6 +70,24 @@ Written to a USB stick, the image has only 32 MB for your files. At the first st
 to grow this data area to the whole stick; your files are kept. Later the command `grow` does the
 same.
 
+## Screen and resolution
+
+Violyx draws everything on a grid of characters, each 8x16 pixels, in 256 colours. On a large
+screen the whole picture is enlarged by a whole number (2x, 3x, ...), so that the grid is at
+least 640x400 pixels and stays sharp; what is left over becomes a thin black border. Boot-Cat
+starts the screen in its native resolution, or at most 1920x1200 if the screen does not report it.
+
+| Screen | Enlarged | Violyx resolution | Characters |
+|---|---|---|---|
+| 1280x800 | 2x | 640x400 | 80x25 |
+| 1920x1080 (Full HD) | 2x | 960x528 | 120x33 |
+| 2560x1440 | 3x | 848x480 | 106x30 |
+| 3840x2160 (4K) | 5x | 768x432 | 96x27 |
+
+So Violyx always works at a resolution between 640x400 and just under 1280x800, about like a
+computer of the late 80s or early 90s, only with more colours. On screens smaller than 1280x800
+it uses the real resolution.
+
 ## Browser
 
 | Key | Action |
