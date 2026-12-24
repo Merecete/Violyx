@@ -1,10 +1,12 @@
 # Violyx
 
-**A keyboard-optimised 64-bit operating system for x86 PCs, built on a 256-colour grid of 8x16-pixel characters (640x400 or more, enlarged to fit the screen).**
+**A computer that belongs to you again: a keyboard-only 64-bit operating system for x86 PCs,
+written from scratch.**
 
-Violyx is written from scratch, with its own kernel, drivers, file system, boot loader and
-programs. There is no Linux underneath. It boots on UEFI with its own boot loader Boot-Cat, goes
-online, plays music and games, all without a mouse.
+Violyx has its own kernel, drivers, file system, boot loader and programs, with no Linux
+underneath. It boots on UEFI with its own boot loader Boot-Cat, goes online, plays music and
+internet radio, shows pictures and runs games, all without a mouse. You write a program, press
+F8, and it runs.
 
 This project was created with the help of AI. It is written in C and x86-64 assembly, Python is
 used for the build tools.
@@ -18,26 +20,43 @@ used for the build tools.
 
 | | | |
 |---|---|---|
-| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Blue](docs/violyx-green.png) |
+| ![Dark](docs/violyx-dark.png) | ![Light](docs/violyx-light.png) | ![Green](docs/violyx-green.png) |
 
-> Violyx keeps programs apart and checks its own start, updates and HTTPS connections, but it has
-> no user login or encryption yet and has not been independently audited. Keep sensitive data
-> elsewhere.
+## Why Violyx?
+
+Remember when a computer was yours the moment you switched it on? When you could type a few lines
+and watch them come alive, and nothing stood between you and the machine? Violyx brings that
+feeling to the PC you already own.
+
+- **Keyboard first:** every action has a clear key, and the keys that work are always shown on
+  screen. Not because a mouse would not work, but because you will not miss it.
+- **Write it, run it:** open a C or BASIC file in Write and press F8. Violyx builds a real
+  program, with the icon you painted next to it, and puts it in the program overview.
+- **Nothing behind your back:** no user accounts, no passwords to remember. A program asks once
+  before it goes online, uses the microphone or opens a drive, and to erase a partition you type
+  the word DELETE.
+- **No door from outside:** Violyx opens no network ports and runs no servers. It only goes out,
+  and only when a program you allowed asks to.
+- **Carry it or install it:** a USB stick with Violyx is a complete system, not a live system:
+  what you save stays on it. Or install it on the PC's own drive, next to Windows or on its own.
+- **Small, but complete:** 256 colours on a grid of 8x16-pixel characters, enlarged to fit the
+  screen (640x400 or more). No GPU needed, always fast.
 
 ## What's inside
 
-- Windowed text desktop, controlled entirely by keyboard, with seven colour schemes and screen
-  savers
-- Screenshots with the Print Screen key, saved as PNG in the home folder
-- Voice notes from a microphone, on the mainboard or over USB
+- Windowed text desktop, controlled entirely by keyboard, with seven colour schemes, screen savers
+  and icons that keep their colours in every scheme
 - Web browser with HTTPS, images, tabs, bookmarks and downloads
-- Write, Files, Console, Calculator, Calendar, Clock, Image viewer and Paint (also for program
-  icons)
-- XZN music player for MP3, OGG, FLAC, WAV, AIFF, WavPack, DSD, AC3 and more, plays audio CDs,
-  finds their track names online and rips them to FLAC, OGG or WAV, edits tags
+- Write, Files, Console, Calculator, Calendar, Clock, Image viewer, Voice notes and Paint, with a
+  pipette and an icon editor for program icons; Files opens a Console in any folder
+- XZN music player for MP3, OGG, FLAC, WAV, AIFF, WavPack, DSD, AC3 and more, with internet radio
+  (MP3 and Ogg Vorbis stations), plays audio CDs, finds their track names online and rips them to
+  FLAC, OGG or WAV, edits tags
 - Games in pixel graphics: Pong (also for two players), Invaders, Byte-Runner, Mines, Snake, Bricks
   and Laser-Defence
-- Sound, wired network, USB sticks and SD cards (FAT32 and exFAT), CDs and DVDs, English and German
+- Screenshots with the Print Screen key, saved as PNG in the home folder
+- Sound, wired network (up to four programs online at once), USB sticks and SD cards (FAT32 and
+  exFAT), CDs and DVDs, English and German
 - Boot-Cat, its own boot loader with a boot manager: Windows, Linux and other systems are listed,
   also on USB sticks and SD cards; the one started last starts after 5 seconds
 - Installer for the entire disk or next to Windows or another system
@@ -51,8 +70,9 @@ used for the build tools.
 
 - Every program runs in its own protected memory, so a crash only ends that program
 - Installed programs only reach `/home`, `/downloads` and the drives in `/drives`, never the
-  system files
+  system files; each drive is opened only after you allow it once
 - A program goes online or uses the microphone only after you allow it, and only that program
+- Violyx accepts no connections from outside: no open ports, no servers
 - HTTPS checks the certificate of every site and refuses forged or invalid ones
 - Updates are signed and checked before they are installed, the boot files cannot be changed by
   any program
@@ -63,10 +83,16 @@ used for the build tools.
 - Stack and heap of each program lie at a new random place on every start, and a stack guard
   stops a program at once when it writes past the end of an array
 
+> Violyx deliberately has no user accounts or passwords, and it has no encryption: whoever has
+> the PC or its disk can read the files. It has not been independently audited. Keep sensitive
+> data elsewhere.
+
 ### Programming
 
 - Built-in C compiler and Violyx BASIC (commands in English and German): write a program in
   Write and start it with F8, or build it in the Console with `cc`, right on Violyx
+- The compiler optimizes with QBE, so programs built in Violyx run about as fast as those built
+  with gcc and the SDK
 - Examples for BASIC and C in `/home/Examples`
 - [SDK](sdk/README.md) in C with one header, `violyx.h`: text grid with 256 colours, pictures,
   keyboard, files, dialogs, network and HTTPS, sound, recording and screen savers
@@ -78,7 +104,7 @@ used for the build tools.
 
 ## Try it
 
-Download `Violyx_v0.5.2.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
+Download `Violyx_v0.5.3.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
 
 **VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, turn on
 *Enable EFI* under System, and start it from the ISO. For internet, choose the network adapter
@@ -87,22 +113,21 @@ Download `Violyx_v0.5.2.iso` from the [Releases](../../releases) page. Violyx ne
 **QEMU:**
 
 ```sh
-qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.5.1.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-output
+qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.5.3.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-output
 ```
 
 On a Mac with Homebrew, use `-bios "$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd"`.
 
-**Real PC:** write `Violyx_v0.5.2.img` to a USB stick (for example with Rufus in DD mode, this
-erases the stick), turn off Secure Boot and start from the stick.
+**Real PC:** write `Violyx_v0.5.3.img` to a USB stick (for example with Rufus in DD mode, this
+erases the stick), turn off Secure Boot and start from the stick. To install Violyx on the
+internal drive, choose System > Install.
 
 Once it runs, **F1** shows the help and **F2** all programs. All keys are in the
 [guide](docs/guide.md).
 
 ## Build it yourself
 
-On Linux:
-
-You need git, gcc, make, nasm, binutils, clang, lld and python3
+On Linux, you need git, gcc, make, nasm, binutils, clang, lld and python3:
 
 ```sh
 git clone https://github.com/Merecete/Violyx.git
@@ -117,10 +142,10 @@ The finished images are in the `build` folder.
 - UEFI only, no start on old BIOS computers
 - The browser has no JavaScript and no style sheets, many modern sites will not work
 - Network cards: Intel E1000, I217/I218/I219 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
+- Internet radio plays MP3 and Ogg Vorbis, not AAC or Opus
 - One monitor, no sound over HDMI
 - Installing next to another system needs a GPT disk
 - Windows (NTFS) is only reduced to the end of its last data, nothing is moved
-- No user login and no encryption yet: whoever has the PC or its disk can read the files
 
 ## License
 
