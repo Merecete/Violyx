@@ -421,6 +421,7 @@ static mbedtls_ssl_context sss; /* the stream's own TLS state, apart from vxh_ge
 static int s_open, s_tls, s_chunked, s_ch;   /* s_ch: chunk state, see s_dechunk */
 static long s_left;                          /* bytes left in the chunk */
 static unsigned char s_pre[4096];            /* sound that came with the header */
+static long s_tn, s_ti;                      /* the chunked reader's buffer: what is in it */
 static int s_pren, s_prei;
 static void s_end(void) {
     if (s_open && s_tls) {
@@ -432,6 +433,7 @@ static void s_end(void) {
     if (s_open)
         vx_disconnect();
     s_open = s_tls = 0;
+    s_tn = s_ti = 0; /* nothing of this stream may be read as the start of the next one */
 }
 void vxh_close(void) {
     s_end();
@@ -730,30 +732,29 @@ long vxh_read(void *buf, long max) {
     if (!s_chunked)
         return s_raw(b, max);
     static unsigned char t[8192];
-    static long tn, ti;
-    if (ti >= tn) {
+    if (s_ti >= s_tn) {
         long k = s_raw(t, sizeof t);
         if (k <= 0)
             return k;
-        tn = k;
-        ti = 0;
+        s_tn = k;
+        s_ti = 0;
     }
     long o = 0;
-    while (ti < tn && o < max) {
-        unsigned char c = t[ti];
+    while (s_ti < s_tn && o < max) {
+        unsigned char c = t[s_ti];
         if (s_ch == 2) {
-            long k = tn - ti < s_left ? tn - ti : s_left;
+            long k = s_tn - s_ti < s_left ? s_tn - s_ti : s_left;
             if (k > max - o)
                 k = max - o;
-            memcpy(b + o, t + ti, (size_t)k);
+            memcpy(b + o, t + s_ti, (size_t)k);
             o += k;
-            ti += k;
+            s_ti += k;
             s_left -= k;
             if (!s_left)
                 s_ch = 3;
             continue;
         }
-        ti++;
+        s_ti++;
         if (s_ch == 0) {
             int d = hexv((char)c);
             if (d >= 0) {

@@ -473,8 +473,10 @@ int dns_start(int s, const char *name) {
     q->tries = 0;
     q->again = 0;
     size_t l = strlen(name);
-    if (l >= sizeof q->name)
+    if (l >= sizeof q->name) {
+        q->st = -1; /* otherwise dns_poll would say "still running" for ever */
         return -1;
+    }
     memcpy(q->name, name, l + 1);
     err_t e = dns_gethostbyname(name, &q->ip, dns_cb2, dns_arg(s));
     if (e == ERR_OK)
@@ -679,8 +681,13 @@ int tcp_recv_nb(int s, void *b, size_t n) {
         d[k++] = c->rx[c->rt];
         c->rt = (c->rt + 1) % RXS;
     }
-    if (c->tp)
-        tcp_recved(c->tp, k);
+    /* tcp_recved takes at most 65535 at a time (u16): 65536 would announce 0 bytes, the
+     * window would shrink for good and the connection stall */
+    for (size_t r = k; c->tp && r;) {
+        u16_t m = r > 0xFFFF ? 0xFFFF : (u16_t)r;
+        tcp_recved(c->tp, m);
+        r -= m;
+    }
     return (int)k;
 }
 void tcp_end(int s) {

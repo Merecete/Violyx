@@ -705,9 +705,8 @@ void spindle_run(void) {
         if (m >= 0) {
             if (sp_menu(m))
                 break; /* a window opened or closed: back to the desktop */
-            if (!nw)
+            if (!nw || !sp_take()) /* the menu may have changed what a window shows */
                 break;
-            sp_take(); /* the menu may have changed what a window shows */
             redraw = 1;
             continue;
         }
