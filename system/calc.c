@@ -214,13 +214,24 @@ static void ca_draw(win_t *w) {
     int by = ch(w) - BR * 2 + 1; /* buttons at the bottom, one empty row between them */
     if (by < 3)
         by = ch(w) - BR;
-    int step = by == ch(w) - BR ? 1 : 2;
+    int step = by == ch(w) - BR ? 1 : 2, hx = 1;
+    /* a big window (zoomed): the whole calculator in the middle, the sums above it lined up
+     * with the buttons, instead of the buttons at the bottom and the sums far on the left */
+    if (ch(w) > 16) {
+        int hr = ch(w) - (2 + BR * 2 - 1) - 2; /* room for the sums: at most eight */
+        if (hr > 8)
+            hr = 8;
+        int bh = hr + 2 + BR * 2 - 1; /* the sums, the input and its line, the buttons */
+        by = (ch(w) - bh) / 2 + hr + 2;
+        step = 2;
+        hx = x0;
+    }
     /* the sums before, the last ones on top of the input */
-    int dy = by - 2, room = dy;
+    int dy = by - 2, room = hx == 1 || dy < 8 ? dy : 8;
     for (int i = 0; i < c->hn && i < room; i++)
-        ctext(w, 1, dy - 1 - i, DIM, c->hist[c->hn - 1 - i]);
+        ctext(w, hx, dy - 1 - i, DIM, c->hist[c->hn - 1 - i]);
     /* the input, on the right like on a calculator */
-    for (int x = 0; x < W_; x++)
+    for (int x = hx == 1 ? 0 : x0; x < (hx == 1 ? W_ : x0 + gw); x++)
         cput(w, x, dy, ' ', AT(C_PANEL, C_GLOW));
     int n = c->n ? c->n : 1, ix = x0 + gw - n;
     if (ix < 1)

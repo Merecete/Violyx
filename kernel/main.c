@@ -315,6 +315,7 @@ typedef struct {
     char spkg[24]; /* the installed screen saver (saver = SAVERS + 1) */
     int intro;     /* startup sound: 0 on (also in settings of older versions), 2 off */
     int ex;        /* 1: the examples for programming were put into /home/Examples */
+    int spin;      /* window view: 0 normal, 1 the spindle */
 } cfg_t;
 int cfg_intro = 1;
 extern const char intro_pcm[], intro_pcm_end[];
@@ -393,7 +394,7 @@ void rtc_set(const rtc_t *t) {
 int cfg_save(void) {
     cfg_t c = {0x32464356,  time_off,    cfg_wall,       cfg_lang,      cfg_kbd,
                cfg_vol + 1, cfg_out + 1, scheme_id(cfg_scheme) + 1, cfg_saver + 1, cfg_swait + 1, cfg_seen, cfg_grow, {0},
-               cfg_intro ? 0 : 2, cfg_ex};
+               cfg_intro ? 0 : 2, cfg_ex, cfg_spin};
     strlcpy_(c.spkg, cfg_saver_pkg, 24);
     return fs_ok() ? vfs_write(CFG_NAME, &c, sizeof c, fs_now()) : -1;
 }
@@ -426,6 +427,7 @@ void cfg_load(void) {
         cfg_grow = c.grow == 1;
         cfg_intro = c.intro != 2;
         cfg_ex = c.ex == 1;
+        cfg_spin = c.spin == 1;
     }
 }
 /* Orderly end before restart or power off: a message, the sound fades out, every drive empties

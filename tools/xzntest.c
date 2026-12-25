@@ -76,6 +76,12 @@ typedef struct {
     int status;
     char err[80];
 } vxh_res;
+typedef struct {
+    char type[48];
+    char name[64];
+    long metaint;
+    int kbps;
+} vxh_sinfo;
 long vxh_get(const char *host, const char *path, const char *hd, char *buf, long max, vxh_res *r) {
     fprintf(stderr, "GET https://%s%s\n%s", host, path, hd);
     const char *f = getenv("MB_JSON");
@@ -95,8 +101,42 @@ long vxh_get(const char *host, const char *path, const char *hd, char *buf, long
 void vxh_sha1(const void *b, size_t n, unsigned char *o) {
     SHA1(b, n, o);
 }
+/* the radio: a recorded stream with title blocks, given out in pieces of random size */
+static FILE *rx;
+int vxh_open(const char *url, const char *hd, vxh_res *r, vxh_sinfo *si) {
+    memset(si, 0, sizeof *si);
+    rx = fopen(url, "rb");
+    if (!rx)
+        return -1;
+    size_t l = strlen(url);
+    int ogg = l > 4 && !strcmp(url + l - 4, ".ogg");
+    si->metaint = ogg ? 0 : 8000;
+    strcpy(si->type, ogg ? "application/ogg" : "audio/mpeg");
+    return 0;
+}
+long vxh_read(void *b, long max) {
+    if (!rx)
+        return -1;
+    long k = rand() % 3 ? rand() % 20000 + 1 : 0;
+    if (k > max)
+        k = max;
+    long n = (long)fread(b, 1, (size_t)k, rx);
+    return k && !n ? -1 : n;
+}
+void vxh_close(void) {
+    if (rx)
+        fclose(rx);
+    rx = 0;
+}
+long xt_radio(const char *file, char *last);
 long xt_mb(const char *toc, int tracks);
 int main(int ac, char **av) {
+    if (ac == 3 && !strcmp(av[1], "--radio")) {
+        char t[200];
+        long fr = xt_radio(av[2], t);
+        printf("radio: %ld frames, last title [%s]\n", fr, t);
+        return fr > 0 ? 0 : 1;
+    }
     if (ac == 4 && !strcmp(av[1], "--mb"))
         return (int)xt_mb(av[2], atoi(av[3]));
     for (int i = 1; i < ac; i++) {

@@ -204,6 +204,7 @@ static mbedtls_entropy_context en;
 static mbedtls_ctr_drbg_context dr;
 static int ready;
 static long deadline;
+static int nowait; /* the stream reads without waiting: "nothing yet" goes back to the caller */
 static int b_send(void *c, const unsigned char *b, size_t n) {
     for (;;) {
         long r = vx_send(b, n);
@@ -221,6 +222,8 @@ static int b_recv(void *c, unsigned char *b, size_t n) {
             return (int)r;
         if (r == 0)
             return MBEDTLS_ERR_SSL_CONN_EOF;
+        if (r == VX_AGAIN && nowait)
+            return MBEDTLS_ERR_SSL_WANT_READ;
         if (r != VX_AGAIN || vx_ms() > deadline)
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         vx_wait(5);
@@ -384,8 +387,11 @@ long vxh_get(const char *host, const char *path, const char *headers, char *buf,
         while (i < got) {
             long sz = 0;
             int d;
-            while (i < got && (d = hexv(buf[i])) >= 0)
-                sz = sz * 16 + d, i++;
+            while (i < got && (d = hexv(buf[i])) >= 0) {
+                if (sz < (1L << 40)) /* a broken size must not overflow into a negative one */
+                    sz = sz * 16 + d;
+                i++;
+            }
             while (i < got && buf[i] != '\n')
                 i++;
             i++;
@@ -409,3 +415,362 @@ out:
 void vxh_sha1(const void *b, size_t n, unsigned char *o) {
     mbedtls_sha1((const unsigned char *)b, n, o);
 }
+
+/* ---------- streams ---------- */
+static mbedtls_ssl_context sss; /* the stream's own TLS state, apart from vxh_get */
+static int s_open, s_tls, s_chunked, s_ch;   /* s_ch: chunk state, see s_dechunk */
+static long s_left;                          /* bytes left in the chunk */
+static unsigned char s_pre[4096];            /* sound that came with the header */
+static int s_pren, s_prei;
+static void s_end(void) {
+    if (s_open && s_tls) {
+        nowait = 1;
+        mbedtls_ssl_close_notify(&sss);
+        mbedtls_ssl_free(&sss);
+    }
+    nowait = 0;
+    if (s_open)
+        vx_disconnect();
+    s_open = s_tls = 0;
+}
+void vxh_close(void) {
+    s_end();
+}
+/* the bytes as they come from the connection: > 0, 0 nothing yet, < 0 ended */
+static long s_raw(unsigned char *b, long n) {
+    if (s_prei < s_pren) {
+        long k = s_pren - s_prei < n ? s_pren - s_prei : n;
+        memcpy(b, s_pre + s_prei, (size_t)k);
+        s_prei += (int)k;
+        return k;
+    }
+    if (!s_tls) {
+        long r = vx_recv(b, (size_t)n);
+        return r == VX_AGAIN ? 0 : r > 0 ? r : -1;
+    }
+    nowait = 1;
+    int x = mbedtls_ssl_read(&sss, b, (size_t)n);
+    nowait = 0;
+    if (x == MBEDTLS_ERR_SSL_WANT_READ || x == MBEDTLS_ERR_SSL_WANT_WRITE ||
+        x == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+        return 0;
+    return x > 0 ? x : -1;
+}
+/* waits for the header: returns its length (with the empty line), the rest goes to s_pre */
+static int s_header(char *h, int max) {
+    int n = 0;
+    long until = vx_ms() + 20000;
+    while (vx_ms() < until) {
+        unsigned char c[512];
+        long k = s_raw(c, sizeof c);
+        if (k < 0)
+            return -1;
+        if (!k) {
+            vx_wait(10);
+            continue;
+        }
+        for (long i = 0; i < k; i++) {
+            if (n < max - 1)
+                h[n++] = (char)c[i];
+            if (n >= 4 && h[n - 1] == '\n' && h[n - 2] == '\r' && h[n - 3] == '\n' &&
+                h[n - 4] == '\r') {
+                h[n] = 0;
+                long rest = k - i - 1;
+                if (rest > (long)sizeof s_pre)
+                    rest = sizeof s_pre;
+                memcpy(s_pre, c + i + 1, (size_t)rest);
+                s_pren = (int)rest;
+                s_prei = 0;
+                return n;
+            }
+            if (n >= max - 1)
+                return -1;
+        }
+    }
+    return -1;
+}
+/* the value of a header field (name in lower case with ':'), or 0 */
+static const char *s_field(const char *h, const char *name, char *o, int max) {
+    int l = (int)strlen(name);
+    for (const char *p = h; *p; p++)
+        if ((p == h || p[-1] == '\n') && lower_eq(p, name, l)) {
+            p += l;
+            while (*p == ' ')
+                p++;
+            int k = 0;
+            while (*p && *p != '\r' && *p != '\n' && k < max - 1)
+                o[k++] = *p++;
+            o[k] = 0;
+            return o;
+        }
+    return 0;
+}
+int vxh_open(const char *url_in, const char *headers, vxh_res *r, vxh_sinfo *si) {
+    static char url[512], h[4096], host[128], path[400], q[1200];
+    int i = 0;
+    for (; url_in[i] && i < (int)sizeof url - 1; i++)
+        url[i] = url_in[i];
+    url[i] = 0;
+    memset(si, 0, sizeof *si);
+    r->status = 0;
+    r->err[0] = 0;
+    s_end();
+    for (int hop = 0; hop < 6; hop++) {
+        /* the address: scheme, host, port, path */
+        const char *p = url;
+        int tls = 0, port = 80;
+        if (lower_eq(p, "https://", 8))
+            tls = 1, port = 443, p += 8;
+        else if (lower_eq(p, "http://", 7))
+            p += 7;
+        else if (lower_eq(p, "icy://", 6))
+            p += 6;
+        int k = 0;
+        while (*p && *p != '/' && *p != ':' && *p != '?' && k < (int)sizeof host - 1)
+            host[k++] = *p++;
+        host[k] = 0;
+        if (*p == ':') {
+            port = 0;
+            for (p++; *p >= '0' && *p <= '9'; p++)
+                port = port * 10 + (*p - '0');
+        }
+        k = 0;
+        if (*p != '/')
+            path[k++] = '/';
+        while (*p && k < (int)sizeof path - 1) {
+            if (*p == ' ') { /* a space in the address */
+                if (k + 3 >= (int)sizeof path - 1)
+                    break;
+                path[k++] = '%', path[k++] = '2', path[k++] = '0', p++;
+            } else
+                path[k++] = *p++;
+        }
+        path[k] = 0;
+        if (!host[0] || port <= 0 || port > 65535) {
+            msg(r, "Ungültige Adresse", "Invalid address");
+            return -1;
+        }
+        uint32_t ip;
+        int e = vx_resolve(host, &ip);
+        if (!e)
+            e = vx_connect(ip, port);
+        if (e) {
+            if (e == VX_DENIED)
+                msg(r, "Darf nicht ins Internet", "Not allowed to go online");
+            else if (e == VX_BUSY)
+                msg(r, "Das Netzwerk ist belegt", "The network is busy");
+            else
+                msg(r, "Keine Verbindung", "No connection");
+            return -1;
+        }
+        s_open = 1;
+        s_tls = 0;
+        s_pren = s_prei = 0;
+        deadline = vx_ms() + 20000;
+        if (tls) {
+            if (setup()) {
+                msg(r, "TLS-Einrichtung fehlgeschlagen", "TLS setup failed");
+                s_end();
+                return -1;
+            }
+            mbedtls_ssl_init(&sss);
+            s_tls = 1;
+            if (mbedtls_ssl_setup(&sss, &cf) || mbedtls_ssl_set_hostname(&sss, host)) {
+                msg(r, "TLS-Einrichtung fehlgeschlagen", "TLS setup failed");
+                s_end();
+                return -1;
+            }
+            mbedtls_ssl_set_bio(&sss, 0, b_send, b_recv, 0);
+            for (;;) {
+                int x = mbedtls_ssl_handshake(&sss);
+                if (!x)
+                    break;
+                if (x == MBEDTLS_ERR_SSL_WANT_READ || x == MBEDTLS_ERR_SSL_WANT_WRITE)
+                    continue;
+                uint32_t f = mbedtls_ssl_get_verify_result(&sss);
+                if (x == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || (f && f != 0xFFFFFFFFu))
+                    msg(r, (f & MBEDTLS_X509_BADCERT_FUTURE) ? "Zertifikat noch nicht gültig (Uhrzeit?)"
+                                                             : "Zertifikat abgelehnt",
+                        (f & MBEDTLS_X509_BADCERT_FUTURE) ? "Certificate not valid yet (clock?)"
+                                                          : "Certificate rejected");
+                else
+                    msg(r, "Sichere Verbindung fehlgeschlagen", "Secure connection failed");
+                s_end();
+                return -1;
+            }
+        }
+        /* the request; HTTP/1.0 so that the server does not cut the sound into chunks */
+        k = 0;
+        char pt[8];
+        int pn = 0;
+        if (port != (tls ? 443 : 80)) {
+            char d[6];
+            int dn = 0, v = port;
+            while (v) {
+                d[dn++] = (char)('0' + v % 10);
+                v /= 10;
+            }
+            pt[pn++] = ':';
+            while (dn)
+                pt[pn++] = d[--dn];
+        }
+        pt[pn] = 0;
+        const char *parts[] = {"GET ", path, " HTTP/1.0\r\nHost: ", host, pt,
+                               "\r\nUser-Agent: XZN-Violyx/1.4\r\nAccept: */*\r\n"
+                               "Connection: close\r\n",
+                               headers ? headers : "", "\r\n"};
+        for (unsigned j = 0; j < sizeof parts / sizeof parts[0]; j++)
+            for (const char *c = parts[j]; *c && k < (int)sizeof q - 1; c++)
+                q[k++] = *c;
+        for (int o = 0; o < k;) {
+            long x;
+            if (s_tls) {
+                x = mbedtls_ssl_write(&sss, (const unsigned char *)q + o, (size_t)(k - o));
+                if (x == MBEDTLS_ERR_SSL_WANT_READ || x == MBEDTLS_ERR_SSL_WANT_WRITE)
+                    continue;
+            } else {
+                x = vx_send(q + o, (size_t)(k - o));
+                if (!x) {
+                    if (vx_ms() > deadline)
+                        x = -1;
+                    else {
+                        vx_wait(5);
+                        continue;
+                    }
+                }
+            }
+            if (x < 0) {
+                msg(r, "Senden fehlgeschlagen", "Sending failed");
+                s_end();
+                return -1;
+            }
+            o += (int)x;
+        }
+        int hl = s_header(h, sizeof h);
+        if (hl < 12 || !(lower_eq(h, "http/1.", 7) || lower_eq(h, "icy ", 4))) {
+            msg(r, "Keine gültige Antwort", "No valid answer");
+            s_end();
+            return -1;
+        }
+        const char *sp = h;
+        while (*sp && *sp != ' ')
+            sp++;
+        while (*sp == ' ')
+            sp++;
+        r->status = (sp[0] - '0') * 100 + (sp[1] - '0') * 10 + (sp[2] - '0');
+        char v[400];
+        if (r->status >= 300 && r->status < 400 && s_field(h, "location:", v, sizeof v)) {
+            s_end();
+            if (v[0] == '/') { /* on the same server */
+                int n = 0;
+                const char *pre = tls ? "https://" : "http://";
+                for (const char *c = pre; *c; c++)
+                    url[n++] = *c;
+                for (const char *c = host; *c && n < (int)sizeof url - 1; c++)
+                    url[n++] = *c;
+                for (const char *c = pt; *c && n < (int)sizeof url - 1; c++)
+                    url[n++] = *c;
+                for (const char *c = v; *c && n < (int)sizeof url - 1; c++)
+                    url[n++] = *c;
+                url[n] = 0;
+            } else {
+                int n = 0;
+                for (; v[n] && n < (int)sizeof url - 1; n++)
+                    url[n] = v[n];
+                url[n] = 0;
+            }
+            continue;
+        }
+        if (r->status != 200) {
+            char t[40] = "HTTP ";
+            t[5] = (char)('0' + r->status / 100 % 10);
+            t[6] = (char)('0' + r->status / 10 % 10);
+            t[7] = (char)('0' + r->status % 10);
+            t[8] = 0;
+            msg(r, t, t);
+            s_end();
+            return -1;
+        }
+        if (s_field(h, "content-type:", v, sizeof v)) {
+            int n = 0;
+            for (; v[n] && n < (int)sizeof si->type - 1; n++)
+                si->type[n] = v[n] >= 'A' && v[n] <= 'Z' ? (char)(v[n] + 32) : v[n];
+            si->type[n] = 0;
+        }
+        if (s_field(h, "icy-name:", v, sizeof v)) {
+            int n = 0;
+            for (; v[n] && n < (int)sizeof si->name - 1; n++)
+                si->name[n] = v[n];
+            si->name[n] = 0;
+        }
+        if (s_field(h, "icy-metaint:", v, sizeof v))
+            for (const char *c = v; *c >= '0' && *c <= '9' && si->metaint < 1000000; c++)
+                si->metaint = si->metaint * 10 + (*c - '0');
+        if (s_field(h, "icy-br:", v, sizeof v))
+            for (const char *c = v; *c >= '0' && *c <= '9' && si->kbps < 100000; c++)
+                si->kbps = si->kbps * 10 + (*c - '0');
+        s_chunked = 0;
+        if (s_field(h, "transfer-encoding:", v, sizeof v))
+            for (const char *c = v; *c; c++)
+                if (lower_eq(c, "chunked", 7))
+                    s_chunked = 1;
+        s_ch = 0;
+        s_left = 0;
+        return 0;
+    }
+    msg(r, "Zu viele Weiterleitungen", "Too many redirects");
+    return -1;
+}
+/* chunked: size in hex, line end, data, line end, ... (s_ch 0 size, 1 rest of the size line,
+   2 data, 3 line end after the data) */
+long vxh_read(void *buf, long max) {
+    if (!s_open)
+        return -1;
+    unsigned char *b = buf;
+    if (!s_chunked)
+        return s_raw(b, max);
+    static unsigned char t[8192];
+    static long tn, ti;
+    if (ti >= tn) {
+        long k = s_raw(t, sizeof t);
+        if (k <= 0)
+            return k;
+        tn = k;
+        ti = 0;
+    }
+    long o = 0;
+    while (ti < tn && o < max) {
+        unsigned char c = t[ti];
+        if (s_ch == 2) {
+            long k = tn - ti < s_left ? tn - ti : s_left;
+            if (k > max - o)
+                k = max - o;
+            memcpy(b + o, t + ti, (size_t)k);
+            o += k;
+            ti += k;
+            s_left -= k;
+            if (!s_left)
+                s_ch = 3;
+            continue;
+        }
+        ti++;
+        if (s_ch == 0) {
+            int d = hexv((char)c);
+            if (d >= 0) {
+                if (s_left < (1L << 40))
+                    s_left = s_left * 16 + d;
+            } else
+                s_ch = c == '\n' ? (s_left ? 2 : 4) : 1;
+        } else if (s_ch == 1) {
+            if (c == '\n')
+                s_ch = s_left ? 2 : 4;
+        } else if (s_ch == 3) {
+            if (c == '\n')
+                s_ch = 0, s_left = 0;
+        }
+        if (s_ch == 4) /* the last chunk */
+            return o ? o : -1;
+    }
+    return o;
+}
+

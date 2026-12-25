@@ -118,8 +118,8 @@ static void fm_key(win_t *w, key_t k) {
     fm_t *f = w->st;
     char p[VFS_PATH + 260], q[VFS_PATH + 260], n[VFS_NAME + 1];
     int r = 0;
-    if (k.key >= K_MENU && k.key < K_MENU + 7) { /* the Files menu uses the same keys */
-        static const u16 mk[7] = {'c', 'r', K_DEL, 'n', 'o', 'e', 'f'};
+    if (k.key >= K_MENU && k.key < K_MENU + 8) { /* the Files menu uses the same keys */
+        static const u16 mk[8] = {'c', 'r', K_DEL, 'n', 'o', 'k', 'e', 'f'};
         k.key = mk[k.key - K_MENU];
         k.mods = 0;
     }
@@ -144,6 +144,14 @@ static void fm_key(win_t *w, key_t k) {
     }
     if (k.key == 'n' || k.key == 'N') {
         app_write(0);
+        return;
+    }
+    if (k.key == 'k' || k.key == 'K') { /* a Console in the chosen folder, or in this one */
+        if (f->n && f->it[f->s].dir)
+            fm_path(f, f->it[f->s].name, p, sizeof p);
+        else
+            strlcpy_(p, f->cwd, sizeof p);
+        prog_open("commands", p);
         return;
     }
     if (k.key == 'o' || k.key == 'O') {
@@ -309,9 +317,9 @@ void app_files(void) {
     win_menu(
         mw, TR("Dateien", "Files"),
         TR("Kopieren (C)|Verschieben/Umbenennen (R)|Löschen (Entf)|Neue Datei (N)|Neuer Ordner "
-           "(O)|Auswerfen (E)|Formatieren (F)",
-           "Copy (C)|Move/Rename (R)|Delete (Del)|New file (N)|New folder (O)|Eject (E)|Format "
-           "(F)"));
+           "(O)|Mit Konsole öffnen (K)|Auswerfen (E)|Formatieren (F)",
+           "Copy (C)|Move/Rename (R)|Delete (Del)|New file (N)|New folder (O)|Open in Console "
+           "(K)|Eject (E)|Format (F)"));
     if (!mw)
         fm_free_direct(f);
 }

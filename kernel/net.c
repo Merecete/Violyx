@@ -419,68 +419,82 @@ static int esc(void) {
         }
     return 0;
 }
-static volatile int dns_st;
-static ip_addr_t dns_ip;
 /* Name lookup without waiting, for programs: start, then ask until there is an answer.
  * A first question often fails although the name exists: the router or the resolver behind it
  * does not know the name yet and answers "server failure" or nothing while it asks around; a
  * moment later it has the answer. So a failed lookup is asked again twice, a second apart, before
- * a program hears "not found". */
-static int dns_gen, dns_my, dns_tries;
-static u64 dns_again; /* tick of the next try, 0: none */
-static char dns_name[256];
+ * a program hears "not found". Each of the NCON connections (one per program) has its own
+ * lookup. */
+typedef struct {
+    volatile int st;
+    ip_addr_t ip;
+    int gen, my, tries;
+    u64 again; /* tick of the next try, 0: none */
+    char name[256];
+} dnsq_t;
+static dnsq_t dq[NCON];
 static void dns_cb2(const char *n, const ip_addr_t *a, void *x) {
-    if ((int)(long)x != dns_gen)
+    int s = (int)((long)x >> 24), g = (int)((long)x & 0xFFFFFF);
+    if (s < 0 || s >= NCON || g != (dq[s].gen & 0xFFFFFF))
         return; /* an old, cancelled question */
+    dnsq_t *q = &dq[s];
     if (a) {
-        dns_ip = *a;
-        dns_st = 1;
-    } else if (dns_tries < 2) {
-        dns_tries++;
-        dns_again = ticks + 100;
+        q->ip = *a;
+        q->st = 1;
+    } else if (q->tries < 2) {
+        q->tries++;
+        q->again = ticks + 100;
     } else
-        dns_st = -1;
+        q->st = -1;
+}
+static void *dns_arg(int s) {
+    return (void *)((long)s << 24 | (dq[s].gen & 0xFFFFFF));
 }
 static void dns_retry(void) {
-    if (!dns_again || ticks < dns_again || !dns_my)
-        return;
-    dns_again = 0;
-    err_t e = dns_gethostbyname(dns_name, &dns_ip, dns_cb2, (void *)(long)dns_gen);
-    if (e == ERR_OK)
-        dns_st = 1;
-    else if (e != ERR_INPROGRESS)
-        dns_st = -1;
+    for (int s = 0; s < NCON; s++) {
+        dnsq_t *q = &dq[s];
+        if (!q->again || ticks < q->again || !q->my)
+            continue;
+        q->again = 0;
+        err_t e = dns_gethostbyname(q->name, &q->ip, dns_cb2, dns_arg(s));
+        if (e == ERR_OK)
+            q->st = 1;
+        else if (e != ERR_INPROGRESS)
+            q->st = -1;
+    }
 }
-int dns_start(const char *name) {
+int dns_start(int s, const char *name) {
     if (!net_ready())
         return -3;
-    dns_gen++;
-    dns_my = 1;
-    dns_st = 0;
-    dns_tries = 0;
-    dns_again = 0;
+    dnsq_t *q = &dq[s];
+    q->gen++;
+    q->my = 1;
+    q->st = 0;
+    q->tries = 0;
+    q->again = 0;
     size_t l = strlen(name);
-    if (l >= sizeof dns_name)
+    if (l >= sizeof q->name)
         return -1;
-    memcpy(dns_name, name, l + 1);
-    err_t e = dns_gethostbyname(name, &dns_ip, dns_cb2, (void *)(long)dns_gen);
+    memcpy(q->name, name, l + 1);
+    err_t e = dns_gethostbyname(name, &q->ip, dns_cb2, dns_arg(s));
     if (e == ERR_OK)
-        dns_st = 1;
+        q->st = 1;
     else if (e != ERR_INPROGRESS)
-        dns_st = -1;
+        q->st = -1;
     return 0;
 }
-int dns_poll(u32 *ip) {
-    if (!dns_my)
+int dns_poll(int s, u32 *ip) {
+    dnsq_t *q = &dq[s];
+    if (!q->my)
         return -1;
-    if (dns_st == 1)
-        *ip = ip4_addr_get_u32(&dns_ip);
-    return dns_st;
+    if (q->st == 1)
+        *ip = ip4_addr_get_u32(&q->ip);
+    return q->st;
 }
-void dns_cancel(void) {
-    dns_gen++;
-    dns_my = 0;
-    dns_again = 0;
+void dns_cancel(int s) {
+    dq[s].gen++;
+    dq[s].my = 0;
+    dq[s].again = 0;
 }
 static struct raw_pcb *pp;
 static volatile int got;
@@ -547,120 +561,140 @@ int net_ping(u32 ip, u16 seq, int *ms, int *ttl) {
 }
 
 /* TCP client for programs, without waiting: the program asks again until there is something.
- * Receiving goes through a ring buffer. */
+ * Receiving goes through a ring buffer. Up to NCON connections at the same time, one per program
+ * (so the radio of XZN and the browser can both be online). */
 #define RXS (256 * 1024)
-static struct tcp_pcb *tp;
-static u8 *rx;
-static volatile int rh, rt, conn, fin, terr;
-static int rcount(void) {
-    return (rh - rt + RXS) % RXS;
+typedef struct {
+    struct tcp_pcb *tp;
+    u8 *rx;
+    volatile int rh, rt, conn, fin, terr;
+} tcon_t;
+static tcon_t tc[NCON];
+static int rcount(tcon_t *c) {
+    return (c->rh - c->rt + RXS) % RXS;
 }
 static err_t t_recv(void *a, struct tcp_pcb *p, struct pbuf *b, err_t e) {
-    if (!b) {
-        fin = 1;
+    tcon_t *c = a;
+    if (!c) { /* already given up */
+        if (b)
+            pbuf_free(b);
         return ERR_OK;
     }
-    if (rcount() + b->tot_len >= RXS - 1)
+    if (!b) {
+        c->fin = 1;
+        return ERR_OK;
+    }
+    if (rcount(c) + b->tot_len >= RXS - 1)
         return ERR_MEM;
     for (struct pbuf *q = b; q; q = q->next) {
         u8 *d = q->payload;
         for (int i = 0; i < q->len; i++) {
-            rx[rh] = d[i];
-            rh = (rh + 1) % RXS;
+            c->rx[c->rh] = d[i];
+            c->rh = (c->rh + 1) % RXS;
         }
     }
     pbuf_free(b);
     return ERR_OK;
 }
 static err_t t_conn(void *a, struct tcp_pcb *p, err_t e) {
-    conn = 1;
+    tcon_t *c = a;
+    if (c)
+        c->conn = 1;
     return ERR_OK;
 }
 static void t_err(void *a, err_t e) {
-    tp = 0;
-    terr = 1;
-    fin = 1;
+    tcon_t *c = a;
+    if (!c)
+        return;
+    c->tp = 0;
+    c->terr = 1;
+    c->fin = 1;
 }
 static err_t t_sent(void *a, struct tcp_pcb *p, u16_t l) {
     return ERR_OK;
 }
 /* Connecting without waiting: tcp_state tells when it is done */
-int tcp_start(u32 ip, u16 port) {
-    tcp_end();
+int tcp_start(int s, u32 ip, u16 port) {
+    tcon_t *c = &tc[s];
+    tcp_end(s);
     if (!net_ready())
         return -3;
-    if (!rx)
-        rx = kmalloc(RXS);
-    if (!rx)
+    if (!c->rx)
+        c->rx = kmalloc(RXS);
+    if (!c->rx)
         return -1;
-    rh = rt = 0;
-    conn = 0;
-    fin = 0;
-    terr = 0;
-    tp = tcp_new();
-    if (!tp)
+    c->rh = c->rt = 0;
+    c->conn = 0;
+    c->fin = 0;
+    c->terr = 0;
+    c->tp = tcp_new();
+    if (!c->tp)
         return -1;
-    tcp_arg(tp, 0);
-    tcp_recv(tp, t_recv);
-    tcp_err(tp, t_err);
-    tcp_sent(tp, t_sent);
+    tcp_arg(c->tp, c);
+    tcp_recv(c->tp, t_recv);
+    tcp_err(c->tp, t_err);
+    tcp_sent(c->tp, t_sent);
     ip_addr_t d;
     ip4_addr_set_u32(&d, ip);
-    if (tcp_connect(tp, &d, port, t_conn) != ERR_OK) {
-        tcp_end();
+    if (tcp_connect(c->tp, &d, port, t_conn) != ERR_OK) {
+        tcp_end(s);
         return -1;
     }
     return 0;
 }
-int tcp_state(void) {
-    if (terr && !rcount())
+int tcp_state(int s) {
+    tcon_t *c = &tc[s];
+    if (c->terr && !rcount(c))
         return -1;
-    return conn ? 1 : terr ? -1 : 0;
+    return c->conn ? 1 : c->terr ? -1 : 0;
 }
-int tcp_send_nb(const void *b, size_t n) {
-    if (!tp || terr)
+int tcp_send_nb(int s, const void *b, size_t n) {
+    tcon_t *c = &tc[s];
+    if (!c->tp || c->terr)
         return -1;
-    if (!conn)
+    if (!c->conn)
         return 0;
-    int room = tcp_sndbuf(tp);
+    int room = tcp_sndbuf(c->tp);
     if (room <= 0)
         return 0;
     int k = (size_t)room < n ? room : (int)n;
-    if (tcp_write(tp, b, k, TCP_WRITE_FLAG_COPY) != ERR_OK)
+    if (tcp_write(c->tp, b, k, TCP_WRITE_FLAG_COPY) != ERR_OK)
         return 0;
-    tcp_output(tp);
+    tcp_output(c->tp);
     return k;
 }
 /* > 0 bytes, 0 closed by the other side, -2 nothing yet, -1 error */
-int tcp_recv_nb(void *b, size_t n) {
-    if (!rcount()) {
-        if (fin)
-            return terr ? -1 : 0;
-        if (!tp)
+int tcp_recv_nb(int s, void *b, size_t n) {
+    tcon_t *c = &tc[s];
+    if (!rcount(c)) {
+        if (c->fin)
+            return c->terr ? -1 : 0;
+        if (!c->tp)
             return -1;
         return -2;
     }
     u8 *d = b;
     size_t k = 0;
-    while (k < n && rcount()) {
-        d[k++] = rx[rt];
-        rt = (rt + 1) % RXS;
+    while (k < n && rcount(c)) {
+        d[k++] = c->rx[c->rt];
+        c->rt = (c->rt + 1) % RXS;
     }
-    if (tp)
-        tcp_recved(tp, k);
+    if (c->tp)
+        tcp_recved(c->tp, k);
     return (int)k;
 }
-void tcp_end(void) {
-    if (tp) {
-        tcp_arg(tp, 0);
-        tcp_recv(tp, 0);
-        tcp_err(tp, 0);
-        tcp_sent(tp, 0);
-        if (tcp_close(tp) != ERR_OK)
-            tcp_abort(tp);
-        tp = 0;
+void tcp_end(int s) {
+    tcon_t *c = &tc[s];
+    if (c->tp) {
+        tcp_arg(c->tp, 0);
+        tcp_recv(c->tp, 0);
+        tcp_err(c->tp, 0);
+        tcp_sent(c->tp, 0);
+        if (tcp_close(c->tp) != ERR_OK)
+            tcp_abort(c->tp);
+        c->tp = 0;
     }
     /* what was not read stays with this connection: the next program must not get it */
-    rh = rt = 0;
-    fin = 1;
+    c->rh = c->rt = 0;
+    c->fin = 1;
 }

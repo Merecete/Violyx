@@ -134,7 +134,8 @@ enum {
     F_OGG,
     F_FLAC,
     F_WAV,
-    F_GEN /* one of xzncodec.h */
+    F_GEN,  /* one of xzncodec.h */
+    F_RADIO /* an MP3 stream from the internet */
 };
 typedef struct {
     int vol, bal, mute, rep, shuf, scheme, cur, pos, eqon, preset, mini;
@@ -152,8 +153,9 @@ enum {
     O_ABOUT,
     O_LIC,
     O_CD,
-    O_TAGS, /* Edit tags */
-    O_CTX   /* the context menu of a track (Shift+F10, the menu key) */
+    O_TAGS,  /* Edit tags */
+    O_CTX,   /* the context menu of a track (Shift+F10, the menu key) */
+    O_RADIO  /* the internet radio window */
 };
 static const char *errmsg = 0;
 static char title[140], artist[70], song[70];
@@ -336,6 +338,308 @@ static int wav_read(short *o, int n) {
     }
     return g;
 }
+static void to_ascii(const unsigned char *s, int n, char *o, int max);
+/* ---------- internet radio ----------
+ * A station sends MP3 without end. What comes from the network goes into rb_, minus the title
+ * blocks (ICY) the station puts in every metaint bytes; the decoder takes from there. Before
+ * the sound starts, and again when the network falls behind, a few seconds are buffered. */
+#define RSN  64  /* stations */
+#define RNAM 60
+#define RURL 300
+typedef struct {
+    char name[RNAM], url[RURL];
+} station;
+static station rs[RSN];
+static int nrs, rs_sel, rs_top, rs_loaded;
+static int radio = -1;      /* the station playing, -1 = none */
+static int r_state;          /* RS_ below */
+enum { RS_OFF, RS_BUF, RS_PLAY, RS_ERR };
+static char r_msg[100], r_now[140], r_type[48];
+static long r_metaint, r_mcount, r_mleft, r_mn;
+static char r_meta[600];
+static unsigned char rb_[1 << 19];
+static long rb_len, rb_pos;
+static int r_kbps, r_ended;
+static long r_bufat; /* when buffering began */
+static void r_set(char *o, const char *de, const char *en, int max) {
+    xc_cpy(o, vx_english() ? en : de, max);
+}
+/* the StreamTitle='...' of a title block becomes the line shown */
+static void r_show(const char *t, int k);
+static void r_title(void) {
+    const char *p = r_meta;
+    for (; *p; p++)
+        if (!memcmp(p, "StreamTitle='", 13))
+            break;
+    if (!*p)
+        return;
+    p += 13;
+    char t[140];
+    int k = 0;
+    for (; *p && k < 138; p++) {
+        if (*p == '\'' && (p[1] == ';' || !p[1]))
+            break;
+        t[k++] = *p;
+    }
+    r_show(t, k);
+}
+/* a song title from the station (UTF-8 or Latin-1) becomes the line shown */
+static void r_show(const char *t, int k) {
+    if (k > 139)
+        k = 139;
+    /* UTF-8 or Latin-1: with the encoding byte of ID3 in front, for to_ascii */
+    unsigned char u[141];
+    int utf = 1;
+    for (int i = 0; i < k; i++) {
+        unsigned char c = (unsigned char)t[i];
+        if (c >= 0xC2 && c < 0xF0 && i + 1 < k && ((unsigned char)t[i + 1] & 0xC0) == 0x80)
+            i++;
+        else if (c >= 0x80)
+            utf = 0;
+    }
+    u[0] = utf ? 3 : 0;
+    memcpy(u + 1, t, (size_t)k);
+    to_ascii(u, k + 1, r_now, sizeof r_now);
+    title[0] = 0;
+    int n = 0;
+    for (const char *a = rs[radio].name; *a && n < 60; a++)
+        title[n++] = *a;
+    if (r_now[0]) {
+        for (const char *a = ": "; *a; a++)
+            title[n++] = *a;
+        for (const char *a = r_now; *a && n < 138; a++)
+            title[n++] = *a;
+    }
+    title[n] = 0;
+}
+/* Ogg Vorbis stations: pages from rb_ into libogg, packets into libvorbis. At every new song
+ * such a station starts a new logical stream (chained Ogg) with fresh headers, whose comments
+ * carry artist and title. */
+static int r_ogg, r_oinit, r_odsp, r_ohdr, r_osync, r_obad;
+static ogg_sync_state r_oy;
+static ogg_stream_state r_os;
+static vorbis_info r_vi;
+static vorbis_comment r_vc;
+static vorbis_dsp_state r_vd;
+static vorbis_block r_vb;
+static void og_clear(void) {
+    if (r_odsp) {
+        vorbis_block_clear(&r_vb);
+        vorbis_dsp_clear(&r_vd);
+        r_odsp = 0;
+    }
+    if (r_oinit) {
+        ogg_stream_clear(&r_os);
+        vorbis_comment_clear(&r_vc);
+        vorbis_info_clear(&r_vi);
+        r_oinit = 0;
+    }
+    r_ohdr = 0;
+}
+static void og_close(void) {
+    og_clear();
+    if (r_osync)
+        ogg_sync_clear(&r_oy);
+    r_osync = 0;
+    r_ogg = 0;
+}
+static void og_newstream(int serial) {
+    og_clear();
+    vorbis_info_init(&r_vi);
+    vorbis_comment_init(&r_vc);
+    ogg_stream_init(&r_os, serial);
+    r_oinit = 1;
+    r_obad = 0;
+}
+static void og_comments(void) {
+    char *ar = vorbis_comment_query(&r_vc, "ARTIST", 0), *ti = vorbis_comment_query(&r_vc, "TITLE", 0);
+    char t[160];
+    int k = 0;
+    for (const char *a = ar; a && *a && k < 70; a++)
+        t[k++] = *a;
+    if (ar && *ar && ti && *ti)
+        for (const char *a = " - "; *a; a++)
+            t[k++] = *a;
+    for (const char *a = ti; a && *a && k < 150; a++)
+        t[k++] = *a;
+    t[k] = 0;
+    r_show(t, k);
+}
+static void og_packet(ogg_packet *op) {
+    if (r_obad)
+        return;
+    if (r_ohdr < 3) {
+        if (vorbis_synthesis_headerin(&r_vi, &r_vc, op) < 0) {
+            r_obad = op->bytes >= 8 && !memcmp(op->packet, "OpusHead", 8) ? 2 : 1;
+            return;
+        }
+        if (++r_ohdr == 3) {
+            if (vorbis_synthesis_init(&r_vd, &r_vi) || vorbis_block_init(&r_vd, &r_vb)) {
+                r_obad = 1;
+                return;
+            }
+            r_odsp = 1;
+            og_comments();
+            if (fmt == F_RADIO && srate && (long)r_vi.rate != srate) /* another rate after a song */
+                srate = (int)r_vi.rate;
+        }
+        return;
+    }
+    if (r_odsp && !vorbis_synthesis(&r_vb, op))
+        vorbis_synthesis_blockin(&r_vd, &r_vb);
+}
+/* one step: 1 = something happened, 0 = more data is needed */
+static int og_step(void) {
+    if (r_oinit) {
+        ogg_packet op;
+        int p = ogg_stream_packetout(&r_os, &op);
+        if (p == 1) {
+            og_packet(&op);
+            return 1;
+        }
+        if (p < 0)
+            return 1; /* a gap in the stream: go on */
+    }
+    ogg_page og;
+    if (ogg_sync_pageout(&r_oy, &og) == 1) {
+        if (ogg_page_bos(&og))
+            og_newstream(ogg_page_serialno(&og));
+        if (r_oinit)
+            ogg_stream_pagein(&r_os, &og);
+        return 1;
+    }
+    long left = rb_len - rb_pos;
+    if (left <= 0)
+        return 0;
+    long k = left > 8192 ? 8192 : left;
+    char *b = ogg_sync_buffer(&r_oy, k);
+    if (!b)
+        return 0;
+    memcpy(b, rb_ + rb_pos, (size_t)k);
+    ogg_sync_wrote(&r_oy, k);
+    rb_pos += k;
+    return 1;
+}
+static int og_read(short *o, int n) {
+    int g = 0;
+    while (g < n) {
+        if (r_odsp) {
+            float **pcm;
+            int a = vorbis_synthesis_pcmout(&r_vd, &pcm);
+            if (a > 0) {
+                int k = a < n - g ? a : n - g, two = r_vi.channels > 1;
+                for (int i = 0; i < k; i++)
+                    for (int c = 0; c < 2; c++) {
+                        float v = pcm[two ? c : 0][i] * 32767.0f;
+                        o[(g + i) * 2 + c] = v > 32767 ? 32767 : v < -32768 ? -32768 : (short)v;
+                    }
+                vorbis_synthesis_read(&r_vd, k);
+                g += k;
+                continue;
+            }
+        }
+        if (!og_step())
+            break;
+    }
+    return g;
+}
+static void radio_close(void) {
+    if (radio < 0 && r_state == RS_OFF)
+        return;
+    vxh_close();
+    og_close();
+    radio = -1;
+    r_state = RS_OFF;
+    r_now[0] = 0;
+}
+/* takes what has come from the network, without waiting */
+static void radio_net(void) {
+    if (radio < 0 || r_ended)
+        return;
+    if (rb_pos > (long)sizeof rb_ / 2) { /* the decoded part goes */
+        memmove(rb_, rb_ + rb_pos, (size_t)(rb_len - rb_pos));
+        rb_len -= rb_pos;
+        rb_pos = 0;
+    }
+    for (int turn = 0; turn < 16; turn++) {
+        static unsigned char t[16384];
+        long room = (long)sizeof rb_ - rb_len;
+        if (room < (long)sizeof t)
+            return; /* full: the network waits (paused, or far ahead) */
+        long n = vxh_read(t, sizeof t);
+        if (n == 0)
+            return;
+        if (n < 0) {
+            r_ended = 1;
+            return;
+        }
+        for (long i = 0; i < n;) {
+            if (r_mleft > 0) { /* inside a title block */
+                if (r_mn < (long)sizeof r_meta - 1)
+                    r_meta[r_mn++] = (char)t[i];
+                i++;
+                if (!--r_mleft) {
+                    r_meta[r_mn] = 0;
+                    r_title();
+                    r_mcount = r_metaint;
+                }
+                continue;
+            }
+            if (r_metaint && !r_mcount) { /* the length byte of the next block, times 16 */
+                r_mleft = t[i++] * 16;
+                r_mn = 0;
+                if (!r_mleft)
+                    r_mcount = r_metaint;
+                continue;
+            }
+            long k = n - i;
+            if (r_metaint && k > r_mcount)
+                k = r_mcount;
+            memcpy(rb_ + rb_len, t + i, (size_t)k);
+            rb_len += k;
+            i += k;
+            if (r_metaint)
+                r_mcount -= k;
+        }
+    }
+}
+/* decodes for the player: frames, 0 = nothing there just now (it never ends by itself) */
+static int radio_read(short *o, int n) {
+    int g = 0;
+    while (g < n) {
+        if (mp3_at >= mp3_have) {
+            long left = rb_len - rb_pos;
+            if (left < 2048 && !r_ended) /* wait for a whole frame */
+                break;
+            if (left <= 0)
+                break;
+            mp3dec_frame_info_t in;
+            int s_ = mp3dec_decode_frame(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left),
+                                         mp3_pcm, &in);
+            if (!in.frame_bytes) {
+                if (left > 16384)
+                    rb_pos += 1024; /* nothing in 16 KB: not MP3, skip ahead */
+                break;
+            }
+            rb_pos += in.frame_bytes;
+            if (!s_)
+                continue;
+            mp3_have = s_;
+            mp3_at = 0;
+            if (in.channels == 1)
+                for (int i = s_ - 1; i >= 0; i--) {
+                    mp3_pcm[i * 2 + 1] = mp3_pcm[i];
+                    mp3_pcm[i * 2] = mp3_pcm[i];
+                }
+            continue;
+        }
+        o[g * 2] = mp3_pcm[mp3_at * 2];
+        o[g * 2 + 1] = mp3_pcm[mp3_at * 2 + 1];
+        mp3_at++;
+        g++;
+    }
+    return g;
+}
 static int read_src(short *o, int n) {
     switch (fmt) {
         case F_MP3:
@@ -356,6 +660,8 @@ static int read_src(short *o, int n) {
             return wav_read(o, n);
         case F_GEN:
             return gd.read(&gd, o, n);
+        case F_RADIO:
+            return r_ogg ? og_read(o, n) : radio_read(o, n);
     }
     return 0;
 }
@@ -542,7 +848,8 @@ static int produce(short *out, int n) {
             int k = read_src(src + 2, BLOCK);
             dec_pos += k;
             if (k <= 0) {
-                src_eof = 1;
+                if (fmt != F_RADIO) /* a radio station has only not sent enough yet */
+                    src_eof = 1;
                 break;
             }
             src_n = k + 1;
@@ -862,6 +1169,7 @@ static void snap(tinfo *t) {
                     : fmt == F_FLAC ? "FLAC"
                     : fmt == F_WAV  ? "WAV"
                     : fmt == F_GEN  ? gd.name
+                    : fmt == F_RADIO ? (r_ogg ? "Vorbis Radio" : "MP3 Radio")
                                     : "";
     int k = 0;
     for (; f && f[k] && k < 15; k++)
@@ -872,8 +1180,10 @@ static void snap(tinfo *t) {
     t->kbps = kbps;
     t->total = total;
 }
+static void radio_close(void);
 static void play(int i, long start_ms, int gapless) {
     resume_ms = 0;
+    radio_close(); /* a track from the list or the CD ends the radio */
     if (i < 0 || (i >= nt && i != MAXT))
         return;
     if (i < nt)
@@ -930,7 +1240,7 @@ static long now_ms(void) {
     return base_ms + p * 10 / 480;
 }
 static void seek_to(long ms) {
-    if (!fmt)
+    if (!fmt || fmt == F_RADIO) /* live: nothing to seek */
         return;
     if (ms < 0)
         ms = 0;
@@ -947,6 +1257,7 @@ static void seek_to(long ms) {
     pend = -1;
 }
 static void stop_(void) {
+    radio_close();
     playing = 0;
     paused = 0;
     au_flush();
@@ -968,8 +1279,23 @@ static int pick_next(int dir) {
         return 0;
     return n;
 }
+static void radio_start(int i);
 static void next_track(int dir, int auto_) {
+    if (radio >= 0) { /* N and P change the station */
+        if (!auto_ && nrs)
+            radio_start((radio + dir + nrs) % nrs);
+        return;
+    }
     int n = st.rep == 2 && auto_ ? cur : pick_next(dir);
+    if (cur == MAXT && !cdmode && !(st.rep == 2 && auto_)) {
+        /* a single file opened from Files: at its end XZN stops, N and P go to the playlist */
+        n = auto_ || !nt ? -1 : sel >= 0 && sel < nt ? sel : 0;
+        if (n < 0) {
+            if (auto_)
+                playing = 0;
+            return;
+        }
+    }
     if (n < 0) {
         if (auto_)
             playing = 0;
@@ -979,8 +1305,14 @@ static void next_track(int dir, int auto_) {
     if (n < nt && n >= top_ + 8)
         top_ = n - 2;
 }
+static void radio_tick(void);
 static void pump(void) {
     static short o[BLOCK * 2];
+    if (radio >= 0) {
+        radio_tick();
+        if (r_state != RS_PLAY)
+            return;
+    }
     /* Up to 1.5 seconds ahead, filled up completely on every turn: while a game keeps the
      * system busy, XZN gets its turn less often and then has to catch up at once */
     for (int k = 0; k < 96 && playing; k++) {
@@ -992,7 +1324,8 @@ static void pump(void) {
             shape(o, n);
             au_write(o, n);
             written += n;
-        }
+        } else if (fmt == F_RADIO)
+            break; /* the network has not sent more yet */
         if (src_eof) {
             next_track(1, 1);
             break;
@@ -1005,6 +1338,298 @@ static void pump(void) {
         set_title(pend);
         pend = -1;
         si = pi_;
+    }
+}
+
+/* ---------- the radio: stations, starting, buffering ---------- */
+static const char *const rs_def[][2] = {
+    {"SomaFM: Groove Salad", "http://ice1.somafm.com/groovesalad-128-mp3"},
+    {"SomaFM: Vaporwaves", "http://ice1.somafm.com/vaporwaves-128-mp3"},
+    {"SomaFM: DEF CON Radio", "http://ice1.somafm.com/defcon-128-mp3"},
+    {"SomaFM: Space Station Soma", "http://ice1.somafm.com/spacestation-128-mp3"},
+    {"SomaFM: Drone Zone", "http://ice1.somafm.com/dronezone-128-mp3"},
+    {"SomaFM: Secret Agent", "http://ice1.somafm.com/secretagent-128-mp3"},
+};
+/* messages of vxhttps come in UTF-8: the umlauts into the characters of Violyx */
+static void u8cpy(char *o, const char *s, int max) {
+    int k = 0;
+    for (; *s && k < max - 1; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == 0xC3 && s[1]) {
+            unsigned char d = (unsigned char)*++s;
+            o[k++] = d == 0xA4 ? (char)0x84 : d == 0xB6 ? (char)0x94 : d == 0xBC ? (char)0x81
+                   : d == 0x84 ? (char)0x8E : d == 0x96 ? (char)0x99 : d == 0x9C ? (char)0x9A
+                   : d == 0x9F ? (char)0xE1 : '?';
+        } else
+            o[k++] = c < 128 ? (char)c : '?';
+    }
+    o[k] = 0;
+}
+static void rs_save(void) {
+    static char b[RSN * (RNAM + RURL + 2)];
+    long k = 0;
+    for (int i = 0; i < nrs; i++) {
+        for (const char *a = rs[i].name; *a; a++)
+            b[k++] = *a;
+        b[k++] = '\t';
+        for (const char *a = rs[i].url; *a; a++)
+            b[k++] = *a;
+        b[k++] = '\n';
+    }
+    vx_write("radio", b, k);
+}
+static void rs_load(void) {
+    if (rs_loaded)
+        return;
+    rs_loaded = 1;
+    static char b[RSN * (RNAM + RURL + 2) + 1];
+    long n = vx_read("radio", b, sizeof b - 1);
+    nrs = 0;
+    if (n < 0) { /* the first time: a few stations to start with */
+        for (unsigned i = 0; i < sizeof rs_def / sizeof rs_def[0]; i++) {
+            xc_cpy(rs[nrs].name, rs_def[i][0], RNAM);
+            xc_cpy(rs[nrs].url, rs_def[i][1], RURL);
+            nrs++;
+        }
+        return;
+    }
+    b[n] = 0;
+    for (char *p = b; *p && nrs < RSN;) {
+        char *e = p;
+        while (*e && *e != '\n')
+            e++;
+        char *tab = p;
+        while (tab < e && *tab != '\t')
+            tab++;
+        if (tab < e) {
+            int a = (int)(tab - p), u = (int)(e - tab - 1);
+            if (u > 0 && e[-1] == '\r')
+                u--;
+            if (a > RNAM - 1)
+                a = RNAM - 1;
+            if (u > RURL - 1)
+                u = RURL - 1;
+            memcpy(rs[nrs].name, p, (size_t)a);
+            rs[nrs].name[a] = 0;
+            memcpy(rs[nrs].url, tab + 1, (size_t)u);
+            rs[nrs].url[u] = 0;
+            if (u > 0)
+                nrs++;
+        }
+        p = *e ? e + 1 : e;
+    }
+}
+static int has(const char *s, const char *sub) {
+    for (; *s; s++) {
+        int i = 0;
+        while (sub[i] && s[i] == sub[i])
+            i++;
+        if (!sub[i])
+            return 1;
+    }
+    return 0;
+}
+static void radio_fail(const char *m) {
+    u8cpy(r_msg, m, sizeof r_msg);
+    vxh_close();
+    r_state = RS_ERR;
+    r_ended = 1;
+    errmsg = r_msg;
+    playing = 0;
+    fmt = 0;
+    au_flush();
+}
+static void radio_start(int i) {
+    if (i < 0 || i >= nrs)
+        return;
+    stop_();
+    cdmode = 0;
+    cur = shown = -1;
+    errmsg = 0;
+    radio = i;
+    rs_sel = i;
+    r_state = RS_BUF;
+    r_ended = 0;
+    rb_len = rb_pos = 0;
+    r_now[0] = 0;
+    xc_cpy(title, rs[i].name, sizeof title);
+    r_set(r_msg, "Verbinde ...", "Connecting ...", sizeof r_msg);
+    draw(0); /* the message on the screen before the wait */
+    vxh_res r;
+    vxh_sinfo si_;
+    static char url[RURL];
+    xc_cpy(url, rs[i].url, RURL);
+    for (int level = 0;; level++) {
+        if (vxh_open(url, "Icy-MetaData: 1\r\n", &r, &si_) < 0) {
+            radio_fail(r.err[0] ? r.err : vx_english() ? "No connection" : "Keine Verbindung");
+            return;
+        }
+        int lst = has(si_.type, "scpls") || has(si_.type, "mpegurl") || ends(url, ".pls") ||
+                  ends(url, ".m3u");
+        if (!lst)
+            break;
+        if (level) {
+            radio_fail(vx_english() ? "Playlist inside a playlist" : "Playlist in einer Playlist");
+            return;
+        }
+        /* a playlist (.pls, .m3u): the first address in it */
+        static char pl[16384];
+        long n = 0, until = vx_ms() + 10000;
+        while (n < (long)sizeof pl - 1 && vx_ms() < until) {
+            long k = vxh_read(pl + n, (long)sizeof pl - 1 - n);
+            if (k < 0)
+                break;
+            if (!k)
+                vx_wait(10);
+            n += k;
+        }
+        pl[n] = 0;
+        vxh_close();
+        char *a = 0;
+        for (char *p = pl; *p && !a; p++)
+            if ((p[0] == 'h' && p[1] == 't' && p[2] == 't' && p[3] == 'p') && (p == pl || p[-1] == '=' ||
+                                                                                p[-1] == '\n'))
+                a = p;
+        if (!a) {
+            radio_fail(vx_english() ? "No address in the playlist" : "Keine Adresse in der Playlist");
+            return;
+        }
+        int k = 0;
+        while (a[k] && a[k] != '\r' && a[k] != '\n' && k < RURL - 1) {
+            url[k] = a[k];
+            k++;
+        }
+        url[k] = 0;
+    }
+    int ogg = has(si_.type, "ogg") || has(si_.type, "vorbis");
+    if (si_.type[0] && !ogg && !has(si_.type, "mpeg") && !has(si_.type, "mp3") && !has(si_.type, "octet")) {
+        char m[100];
+        int k = 0;
+        const char *a = vx_english() ? "Only MP3 and Ogg Vorbis work (this one sends "
+                                     : "Nur MP3 und Ogg Vorbis gehen (dieser sendet ";
+        for (; *a; a++)
+            m[k++] = *a;
+        for (a = si_.type; *a && *a != ';' && k < 95; a++)
+            m[k++] = *a;
+        m[k++] = ')';
+        m[k] = 0;
+        radio_fail(m);
+        return;
+    }
+    xc_cpy(r_type, si_.type, sizeof r_type);
+    if (!rs[i].name[0] && si_.name[0])
+        xc_cpy(title, si_.name, sizeof title);
+    r_metaint = si_.metaint;
+    r_mcount = r_metaint;
+    r_mleft = 0;
+    r_kbps = si_.kbps;
+    fmt = F_RADIO;
+    og_close();
+    r_ogg = ogg; /* or found by the first bytes, when the station gives no type */
+    total = 0;
+    kbps = r_kbps;
+    srate = 0;
+    mp3dec_init(&mp3);
+    mp3_have = mp3_at = 0;
+    r_bufat = vx_ms();
+    r_set(r_msg, "Puffere ...", "Buffering ...", sizeof r_msg);
+}
+/* every turn: take from the network, start when enough is there, buffer again when it runs dry */
+static void radio_tick(void) {
+    if (r_state != RS_BUF && r_state != RS_PLAY)
+        return;
+    radio_net();
+    long have = rb_len - rb_pos, ahead = written - au_pos();
+    if (r_state == RS_BUF) {
+        long need = (r_kbps > 0 && r_kbps < 400 ? r_kbps : 128) * 1000 / 8 * 3; /* 3 seconds */
+        /* enough for 3 seconds, or a few seconds of waiting on a station with a low rate */
+        if (have >= need || (have > 4096 && (r_ended || vx_ms() - r_bufat > 4000))) {
+            if (!r_ogg && !playing && have >= 4 && !memcmp(rb_ + rb_pos, "OggS", 4))
+                r_ogg = 1;
+            if (r_ogg) { /* the three headers tell the sample rate */
+                if (!r_osync) {
+                    ogg_sync_init(&r_oy);
+                    r_osync = 1;
+                }
+                while (r_ohdr < 3 && !r_obad && og_step())
+                    ;
+                if (r_ohdr < 3) {
+                    radio_fail(r_obad == 2 ? (vx_english() ? "Ogg Opus does not work yet (only Vorbis)"
+                                                           : "Ogg Opus geht noch nicht (nur Vorbis)")
+                                           : (vx_english() ? "This is not Ogg Vorbis" : "Das ist kein Ogg Vorbis"));
+                    return;
+                }
+                if (!playing) {
+                    srate = (int)r_vi.rate;
+                    chans = r_vi.channels;
+                    if (!r_kbps)
+                        kbps = (int)(r_vi.bitrate_nominal / 1000);
+                    reset_path();
+                    au_flush();
+                    au_pause(0);
+                    paused = 0;
+                    flushed = written = t_start = au_pos();
+                    base_ms = 0;
+                    pend = -1;
+                    playing = 1;
+                    snap(&si);
+                }
+                r_state = RS_PLAY;
+                r_msg[0] = 0;
+                return;
+            }
+            /* the first frame tells the sample rate */
+            mp3dec_frame_info_t in;
+            int s_ = 0;
+            for (int tries = 0; tries < 64; tries++) {
+                long left = rb_len - rb_pos;
+                if (left < 512)
+                    break;
+                s_ = mp3dec_decode_frame(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left), 0, &in);
+                if (s_)
+                    break;
+                rb_pos += in.frame_bytes ? in.frame_bytes : 1024;
+            }
+            mp3dec_init(&mp3);
+            if (!s_) {
+                radio_fail(vx_english() ? "This is not MP3" : "Das ist kein MP3");
+                return;
+            }
+            if (!playing || in.hz != srate) { /* the start (not after buffering again) */
+                srate = in.hz;
+                chans = in.channels;
+                if (!r_kbps)
+                    kbps = in.bitrate_kbps;
+                reset_path();
+                au_flush();
+                au_pause(0);
+                paused = 0;
+                flushed = written = t_start = au_pos();
+                base_ms = 0;
+                pend = -1;
+                playing = 1;
+                snap(&si);
+            }
+            r_state = RS_PLAY;
+            r_msg[0] = 0;
+            return;
+        }
+        if (r_ended)
+            radio_fail(vx_english() ? "The station ended the connection" : "Der Sender hat die Verbindung beendet");
+        else if (!have && vx_ms() - r_bufat > 20000)
+            radio_fail(vx_english() ? "The station sends nothing" : "Der Sender schickt nichts");
+        return;
+    }
+    if (have < 2048 && ahead < 4800) { /* run dry */
+        if (r_ended) {
+            radio_fail(vx_english() ? "The station ended the connection" : "Der Sender hat die Verbindung beendet");
+            return;
+        }
+        if (paused)
+            return;
+        r_state = RS_BUF;
+        r_bufat = vx_ms();
+        r_set(r_msg, "Puffere ...", "Buffering ...", sizeof r_msg);
     }
 }
 
@@ -2219,6 +2844,11 @@ static void cd_tick(void) {
     if (overlay == O_CD && mb_state == MB_WAIT && rp_state != R_RUN) {
         if (!mb_shown++) /* first the message on the screen, then the wait */
             return;
+        if (radio >= 0) { /* XZN has one connection, and the radio uses it */
+            mb_state = MB_ERR;
+            xc_cpy(mb_err, vx_english() ? "The radio is playing" : "Das Radio spielt", 80);
+            return;
+        }
         mb_lookup();
         cd_chk = vx_ms();
         return;
@@ -2244,6 +2874,212 @@ static void cd_tick(void) {
         xc_cpy(cd_drv, b, sizeof cd_drv);
         cd_scan();
     }
+}
+/* ---------- the radio window ---------- */
+static void radio_open(void) {
+    rs_load();
+    set_overlay(O_RADIO);
+    if (radio >= 0)
+        rs_sel = radio;
+}
+static int rs_edit(int i) { /* asks name and address; i = -1 adds. 1 = changed */
+    station t;
+    int en = vx_english();
+    if (i >= 0)
+        t = rs[i];
+    else
+        t.name[0] = 0, xc_cpy(t.url, "http://", RURL);
+    if (!vx_input(en ? "Radio station" : "Radiosender", en ? "Name of the station:" : "Name des Senders:",
+                  t.name, RNAM))
+        return 0;
+    if (!vx_input(en ? "Radio station" : "Radiosender",
+                  en ? "Address of the stream (http:// or https://, MP3 or Ogg Vorbis):"
+                     : "Adresse des Streams (http:// oder https://, MP3 oder Ogg Vorbis):",
+                  t.url, RURL))
+        return 0;
+    if (!t.url[0] || !strcmp(t.url, "http://"))
+        return 0;
+    if (!t.name[0])
+        xc_cpy(t.name, t.url, RNAM);
+    if (i < 0) {
+        if (nrs >= RSN)
+            return 0;
+        i = nrs++;
+    }
+    rs[i] = t;
+    rs_sel = i;
+    rs_save();
+    return 1;
+}
+static void radio_key(int k, int sh) {
+    if (k == VK_ESC || k == 'o' || k == 'O') {
+        set_overlay(O_NONE);
+        return;
+    }
+    int page = H - 8 > 1 ? H - 8 : 1;
+    switch (k) {
+        case VK_UP:
+            if (sh && rs_sel > 0) { /* Shift: move the station */
+                station t = rs[rs_sel];
+                rs[rs_sel] = rs[rs_sel - 1];
+                rs[rs_sel - 1] = t;
+                if (radio == rs_sel)
+                    radio--;
+                else if (radio == rs_sel - 1)
+                    radio++;
+                rs_sel--;
+                rs_save();
+            } else if (rs_sel > 0)
+                rs_sel--;
+            return;
+        case VK_DOWN:
+            if (sh && rs_sel < nrs - 1) {
+                station t = rs[rs_sel];
+                rs[rs_sel] = rs[rs_sel + 1];
+                rs[rs_sel + 1] = t;
+                if (radio == rs_sel)
+                    radio++;
+                else if (radio == rs_sel + 1)
+                    radio--;
+                rs_sel++;
+                rs_save();
+            } else if (rs_sel < nrs - 1)
+                rs_sel++;
+            return;
+        case VK_PGUP:
+            rs_sel = rs_sel > page ? rs_sel - page : 0;
+            return;
+        case VK_PGDN:
+            rs_sel = rs_sel + page < nrs ? rs_sel + page : nrs - 1;
+            return;
+        case VK_HOME:
+            rs_sel = 0;
+            return;
+        case VK_END:
+            rs_sel = nrs ? nrs - 1 : 0;
+            return;
+        case VK_ENTER:
+        case 'p':
+        case 'P':
+            if (nrs)
+                radio_start(rs_sel);
+            return;
+        case 's':
+        case 'S':
+            if (radio >= 0)
+                stop_();
+            return;
+        case 'a':
+        case 'A':
+            rs_edit(-1);
+            return;
+        case 'e':
+        case 'E':
+            if (nrs)
+                rs_edit(rs_sel);
+            return;
+        case VK_DEL:
+        case 'r':
+        case 'R':
+            if (!nrs)
+                return;
+            {
+                char q[RNAM + 40];
+                int n = 0;
+                for (const char *a = vx_english() ? "Remove \"" : "\""; *a; a++)
+                    q[n++] = *a;
+                for (const char *a = rs[rs_sel].name; *a; a++)
+                    q[n++] = *a;
+                for (const char *a = vx_english() ? "\"?" : "\" entfernen?"; *a; a++)
+                    q[n++] = *a;
+                q[n] = 0;
+                if (!vx_ask(vx_english() ? "Radio station" : "Radiosender", q))
+                    return;
+            }
+            if (radio == rs_sel)
+                stop_();
+            else if (radio > rs_sel)
+                radio--;
+            memmove(&rs[rs_sel], &rs[rs_sel + 1], sizeof(station) * (size_t)(nrs - rs_sel - 1));
+            nrs--;
+            if (rs_sel >= nrs && rs_sel)
+                rs_sel--;
+            rs_save();
+            return;
+    }
+}
+static void draw_radio(void) {
+    int en = vx_english(), rows = H - 6;
+    fillr(1, 0, W - 2, H, S->raised);
+    tx(3, 0, en ? "XZN-RADIO  Internet radio" : "XZN-RADIO  Internet-Radio", S->lcd, S->raised, 30);
+    /* what plays */
+    fillr(2, 1, W - 4, 1, S->panel);
+    char b[200];
+    int k = 0;
+    if (radio >= 0) {
+        const char *a = r_state == RS_PLAY ? (paused ? "|| " : "\x10 ") : "";
+        for (; *a; a++)
+            b[k++] = *a;
+        for (a = rs[radio].name; *a && k < 80; a++)
+            b[k++] = *a;
+        if (r_state == RS_PLAY && r_now[0]) {
+            for (a = ": "; *a; a++)
+                b[k++] = *a;
+            for (a = r_now; *a && k < 190; a++)
+                b[k++] = *a;
+        } else if (r_state != RS_PLAY && r_msg[0]) {
+            for (a = "  -  "; *a; a++)
+                b[k++] = *a;
+            for (a = r_msg; *a && k < 190; a++)
+                b[k++] = *a;
+            if (r_state == RS_BUF && fmt == F_RADIO) { /* how far the buffer is */
+                long need = (r_kbps > 0 && r_kbps < 400 ? r_kbps : 128) * 1000 / 8 * 3,
+                     p = (rb_len - rb_pos) * 100 / need;
+                b[k++] = ' ';
+                numtxt(b + k, p > 99 ? 99 : p);
+                k = (int)strlen(b);
+                b[k++] = '%';
+            }
+        }
+    } else {
+        const char *a = en ? "Enter on a station plays it" : "Enter auf einem Sender spielt ihn";
+        for (; *a; a++)
+            b[k++] = *a;
+    }
+    b[k] = 0;
+    tx(3, 1, b, radio >= 0 && r_state == RS_ERR ? S->top : S->hi, S->panel, W - 6);
+    /* the stations */
+    if (rs_sel < rs_top)
+        rs_top = rs_sel;
+    if (rs_sel >= rs_top + rows)
+        rs_top = rs_sel - rows + 1;
+    fillr(2, 2, W - 4, rows, S->bg);
+    if (!nrs)
+        tx(4, 3, en ? "No stations. A adds one." : "Keine Sender. A fuegt einen hinzu.", S->dim, S->bg, W - 8);
+    int uw = W >= 90 ? W / 2 - 6 : 0; /* the address on wide windows */
+    for (int r = 0; r < rows && rs_top + r < nrs; r++) {
+        int i = rs_top + r, y = 2 + r, me = i == rs_sel, now = i == radio;
+        int bg = me ? S->bar2 : S->bg, fg = me ? 16 : now ? S->lcd : S->text;
+        fillr(2, y, W - 4, 1, bg);
+        vx_paint(3, y, now ? (char)0x10 : ' ', me ? 16 : S->lcd, bg);
+        tx(5, y, rs[i].name, fg, bg, W - 8 - uw);
+        if (uw)
+            tx(W - 3 - uw, y, rs[i].url, me ? 16 : S->dim, bg, uw);
+    }
+    /* the buttons, as in XZN on other systems */
+    int y = 2 + rows;
+    fillr(2, y, W - 4, 2, S->raised);
+    int x = 3;
+    x += button(x, y + 1, en ? "PLAY" : "SPIELEN", radio >= 0 && r_state == RS_PLAY);
+    x += button(x, y + 1, "STOP", 0);
+    int r = W - 3 - (en ? 25 : 34);
+    r += button(r, y + 1, en ? "ADD" : "HINZU", 0);
+    r += button(r, y + 1, en ? "EDIT" : "AENDERN", 0);
+    button(r, y + 1, en ? "REMOVE" : "ENTFERNEN", 0);
+    tx(3, H - 1,
+       en ? "Enter play  S stop  A add  E edit  Del remove  Shift+Up/Down move"
+          : "Enter spielen  S Stopp  A hinzu  E aendern  Entf weg  Umsch+Hoch/Runter",
+       S->dim, S->raised, W - 6);
 }
 static void cd_open(void) {
     set_overlay(O_CD);
@@ -2719,6 +3555,8 @@ static void draw_help(void) {
                                      "Umschalt+F10  Kontextmenue",
                                      "AUDIO-CD",
                                      "D  CD-Fenster: spielen, rippen",
+                                     "INTERNET-RADIO",
+                                     "O  Radio-Fenster: Sender spielen",
                                      0};
     static const char *const en[] = {"PLAYBACK",
                                      "Space  Play / Pause",
@@ -2747,6 +3585,8 @@ static void draw_help(void) {
                                      "Shift+F10  Context menu",
                                      "AUDIO CD",
                                      "D  CD window: play, rip",
+                                     "INTERNET RADIO",
+                                     "O  Radio window: play stations",
                                      0};
     const char *const *t = vx_english() ? en : de;
     fillr(1, 0, W - 2, H, S->raised);
@@ -2891,7 +3731,7 @@ static long scroll_t;
 static void draw_marquee(int x, int y, int w) {
     char b[200];
     int n = 0;
-    if (shown == MAXT) {
+    if (shown == MAXT && cdmode) {
         b[n++] = '[';
         b[n++] = 'C';
         b[n++] = 'D';
@@ -2903,7 +3743,7 @@ static void draw_marquee(int x, int y, int w) {
         n = (int)strlen(b);
         b[n++] = ']';
         b[n++] = ' ';
-    } else if (nt && shown >= 0) {
+    } else if (nt && shown >= 0 && shown < nt) { /* not a single file from Files */
         b[n++] = '[';
         numtxt(b + n, shown + 1);
         n = (int)strlen(b);
@@ -2936,14 +3776,15 @@ static void draw_transport(int y, int mini) {
     fillr(0, y, W, 1, S->panel);
     x += tx(x, y, t, S->lcd, S->bg, 7);
     vx_paint(x++, y, '/', S->dim, S->panel);
-    x += tx(x, y, fmt ? u : "--:--", S->lcd, S->bg, 7);
+    x += tx(x, y, fmt == F_RADIO ? "LIVE " : fmt ? u : "--:--", S->lcd, S->bg, 7);
     x += 1;
     x += button(x, y, "|<", 0);
     x += button(x, y, paused || !playing ? ">" : "||", playing && !paused);
     x += button(x, y, "[]", !playing && !fmt);
     x += button(x, y, ">|", 0);
     if (!mini) {
-        int r = W - 20;
+        int r = W - 28;
+        r += button(r, y, "RADIO", radio >= 0 || overlay == O_RADIO);
         r += button(r, y, "CD", cdmode || overlay == O_CD);
         static const char *const rp[3] = {"REP:OFF", "REP:ALL", "REP:ONE"};
         r += button(r, y, rp[st.rep], st.rep != 0) + 0;
@@ -2978,7 +3819,7 @@ static void draw_mini(void) {
     int x = 2;
     x += tx(x, 1, t, S->lcd, S->bg, 7);
     x += tx(x, 1, " / ", S->dim, S->bg, 3);
-    tx(x, 1, fmt ? u : "--:--", S->lcd, S->bg, 7);
+    tx(x, 1, fmt == F_RADIO ? "LIVE " : fmt ? u : "--:--", S->lcd, S->bg, 7);
     int vx = W / 2 - 2, vw = W - vx - 6;
     tx(vx, 1, "VOL", st.mute ? S->top : S->dim, S->panel, 3);
     int k = (st.mute ? 0 : st.vol) * (vw - 1) / 100;
@@ -3066,6 +3907,7 @@ static void draw_list(int y, int rows) {
 }
 static void draw_ctx(void);
 static void draw_tags(void);
+static void draw_radio(void);
 static const char *tg_note;
 static long tg_note_until;
 static void draw(long t) {
@@ -3143,12 +3985,14 @@ static void draw(long t) {
                 b[n++] = *ch_;
         }
         b[n] = 0;
-        if (tg_note && vx_ms() < tg_note_until)
+        if (radio >= 0 && r_state != RS_PLAY && r_msg[0])
+            tx(1, y, r_msg, S->hi, S->raised, W - 4 - (vx_english() ? 46 : 51));
+        else if (tg_note && vx_ms() < tg_note_until)
             tx(1, y, tg_note, S->hi, S->raised, W / 2);
         else
             tx(1, y, b, S->dim, S->raised, W / 2);
-        const char *h = vx_english() ? "F1 keys  A add  D CD  Tab list  E EQ"
-                                     : "F1 Tasten  A hinzu  D CD  Tab Liste  E EQ";
+        const char *h = vx_english() ? "F1 keys  A add  O radio  D CD  Tab list  E EQ"
+                                     : "F1 Tasten  A hinzu  O Radio  D CD  Tab Liste  E EQ";
         tx(W - (int)strlen(h) - 1, y, h, S->dim, S->raised, W);
     }
     if (overlay == O_EQ)
@@ -3165,6 +4009,8 @@ static void draw(long t) {
         draw_picker();
     if (overlay == O_CD)
         draw_cd();
+    if (overlay == O_RADIO)
+        draw_radio();
     if (overlay == O_CTX)
         draw_ctx();
     if (overlay == O_TAGS)
@@ -3176,6 +4022,17 @@ static void set_overlay(int o) {
     vx_sys(23, 3, o != O_NONE, 0);
 }
 static void toggle_pause(void) {
+    if (radio >= 0) { /* the radio: pause while it plays, nothing while it buffers */
+        if (r_state == RS_ERR) { /* try again */
+            radio_start(radio);
+            return;
+        }
+        if (playing) {
+            paused = !paused;
+            au_pause(paused);
+        }
+        return;
+    }
     if (!playing && !fmt) {
         if (nt) {
             long r = resume_ms;
@@ -3225,8 +4082,10 @@ static void move_track(int d) {
     sel = b;
     save_list();
 }
-/* A music file opened from Files (Enter on it): into the playlist and play it right away. A
- * second one while XZN runs comes the same way. */
+/* A music file opened from Files (Enter on it): played right away, but not put into the
+ * playlist; only A in XZN adds tracks there. If it is in the list already, it plays from there.
+ * Otherwise it plays from the spare place list[MAXT], like a CD track, and when it ends XZN stops.
+ * A second one while XZN runs comes the same way. */
 static int open_arg(void) {
     char a[PATHN + 8];
     long q[2] = {(long)a, (long)sizeof a};
@@ -3235,17 +4094,19 @@ static int open_arg(void) {
     int i = 0;
     while (i < nt && strcmp(list[i].path, a))
         i++;
-    if (i == nt) {
-        char nm[NAMEN];
-        base_name(a, nm, NAMEN);
-        add_track(a, nm);
-        if (i == nt) /* the list is full */
-            return 0;
-        save_list();
-    }
     set_overlay(O_NONE);
-    sel = i;
-    if (au_free() >= 0) /* without a sound card it waits in the list */
+    if (i < nt)
+        sel = i;
+    else {
+        track *t = &list[MAXT];
+        memset(t, 0, sizeof *t);
+        xc_cpy(t->path, a, PATHN);
+        base_name(a, t->name, NAMEN);
+        cd_play = -1;
+        cdmode = 0; /* a single file, not the CD */
+        i = MAXT;
+    }
+    if (au_free() >= 0) /* without a sound card nothing plays */
         play(i, 0, 0);
     return 1;
 }
@@ -3733,6 +4594,10 @@ static void key(int full) {
         cd_key(k);
         return;
     }
+    if (overlay == O_RADIO) {
+        radio_key(k, sh);
+        return;
+    }
     if (overlay == O_CTX) {
         set_overlay(O_NONE);
         if (k == VK_ENTER || k == 't' || k == 'T')
@@ -3914,6 +4779,10 @@ static void key(int full) {
         case 'D':
             cd_open();
             break;
+        case 'o':
+        case 'O':
+            radio_open();
+            break;
         case 'i':
         case 'I':
             set_overlay(O_INFO);
@@ -4032,6 +4901,47 @@ long xt_mb(const char *toc, int tracks) {
     for (int i = 0; i < rp_n; i++)
         printf("%2d [%s] [%s]\n", i + 1, cd_tt[i], cd_ta[i]);
     return mb_state;
+}
+/* the radio without a network: the stream comes from the test's vxh_read */
+int printf(const char *, ...);
+long xt_radio(const char *file, char *last) {
+    last[0] = 0;
+    vxh_res r;
+    vxh_sinfo si_;
+    if (vxh_open(file, 0, &r, &si_) < 0)
+        return -1;
+    nrs = 1;
+    xc_cpy(rs[0].name, "Test", RNAM);
+    radio = 0;
+    r_state = RS_BUF;
+    r_ended = 0;
+    rb_len = rb_pos = 0;
+    r_metaint = r_mcount = si_.metaint;
+    r_mleft = 0;
+    mp3dec_init(&mp3);
+    mp3_have = mp3_at = 0;
+    og_close();
+    r_ogg = has(si_.type, "ogg");
+    if (r_ogg) {
+        ogg_sync_init(&r_oy);
+        r_osync = 1;
+    }
+    long frames = 0;
+    static short o[BLOCK * 2];
+    for (int idle = 0; idle < 1000;) {
+        radio_net();
+        int n = r_ogg ? og_read(o, BLOCK) : radio_read(o, BLOCK);
+        if (r_ogg && r_now[0] && strcmp(last, r_now)) { /* each new song */
+            strcpy(last, r_now);
+            printf("  song: [%s] at %ld\n", r_now, frames);
+        }
+        frames += n;
+        idle = n ? 0 : idle + 1;
+    }
+    strcpy(last, r_now);
+    vxh_close();
+    og_close();
+    return frames;
 }
 long xt_run(const char *path, long *sum) {
     static short o[BLOCK * 2];

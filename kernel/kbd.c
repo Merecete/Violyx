@@ -42,6 +42,17 @@ static void push(u16 k) {
     q[qh].mods = (shift ? M_SHIFT : 0) | (ctrl ? M_CTRL : 0) | (alt ? M_ALT : 0);
     qh = n;
 }
+/* puts a key back in front of the others: it comes next (the spindle hands on F1, F2, ...) */
+void key_unget(key_t k) {
+    u64 f;
+    __asm__ volatile("pushfq; pop %0; cli" : "=r"(f));
+    u8 n = (qt - 1) & 63;
+    if (n != qh) {
+        qt = n;
+        q[qt] = k;
+    }
+    __asm__ volatile("push %0; popfq" ::"r"(f) : "memory", "cc");
+}
 int key_poll(key_t *k) {
     for (;;) {
         if (qt == qh)

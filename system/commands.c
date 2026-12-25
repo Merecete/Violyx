@@ -902,14 +902,19 @@ static void sh_key(win_t *w, key_t k) {
     }
 }
 static const app_t sh_app = {sh_draw, sh_key, 0, 0, simple_free};
-void app_shell(void) {
+static void sh_open(const char *dir) {
     sh_t *s = kmalloc(sizeof *s);
     if (!s)
         return;
     memset(s, 0, sizeof *s);
-    strlcpy_(s->cwd, fsx_home(), VFS_PATH);
-    if (!fsx_quiet(s->cwd))
-        strlcpy_(s->cwd, "/drives", VFS_PATH);
+    vfs_ent e;
+    if (dir && *dir && !fsx_stat(dir, &e) && e.dir) /* opened from Files in a folder */
+        strlcpy_(s->cwd, dir, VFS_PATH);
+    else {
+        strlcpy_(s->cwd, fsx_home(), VFS_PATH);
+        if (!fsx_quiet(s->cwd))
+            strlcpy_(s->cwd, "/drives", VFS_PATH);
+    }
     sh_put(s, TR("Violyx " VERSION " - Konsole", "Violyx " VERSION " - Console"));
     sh_put(s, "(c) 2026 Merecete");
     sh_put(s, TR("Tippe hilfe zum Auflisten der Befehle", "Type help for a list of commands"));
@@ -920,5 +925,6 @@ void app_shell(void) {
         kfree(s);
 }
 void prog_main(void) {
-    app_shell();
+    static char a[VFS_PATH];
+    sh_open(sys_arg(a, VFS_PATH) ? a : 0);
 }

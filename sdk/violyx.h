@@ -265,7 +265,8 @@ static inline long vx_open(const char *program, const char *file) {
 
 /* Network: the kernel offers name lookups and TCP connections, everything above (HTTP, TLS) is up
  * to the program. The first use asks the user once whether the program may go online. One
- * connection at a time; while another program uses the network the calls return VX_BUSY.
+ * connection per program; up to four programs can be online at once (from Violyx 0.5.3 on,
+ * before only one). When all are taken, the calls return VX_BUSY.
  * Addresses are IPv4 in network order, as they come from vx_resolve. */
 static inline int vx_net_ready(void) {
     char b[64];

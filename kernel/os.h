@@ -148,6 +148,7 @@ void kbd_init(void);
 void kbd_irq(void);
 void kbd_in(u8 scancode);
 int key_poll(key_t *);
+void key_unget(key_t k); /* puts a key back: it comes next */
 int key_down(u8 scancode);
 
 /* disk.c: ATA and VioFS */
@@ -236,14 +237,15 @@ int net_ready(void);
 const char *net_status(void);
 void net_info(char *, int, int);
 extern int net_aborted;
-int tcp_start(u32 ip, u16 port);
-int tcp_state(void);
-int tcp_send_nb(const void *, size_t);
-int tcp_recv_nb(void *, size_t);
-int dns_start(const char *);
-int dns_poll(u32 *);
-void dns_cancel(void);
-void tcp_end(void);
+#define NCON 4 /* network connections of programs at the same time, one per program */
+int tcp_start(int s, u32 ip, u16 port);
+int tcp_state(int s);
+int tcp_send_nb(int s, const void *, size_t);
+int tcp_recv_nb(int s, void *, size_t);
+int dns_start(int s, const char *);
+int dns_poll(int s, u32 *);
+void dns_cancel(int s);
+void tcp_end(int s);
 extern int net_bg;
 int atoi(const char *);
 int strncmp(const char *, const char *, size_t);
@@ -503,6 +505,8 @@ void ui_blank(void);
 #define SAVERS 6
 #define SWAITS 7
 extern int cfg_saver, cfg_swait;
+extern int cfg_spin; /* window view: 0 normal, 1 the spindle (F6) */
+void spindle_run(void);
 extern const int saver_min[SWAITS];
 const char *saver_name(int);
 void saver_run(int kind);

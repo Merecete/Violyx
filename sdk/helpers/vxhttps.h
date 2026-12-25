@@ -18,3 +18,20 @@ long vxh_get(const char *host, const char *path, const char *headers, char *buf,
              vxh_res *r);
 /* SHA-1 of n bytes into o (20 bytes), for checksums like the MusicBrainz disc ID */
 void vxh_sha1(const void *b, size_t n, unsigned char *o);
+/* ---------- Streams (internet radio) ----------
+ * One stream at a time, besides vxh_get (but not at the same moment: a program has one network
+ * connection). url: http://host[:port]/path or https://... Redirects are followed (up to 5).
+ * headers as for vxh_get, e.g. "Icy-MetaData: 1\r\n" for the titles of a radio station. */
+typedef struct {
+    char type[48];  /* Content-Type, e.g. audio/mpeg */
+    char name[64];  /* icy-name: the name the station gives itself */
+    long metaint;   /* icy-metaint: bytes of sound between two title blocks, 0 = none */
+    int kbps;       /* icy-br */
+} vxh_sinfo;
+/* Connects and reads the header (waits up to about 20 s). 0 = the sound follows, < 0 an error
+   (r->status and r->err say which) */
+int vxh_open(const char *url, const char *headers, vxh_res *r, vxh_sinfo *si);
+/* Without waiting: > 0 bytes, 0 = nothing has come yet, < 0 = the stream has ended */
+long vxh_read(void *buf, long max);
+void vxh_close(void);
+

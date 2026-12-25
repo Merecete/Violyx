@@ -223,10 +223,11 @@ static void se_draw(win_t *w) {
     static const char *lbd[] = {"Tag",      "Monat",       "Jahr",       "Stunde",
                                 "Minute",   "Hintergrund", "Farbschema", "Sprache",
                                 "Tastatur", "Lautstärke",  "Ausgabe",    "Startklang",
-                                "Bildschirmschoner", "Wartezeit"},
+                                "Bildschirmschoner", "Wartezeit", "Fensteransicht"},
                       *lbe[] = {"Day",        "Month",         "Year",     "Hour",     "Minute",
                                 "Background", "Colour scheme", "Language", "Keyboard", "Volume",
-                                "Output",     "Startup sound", "Screen saver",  "Wait"};
+                                "Output",     "Startup sound", "Screen saver",  "Wait",
+                                "Window view"};
     const char **lb = cfg_lang ? lbe : lbd;
     int v[] = {s->t.day, s->t.mon, s->t.year, s->t.h, s->t.m};
     cfill(w, T);
@@ -235,10 +236,12 @@ static void se_draw(win_t *w) {
     char pn[40]; /* a picture from the image viewer */
     if (wall_photo_name())
         ksnprintf(pn, 30, "%s %s", TR("Bild", "Picture"), wall_photo_name());
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 15; i++) {
         int y = i < 5 ? i + 1 : i + 3;
         char b[50];
-        if (i == 12)
+        if (i == 14)
+            ksnprintf(b, 50, "%17s  < %s >", lb[i], cfg_spin ? TR("Spindel", "Spindle") : "Normal");
+        else if (i == 12)
             ksnprintf(b, 50, "%17s  < %s >", lb[i], saver_name(cfg_saver));
         else if (i == 11) {
             if (snd_ok())
@@ -278,14 +281,15 @@ static void se_draw(win_t *w) {
           : s->dirty                  ? TR("Enter übernimmt die Uhrzeit", "Enter applies the time")
           : s->sel == 12 && cfg_saver ? TR("Enter zeigt eine Vorschau", "Enter shows a preview")
           : s->sel == 11 && snd_ok()  ? TR("Enter spielt den Startklang", "Enter plays the startup sound")
+          : s->sel == 14              ? TR("Spindel: ein Fenster, F6 zeigt alle", "Spindle: one window, F6 shows all")
                                       : TR("Pfeile wählen und ändern", "Arrows select and change"));
 }
 static void se_key(win_t *w, key_t k) {
     set_t *s = w->st;
     if (k.key == K_UP)
-        s->sel = (s->sel + 13) % 14;
+        s->sel = (s->sel + 14) % 15;
     else if (k.key == K_DOWN)
-        s->sel = (s->sel + 1) % 14;
+        s->sel = (s->sel + 1) % 15;
     else if (k.key == K_LEFT || k.key == K_RIGHT) {
         int d = k.key == K_RIGHT ? 1 : -1;
         s->msg = 0;
@@ -311,6 +315,8 @@ static void se_key(win_t *w, key_t k) {
                 cfg_kbd = !cfg_kbd;
             else if (s->sel == 12)
                 saver_cycle(d);
+            else if (s->sel == 14)
+                cfg_spin = !cfg_spin;
             else if (s->sel == 11) {
                 if (!snd_ok())
                     return;
@@ -886,7 +892,7 @@ static const char *help_de[] = {"#Willkommen bei Violyx!",
                                 "F3|Dateien",
                                 "F4|Konsole",
                                 "F5|Zoomen",
-                                "F6|Nächstes Fenster",
+                                "F6|Nächstes Fenster (Spindel)",
                                 "F7|Browser",
                                 "F9|Rechner",
                                 "F10|Menüleiste",
@@ -922,7 +928,7 @@ static const char *help_en[] = {"#Welcome to Violyx!",
                                 "F3|Files",
                                 "F4|Console",
                                 "F5|Zoom",
-                                "F6|Next window",
+                                "F6|Next window (spindle)",
                                 "F7|Browser",
                                 "F9|Calculator",
                                 "F10|Menu bar",

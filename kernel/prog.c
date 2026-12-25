@@ -313,6 +313,7 @@ typedef struct {
     int ng;
     char ver[12], author[32]; /* from the package, for the Info window */
     int saver;                /* runs as screen saver: may show full screen pictures */
+    int nslot;                /* its network connection + 1, 0 = none */
 } proc_t;
 #define L_NET  1
 #define L_INST 2
@@ -541,7 +542,7 @@ static long sys_dialog(proc_t *p, u64 kind, u64 a) {
 }
 /* ---------- Network: TCP and DNS stay in the kernel, everything above runs in the program
  * ---------- */
-static proc_t *net_owner;
+static proc_t *net_owner[NCON]; /* the program of each network connection */
 static u64 netok[16]; /* packages the user allowed the internet in this session */
 static int netokn;
 static int net_allowed(proc_t *p) {
@@ -598,11 +599,31 @@ static int mic_allowed(proc_t *p) {
         micok[micokn++] = p->hash;
     return y;
 }
+/* gives the program a network connection of its own, if one is free */
 static int net_mine(proc_t *p) {
-    if (net_owner && net_owner != p)
-        return 0;
-    net_owner = p;
-    return 1;
+    int s = p->nslot - 1;
+    if (s >= 0 && s < NCON && net_owner[s] == p)
+        return 1;
+    for (s = 0; s < NCON; s++)
+        if (!net_owner[s]) {
+            net_owner[s] = p;
+            p->nslot = s + 1;
+            return 1;
+        }
+    return 0;
+}
+static int net_slot(proc_t *p) { /* its connection, or -1 */
+    int s = p->nslot - 1;
+    return s >= 0 && s < NCON && net_owner[s] == p ? s : -1;
+}
+static void net_release(proc_t *p) {
+    int s = net_slot(p);
+    if (s >= 0) {
+        tcp_end(s);
+        dns_cancel(s);
+        net_owner[s] = 0;
+    }
+    p->nslot = 0;
 }
 #define VE_BUSY  (-12)
 #define VE_AGAIN (-13)
@@ -627,12 +648,12 @@ static long sys_net(proc_t *p, u64 op, u64 b, u64 c) {
                 return VE_DENIED;
             if (!net_mine(p))
                 return VE_BUSY;
-            return dns_start(t);
+            return dns_start(net_slot(p), t);
         case 2: { /* result of the lookup: 0 still running, 1 done (IPv4 in *c), <0 failed */
-            if (net_owner != p || !uok(p, c, 4, 1))
+            if (net_slot(p) < 0 || !uok(p, c, 4, 1))
                 return VE_INVAL;
             u32 ip = 0;
-            int r = dns_poll(&ip);
+            int r = dns_poll(net_slot(p), &ip);
             if (r == 1)
                 *(u32 *)c = ip;
             return r;
@@ -642,28 +663,24 @@ static long sys_net(proc_t *p, u64 op, u64 b, u64 c) {
                 return VE_DENIED;
             if (!net_mine(p))
                 return VE_BUSY;
-            return tcp_start((u32)b, (u16)c);
+            return tcp_start(net_slot(p), (u32)b, (u16)c);
         case 4: /* state: 0 connecting, 1 connected, <0 failed */
-            if (net_owner != p)
+            if (net_slot(p) < 0)
                 return VE_INVAL;
-            return tcp_state();
+            return tcp_state(net_slot(p));
         case 5: /* send: bytes taken (0 = no room just now) */
-            if (net_owner != p || !uok(p, b, c, 0))
+            if (net_slot(p) < 0 || !uok(p, b, c, 0))
                 return VE_INVAL;
-            return tcp_send_nb((const void *)b, c > 65536 ? 65536 : c);
+            return tcp_send_nb(net_slot(p), (const void *)b, c > 65536 ? 65536 : c);
         case 6: /* receive: bytes, 0 = closed, VE_AGAIN = nothing yet */
-            if (net_owner != p || !uok(p, b, c, 1))
+            if (net_slot(p) < 0 || !uok(p, b, c, 1))
                 return VE_INVAL;
             {
-                int r = tcp_recv_nb((void *)b, c > 65536 ? 65536 : c);
+                int r = tcp_recv_nb(net_slot(p), (void *)b, c > 65536 ? 65536 : c);
                 return r == -2 ? VE_AGAIN : r;
             }
-        case 7: /* close and give the network free for others */
-            if (net_owner == p) {
-                tcp_end();
-                dns_cancel();
-                net_owner = 0;
-            }
+        case 7: /* close and give the connection free for others */
+            net_release(p);
             return 0;
         case 8: { /* ping b = IPv4, c = sequence; returns ms | ttl << 16, 1 = no answer */
             if (!net_allowed(p))
@@ -1381,11 +1398,7 @@ static void pw_free(win_t *w) {
     proc_t *p = w->st;
     for (int i = 0; i < NIMG; i++)
         kfree(p->im[i].px);
-    if (net_owner == p) {
-        tcp_end();
-        dns_cancel();
-        net_owner = 0;
-    }
+    net_release(p);
     rec_close(p); /* a recording ends with its program */
     if (p->bi >= 0 && single_p[p->bi] == p)
         single_p[p->bi] = 0;

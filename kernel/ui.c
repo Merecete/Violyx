@@ -632,13 +632,19 @@ static void p_lu(void) {
 static void p_ru(void) {
     place(4);
 }
+static void a_next(void) { /* F6: the next window, or the spindle */
+    if (cfg_spin)
+        spindle_run();
+    else
+        win_next();
+}
 static const mi m_win[] = {{"Zoomen", "Zoom", a_zoom, "F5", "F5"},
                            {"Mittig", "Centre", p_mid, 0, 0},
                            {"Links oben", "Top left", p_lo, 0, 0},
                            {"Rechts oben", "Top right", p_ro, 0, 0},
                            {"Links unten", "Bottom left", p_lu, 0, 0},
                            {"Rechts unten", "Bottom right", p_ru, 0, 0},
-                           {"Nächstes", "Next", win_next, "F6", "F6"},
+                           {"Nächstes", "Next", a_next, "F6", "F6"},
                            {"Schließen", "Close", a_close, "Strg+W", "Ctrl+W"},
                            {0, 0, 0, 0, 0}};
 static const struct {
@@ -1021,7 +1027,7 @@ void ui_render(void) {
     wall_paint();
     bar(-1);
     status();
-    for (int i = 0; i < nw; i++)
+    for (int i = cfg_spin && nw ? nw - 1 : 0; i < nw; i++) /* the spindle view: only the window in front */
         draw_win(z[i], i == nw - 1);
     for (int i = 0; i < nunder; i++)
         under[i]();
@@ -2040,6 +2046,7 @@ void ui_splash(void) {
     while (key_poll(&k))
         ;
 }
+#include "spindle.h"
 static int win_key(key_t k) {
     win_t *w = win_top();
     if (!w)
@@ -2179,7 +2186,10 @@ void ui_run(void) {
                 a_zoom();
                 continue;
             case K_F6:
-                win_next();
+                if (cfg_spin)
+                    spindle_run();
+                else
+                    win_next();
                 continue;
             case K_F7:
                 app_web();
