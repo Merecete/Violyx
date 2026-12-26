@@ -582,6 +582,7 @@ void app_info(void);
 void app_help(void);
 void app_xzn(void);
 void app_launcher(void);
+extern int launcher_picked;
 void app_pong(void);
 void app_invaders(void);
 void app_chomp(void);

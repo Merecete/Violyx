@@ -778,6 +778,7 @@ static void lp_draw(void) {
         text(x + 3, y + 15, AT(C_RAISE, C_MID), TR("Entf deinstalliert", "Del uninstalls"));
 }
 static int launcher_loop(void);
+int launcher_picked; /* set when the overview started something (the spindle then closes) */
 void app_launcher(void) {
     lp_ni = prog_scan(ipr, MAXIP, 0);
     ui_under(lp_draw);
@@ -785,6 +786,7 @@ void app_launcher(void) {
     ui_under(0); /* what starts now draws over the desktop, not over the overview */
     if (s < 0)
         return;
+    launcher_picked = 1;
     if (s < NP)
         progs[s].fn();
     else {

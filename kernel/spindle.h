@@ -555,7 +555,9 @@ static void sp_under(void) {
             gput(x, y, SP_PIC, sp_pic, W * 4, x, y);
 }
 static int sp_active;
-static int sp_menu(int m) { /* 1: the windows have changed, the spindle closes */
+/* a menu (m >= 0) or the programs overview (m < 0) over the spindle; 1: the windows have
+ * changed (something was started or closed), the spindle closes */
+static int sp_menu(int m) {
     win_t *before[MAXWIN];
     int nb = nw;
     memcpy(before, z, sizeof before);
@@ -579,12 +581,16 @@ static int sp_menu(int m) { /* 1: the windows have changed, the spindle closes *
         sp_pic = 0;
     }
     ui_under(sp_under);
-    menu(m);
+    launcher_picked = 0;
+    if (m >= 0)
+        menu(m);
+    else
+        app_launcher(); /* F2: the overview as on the desktop, the spindle behind it */
     ui_under(0);
     gfx_forget(SP_PIC);
     kfree(sp_pic);
     sp_pic = 0;
-    if (nw != nb)
+    if (nw != nb || launcher_picked) /* something was started: show it */
         return 1;
     for (int i = 0; i < nw; i++) { /* a window that is new, or one that went */
         int found = 0;
@@ -690,19 +696,22 @@ void spindle_run(void) {
         }
         if (k.key == K_ENTER)
             break; /* the chosen window is in front already */
-        if ((k.key == K_F1 || k.key == K_F2 || k.key == K_F3 || k.key == K_F4 || k.key == K_F5 ||
-             k.key == K_F7 || k.key == K_F9) && !(k.mods & M_ALT)) {
+        if ((k.key == K_F1 || k.key == K_F3 || k.key == K_F4 || k.key == K_F5 || k.key == K_F7 ||
+             k.key == K_F9) &&
+            !(k.mods & M_ALT)) {
             key_unget(k); /* as on the desktop, for the chosen window */
             break;
         }
-        int m = -1;
-        if (k.key == K_F10 && !(k.mods & M_SHIFT))
-            m = 0;
+        int m = -1, over = 0;
+        if (k.key == K_F2 && !(k.mods & M_ALT))
+            over = 1, m = -2; /* the programs overview over the spindle */
+        else if (k.key == K_F10 && !(k.mods & M_SHIFT))
+            over = 1, m = 0;
         else if (k.mods & M_ALT)
             for (int i = 0; i < NM; i++)
                 if (k.key == (u16)mkey(i))
-                    m = i;
-        if (m >= 0) {
+                    over = 1, m = i;
+        if (over) {
             if (sp_menu(m))
                 break; /* a window opened or closed: back to the desktop */
             if (!nw || !sp_take()) /* the menu may have changed what a window shows */
