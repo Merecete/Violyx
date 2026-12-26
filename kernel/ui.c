@@ -1,6 +1,6 @@
 #include "os.h"
 /* Text desktop: shadow buffer, windows, menu bar, dialogs. Keyboard only. */
-#define MAXWIN 12
+#define MAXWIN 72 /* the spindle shows them in up to nine views of eight */
 enum {
     A_DESK = AT(C_WALL, C_DESK),
     A_SEL = AT(C_SEL, C_GLOW),
@@ -335,6 +335,9 @@ void cfill(win_t *w, u8 a) {
 }
 
 /* Windows */
+int win_full(void) {
+    return nw == MAXWIN;
+}
 win_t *win_top(void) {
     return nw ? z[nw - 1] : 0;
 }

@@ -1081,7 +1081,7 @@ void proc_syscall(regs *r) {
                 p->im[sl].w = p->im[sl].h = 0;
                 p->im[sl].cap = 0;
                 if (!p->im[sl].px) {
-                    v = VE_NOSPC;
+                    v = VE_NOMEM;
                     break;
                 }
                 p->im[sl].cap = need;
@@ -1447,9 +1447,11 @@ static int load(const u8 *b, u64 n, const char *base) {
     int ns;
     if (!elf_check(el, en, &entry, s, &ns))
         return VE_FORMAT;
+    if (win_full()) /* said before anything is taken, and only once */
+        return VE_MANYWIN;
     proc_t *p = kmalloc(sizeof *p);
     if (!p)
-        return VE_NOSPC;
+        return VE_NOMEM;
     memset(p, 0, sizeof *p);
     p->hash = 0xcbf29ce484222325ull; /* FNV-1a over the whole package */
     for (u64 i = 0; i < n; i++)
@@ -1461,7 +1463,7 @@ static int load(const u8 *b, u64 n, const char *base) {
             pg_put(rt);
         kfree(p->cells);
         kfree(p);
-        return VE_NOSPC;
+        return VE_NOMEM;
     }
     p->root = phys(rt);
     p->cols = h->cols;
@@ -1535,7 +1537,7 @@ oom:
     as_free(p->root);
     kfree(p->cells);
     kfree(p);
-    return VE_NOSPC;
+    return VE_NOMEM; /* the memory of the computer is used up (no disk is full here) */
 }
 /* Reads and checks a package */
 static u8 *pkg_read(const char *path, u64 *n, int *err) {
@@ -1551,7 +1553,7 @@ static u8 *pkg_read(const char *path, u64 *n, int *err) {
     }
     u8 *b = kmalloc(e.size + 1);
     if (!b) {
-        *err = VE_NOSPC;
+        *err = VE_NOMEM;
         return 0;
     }
     int64_t l = fsx_read(path, b, e.size);
@@ -1904,7 +1906,7 @@ int prog_install_basic(const char *path, const u8 *icon) {
         return VE_INVAL;
     char *src = kmalloc(e.size + 1);
     if (!src)
-        return VE_NOSPC;
+        return VE_NOMEM;
     int64_t n = fsx_read(path, src, e.size);
     if (n < 0) {
         kfree(src);
@@ -1976,7 +1978,7 @@ int prog_install_basic(const char *path, const u8 *icon) {
     u8 *pk = kmalloc(pn);
     if (!pk) {
         kfree(src);
-        return VE_NOSPC;
+        return VE_NOMEM;
     }
     memcpy(pk, builtin[bi].d, pn);
     vpk_h *h = (vpk_h *)pk;

@@ -233,7 +233,8 @@ enum {
     VX_DENIED = -9,
     VX_FORMAT = -10,
     VX_BUSY = -12, /* the network or the microphone is in use by another program */
-    VX_AGAIN = -13 /* nothing there yet, try again later */
+    VX_AGAIN = -13, /* nothing there yet, try again later */
+    VX_NOMEM = -14  /* not enough memory (from Violyx 0.5.3 on) */
 };
 
 /* System dialogs. They look like all other Violyx dialogs and wait for the user. */

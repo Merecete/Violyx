@@ -82,6 +82,11 @@ const char *vfs_errstr(int e, int en) {
             return en ? "No writable storage here" : "Hier kein beschreibbarer Datenträger";
         case VE_FORMAT:
             return en ? "Format not supported" : "Format nicht unterstützt";
+        case VE_MANYWIN:
+            return en ? "Too many open windows" : "Zu viele offene Fenster";
+        case VE_NOMEM:
+            return en ? "Not enough memory: close a program and try again"
+                      : "Zu wenig Arbeitsspeicher: ein Programm schließen und nochmals versuchen";
         default:
             return en ? "Disk error" : "Datenträgerfehler";
     }

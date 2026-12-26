@@ -477,6 +477,7 @@ int cw(win_t *);
 int ch(win_t *);
 win_t *win_open(const char *t, int x, int y, int w, int h, const app_t *, void *st);
 void win_close(win_t *);
+int win_full(void); /* 1: no more windows can be opened */
 void win_raise(win_t *);
 void win_next(void);
 void win_zoom(win_t *);

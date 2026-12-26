@@ -17,7 +17,9 @@ enum {
     VE_ISDIR = -8,
     VE_DENIED = -9,
     VE_FORMAT = -10,
-    VE_NOFS = -11
+    VE_NOFS = -11,
+    VE_NOMEM = -14,  /* not enough memory (-12 and -13 are taken: busy, try again) */
+    VE_MANYWIN = -15 /* all windows are in use */
 };
 typedef struct {
     int (*rd)(uint64_t sec, void *);

@@ -2,7 +2,7 @@
  * and F6 opens this view. The open windows hang round a turning rod: only the chosen one
  * straight on the right, all others at an angle (the next one in front on the left, the rest
  * behind the rod). Left/Right turn it, Enter brings the chosen window to
- * the front, Esc or F6 go back. With more than eight windows, 1 and 2 switch between two views
+ * the front, Esc or F6 go back. With more than eight windows, the keys 1 to 9 switch between views
  * of up to eight. Every window keeps its size on the rod.
  *
  * Included by ui.c. The kernel uses no floating point, so all of it is fixed point: lengths in
@@ -662,12 +662,11 @@ void spindle_run(void) {
     for (int i = 0; i < sp_n; i++)
         if (sp[i].w == top)
             sel = i;
-    int views = sp_n > 8 ? 2 : 1;
-    int view = sel / 8, pos[2] = {sel % 8, 0};
-    if (view)
-        pos[1] = sel - 8, pos[0] = 0;
+    int views = (sp_n + 7) / 8; /* eight windows in each view, at most nine views (72 windows) */
+    int view = sel / 8, pos[9] = {0};
+    pos[view] = sel % 8;
 #define SP_FIRST(v) ((v) * 8)
-#define SP_COUNT(v) ((v) ? sp_n - 8 : (sp_n < 8 ? sp_n : 8))
+#define SP_COUNT(v) (sp_n - (v) * 8 < 8 ? sp_n - (v) * 8 : 8)
     sp_press = 0;
     int back = 0; /* Esc: the old order again */
     u64 sec = ticks / 100 + 1;
@@ -737,7 +736,7 @@ void spindle_run(void) {
             redraw = 1;
             continue;
         }
-        if ((k.key == '1' || k.key == '2') && views > 1 && k.key - '1' != view) {
+        if (k.key >= '1' && k.key <= '9' && k.key - '1' < views && k.key - '1' != view) {
             int to = k.key - '1', m2 = SP_COUNT(to);
             u64 t0 = ticks;
             for (;;) { /* the old view turns away, the new one turns in */
