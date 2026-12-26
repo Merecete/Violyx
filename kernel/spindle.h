@@ -580,6 +580,10 @@ static int sp_menu(int m) {
         kfree(sp_pic);
         sp_pic = 0;
     }
+    /* the spindle was drawn straight onto the screen, past the cells: what the screen remembers
+     * of its cells is out of date, so everything is drawn anew (else a menu or the overview
+     * that looks the same as last time would not be drawn at all) */
+    force = 1;
     ui_under(sp_under);
     launcher_picked = 0;
     if (m >= 0)
