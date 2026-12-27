@@ -46,6 +46,8 @@ feeling to the PC you already own.
 
 - Windowed text desktop, controlled entirely by keyboard, with seven colour schemes, screen savers
   and icons that keep their colours in every scheme
+- Spindle view, to switch on in the settings: the desktop shows one window at a time, and F6 opens a turning spindle with all open windows in their own size,
+  up to 72 windows in nine views of eight; a see-through wire frame in the colour of the colour scheme
 - Web browser with HTTPS, images, tabs, bookmarks and downloads
 - Write, Files, Console, Calculator, Calendar, Clock, Image viewer, Voice notes and Paint, with a
   pipette and an icon editor for program icons; Files opens a Console in any folder
