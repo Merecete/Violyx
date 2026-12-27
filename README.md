@@ -15,7 +15,7 @@ used for the build tools.
 
 | | |
 |---|---|
-| ![Programs](docs/programs.png) | ![Browser](docs/browser.png) |
+| ![Spindle view](docs/spindle.png) | ![Browser](docs/browser.png) |
 | ![XZN](docs/XZN-Violyx.png) | ![Games](docs/games.png) |
 
 | | | |
