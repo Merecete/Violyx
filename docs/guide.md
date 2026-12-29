@@ -9,13 +9,13 @@ All keys and details. The short version is in the [README](../README.md), and F1
 | F1 | Help |
 | F2 | Programs overview |
 | F3 / F4 | Files / Console |
-| F5 / F6 | Zoom / switch window |
+| F5 / F6 | Zoom / switch window (spindle view: open the spindle) |
 | F7 | Browser |
 | F9 | Calculator |
 | F10 | Menu |
 | Alt+S, P, W | Open a menu directly |
 | Esc | Close the window |
-| Ctrl+Arrows / Shift+Arrows | Move / resize the window |
+| Ctrl+Arrows | Move the window |
 | Print Screen | Screenshot |
 
 **Print Screen** saves the whole screen as a PNG picture in `/home/Screenshots`, named after
@@ -27,13 +27,36 @@ The keyboard help opens by itself only at the very first start (on the live ISO,
 nothing, at every start); after that F1 brings it back. New windows open in the centre. The **Windows** menu (Alt+W) can zoom the window or move
 it to the centre or any corner.
 
+### The spindle view
+
+Under **System → Settings → Window view** you can switch from Normal to **Spindle**. The desktop
+then shows only the window in front; it can still be zoomed and moved to the centre or a corner
+as usual. **F6** opens the spindle: all open windows hang round a turning rod, each in its own
+size. Only the chosen one hangs straight on the right; all others hang at an angle: the next
+one in front on the left, the rest behind the rod. **Left** and
+**Right** turn the rod, **Enter** brings the chosen window to the front, **Esc** or **F6** go
+back to the window you came from. The menu bar shows the menus of the chosen window, and
+**F10** or **Alt** with a letter opens them as usual. **F2** shows the programs overview over the
+spindle; Esc goes back to the spindle. F1, F3 to F5, F7 and F9 work as on the desktop: the
+spindle closes with the chosen window in front, and the key does its usual job. With more than eight windows there are several views of eight:
+**1** to **9** switch between them (up to 72 windows can be open). The spindle takes the colours of the colour scheme. Normal is the
+default; there F6 switches windows as always.
+
 Most programs add their own menu after **Help**, named after the program, with an Info
 window showing the name, the version and the copyright. Files offers copy, move, delete,
 new file or folder, eject and format there, XZN its Info window, keys, colour scheme and
-mini player, and the games music on/off and pause.
+mini player, and the games music on/off and pause. An entry with `->` opens a submenu to its right
+(Enter or Right; Left or Esc goes back), as in Write (File, Edit, Programming) and Paint (File,
+Tools, Icon). Long menus scroll with the arrow keys, Home, End and Page Up/Down.
 
 In Files: Enter opens, Backspace goes up, N creates a file, O creates a folder, C
-copies, R renames or moves, Del deletes. In `/drives`, E ejects a drive and F formats it.
+copies, M moves, R renames, Del deletes, K opens a Console in the selected folder (or in the
+folder shown). In `/drives`, E ejects a drive and F formats it. Shift with the arrow keys,
+Home, End or Page Up/Down marks several entries, Ctrl+A marks all; C, M and Del then work on all
+of them. Copy and Move only ask for the folder, for example `/home/Music/` or
+`/drives/usb1/`; the names stay. Rename shows the whole path from `/` on, so a new folder in it
+moves the entry as well. A box with a bar shows how far copying, moving or deleting has come;
+Esc stops it, and a file copied only in part is removed again.
 
 In Calendar: arrows pick a day, Page Up/Down change the month, T jumps to today, Enter
 adds a note and Del removes it. Notes are saved in `/system/calendar`.
@@ -42,21 +65,22 @@ Clock is an analog clock with a ticking second hand, with the date and the digit
 below. **D** switches to the seven-segment clock of the screen saver, **A** back (also in the
 Clock menu); Clock remembers the choice. Make the window bigger and the clock grows with it.
 
-Write is a text and code editor. C, Python, shell, Makefile, Markdown and similar files get
+Write is a text and code editor. C, BASIC, Python, shell, Makefile, Markdown and similar files get
 colours and line numbers (both by their name). Shift with the arrows selects, Ctrl+A selects
 all, Ctrl+C/X/V copy, cut and paste, Ctrl+Z/Y undo and redo. Tab and Shift+Tab indent the
 selected lines, Enter keeps the indent. Ctrl+F finds, Ctrl+G finds again, Ctrl+R replaces all,
-Ctrl+L goes to a line, Ctrl+S saves, Ctrl+O opens and Ctrl+N opens a new window. F1 shows all
+Ctrl+L goes to a line, Ctrl+S saves, Ctrl+O opens and Ctrl+N opens a new window. F8 starts a C
+or BASIC program (see below). F1 shows all
 keys in a small window that scrolls with the arrows. Files with Windows line ends keep them.
 
 Image viewer opens PNG, JPEG, GIF, BMP and WebP files when you press Enter on them in Files
-(or with `view FILE` in the Console). Pictures look the same as in the browser: large ones are
+(or with `view FILE` in the Console). Started on its own it opens empty; **O** (or Open in its
+menu) chooses a picture, also later for the next one. Pictures look the same as in the browser: large ones are
 scaled down to the window, small ones keep their size. Photos from a camera or phone can be as
 large as they come: big JPEGs are decoded at a smaller size right away, which needs little memory.
 Other formats can have up to about 12 megapixels. JPEGs saved as "progressive" (rare for photos)
-need more memory: with 512 MB, about 40 megapixels work. Left and Right show the previous and
-next picture in the folder, F fits the picture to the window, Enter makes the window as big
-as the screen. H (or B) uses the picture as background.
+need more memory: with 512 MB, about 40 megapixels work. F fits the picture to the window,
+Enter makes the window as big as the screen. H (or B) uses the picture as background.
 
 The Programs menu lists the overview and all open windows, so you can jump to any of them.
 
@@ -69,24 +93,6 @@ in quotes: `cp "My song.mp3" /drives/usb1`.
 Written to a USB stick, the image has only 32 MB for your files. At the first start Violyx offers
 to grow this data area to the whole stick; your files are kept. Later the command `grow` does the
 same.
-
-## Screen and resolution
-
-Violyx draws everything on a grid of characters, each 8x16 pixels, in 256 colours. On a large
-screen the whole picture is enlarged by a whole number (2x, 3x, ...), so that the grid is at
-least 640x400 pixels and stays sharp; what is left over becomes a thin black border. Boot-Cat
-starts the screen in its native resolution, or at most 1920x1200 if the screen does not report it.
-
-| Screen | Enlarged | Violyx resolution | Characters |
-|---|---|---|---|
-| 1280x800 | 2x | 640x400 | 80x25 |
-| 1920x1080 (Full HD) | 2x | 960x528 | 120x33 |
-| 2560x1440 | 3x | 848x480 | 106x30 |
-| 3840x2160 (4K) | 5x | 768x432 | 96x27 |
-
-So Violyx always works at a resolution between 640x400 and just under 1280x800, about like a
-computer of the late 80s or early 90s, only with more colours. On screens smaller than 1280x800
-it uses the real resolution.
 
 ## Browser
 
@@ -129,12 +135,15 @@ over USB on many current mainboards. USB devices with separate front and rear ou
 play on both.
 
 When the desktop appears, Violyx plays its startup sound. **System → Settings → Startup
-sound** switches it off and on, Enter on that row plays it. It is quiet when the volume is 0,
-and it stops at once when a program such as XZN starts playing.
+sound** switches it off and on, Enter on that row plays it. It is quiet when the volume is 0.
+
+Every program plays on a sound channel of its own, and Violyx mixes them together: music in
+XZN, the sounds of a game and the startup sound can all be heard at the same time.
 
 Volume and output (Automatic, Speakers or HDMI) are in **System → Settings**. The
 `sound` command lists all sound chips and recording devices with their state and plays a short
-test.
+test. Above that it shows what it measured since the last time: how much music was delivered,
+whether a program's music ran out, and whether the mixer came too late.
 
 ### Voice notes
 
@@ -171,12 +180,23 @@ XZN is already running, the file goes into its playlist and plays right away.
 | E / C / W / I | Equalizer / colour scheme / mini player / file info |
 | A | Add files, F adds a whole folder |
 | D | CD window: play and rip audio CDs |
+| O | Radio window: internet radio |
 | Tab | Use the playlist: Enter plays, Del removes, X clears the list, / searches |
 | Shift+Up / Down | In the playlist: move the selected track up or down |
+| T, Shift+F10 | Edit tags of the selected track (Shift+F10 or the menu key opens its context menu) |
 | F1 or H | All keys |
 
-The XZN menu in the menu bar opens the Info window, the key list, the next colour scheme and
-the mini player. Tracks load in parts, so other programs keep running while a large file
+The XZN menu in the menu bar opens the Info window, the key list, the next colour scheme,
+the mini player and Edit tags.
+
+**Edit tags:** like a right click in the original, Shift+F10 (or the menu key of the keyboard)
+opens the context menu of the selected track, Enter on *Edit tags...* the window; T opens it
+right away. Title, artist, album, genre, year and track can be changed in MP3, FLAC, OGG and WAV
+files in `/home`, `/downloads` or on USB drives. Tab or Up/Down go to the next field, Enter
+saves, Esc cancels. Only the fields you changed are written; cover pictures and everything else
+in the tags stay. XZN writes a new copy of the file next to it while the music goes on and only
+then puts it in place of the old one, so a power cut never leaves a broken file. The playlist shows
+artist and title from the tags, like the original; files without tags keep their file name. Tracks load in parts, so other programs keep running while a large file
 loads. The mini player looks like the original: the title runs as a ticker, the volume slider sits next
 to the time (Up/Down), and the buttons and the seek bar are at the bottom.
 
@@ -194,6 +214,18 @@ chooses where to save: your home folder or a USB stick. **A** opens the tray whe
 and OGG files with title, artist, album and track number. The rip goes on when you close the window
 with Esc; **X** cancels it (the half-done track is removed), **O** at the end puts the ripped
 tracks into the playlist. **L** looks for a CD again right away.
+
+A music file opened from Files plays right away without going into the playlist; only A in
+XZN adds tracks to it. When such a file ends, XZN stops; N and P go on with the playlist.
+
+**Internet radio:** press **O** (the RADIO button next to CD). The window lists radio stations;
+Enter plays the selected one, S stops, A adds a station (a name and the address of its stream),
+E changes it, Del removes it and Shift+Up/Down moves it. N and P switch to the next or previous
+station. XZN plays MP3 and Ogg Vorbis streams over `http://` and `https://`, follows redirects, opens `.pls` and
+`.m3u` playlists and shows the song the station is playing. It buffers a few seconds before the
+sound starts and again when the network falls behind. A few stations are in the list to begin
+with; your list is kept. While the radio plays, the browser and other programs can still go
+online at the same time.
 
 **Names from the internet:** most CDs have no CD-Text, so they only know "Track 01" and so on.
 Then XZN asks musicbrainz.org, an open music database, for the album, the artist and the titles
@@ -222,7 +254,7 @@ updated.
 Under **System → Settings → Screen saver** choose one of five screen savers and under **Wait**
 how long Violyx waits without a key press (1 to 30 minutes). Enter on the screen saver row shows
 a preview. Any key ends the screen saver; the key itself is not passed on. Music in XZN keeps
-playing.
+playing. A new Violyx starts with the Violyx logo as screen saver.
 
 More screen savers are in the Violyx App Store under Screen savers. They are installed like
 programs: Enter on a `.vpk` screen saver in Files or in the browser, or `install NAME.vpk` in
@@ -255,10 +287,11 @@ Under **System → Settings → Colour scheme** you can switch the whole desktop
 
 The change is immediate and saved. Paint follows the scheme too, only its picture keeps its
 own colours. Games, installed programs such as XZN, the boot logo and picture backgrounds keep
-their own violet colours.
+their own violet colours inside; their window frames follow the scheme.
 
 Choose a background under **System → Settings**: six patterns, plain white, plain
-black or the Violyx logo. Any picture becomes the background in the Image viewer (see below).
+black or the Violyx logo, which a new Violyx starts with. Any picture becomes the background in
+the Image viewer (see below).
 
 Paint (Malen) draws pictures of 80x50 pixels in 256 colours and saves them as PNG; when you
 close it with changes, it asks whether to save and where. Paint opens PNG, JPEG, GIF, BMP and
@@ -272,15 +305,37 @@ size; in a small window the picture scrolls with the pen.
 | Key | In Paint |
 |---|---|
 | Arrows | Move the pen |
-| Space | Paint |
+| Space | Paint; held down, it paints while the pen moves |
 | D | Pen down or up (paints while moving) |
 | Tab | Colour: a small window lists the colours by name, Enter chooses, the last line opens all 256 |
 | W | Line width: thin (1 pixel), medium (2 x 2) or wide (3 x 3) |
-| P / F / U | Pick the colour under the pen / fill an area / undo |
-| N / O / S | New image / open / save as PNG |
+| P | Pipette: move to a colour of the picture, Space or Enter takes it, Esc cancels (also the last line of the colour list) |
+| F / U | Fill an area / undo (a stroke with Space held is one step) |
+| N / I | New image / new icon (24x24) |
+| O / S | Open / save as PNG |
 | F1 | All keys |
 
 The same is in the Paint menu in the menu bar (F10), together with Info.
+
+**Icons.** **I** (or New icon in the menu) starts an icon of 24x24 pixels, the size of the
+icons in the Programs overview, with big pixels to paint; the first colour of the list is
+transparent (shown as a chequer), so the tile shows through there. **S** saves it as a PNG of
+24x24 pixels: as `game.png` next to `game.bas` or `game.c` it becomes the icon of that program
+when it is installed or compiled. Small pictures up to 64x64 open as icons. In the menu:
+
+- **Change the icon of a program** lists every program of the overview with its icon; Enter
+  opens the icon to paint, and **S** gives it to the program right away.
+- **Give the icon to a program** puts the icon you are painting on a program of the overview.
+- **Back to the original icon** lists the programs with an icon of yours and gives them their
+  own back.
+- **Save as a PNG file** saves the icon as a file wherever you like, also the icon of a
+  program, which stays the icon being changed.
+- **Save all icons as PNG** puts the icons of all programs into `/home/Icons`, to look at,
+  change and use again.
+
+**Save as** always makes a file, also of the icon of a program, without giving it to one; **O**
+opens an icon again. Your icons for programs are kept as PNG files in `/system/icons` and stay
+when a program is updated.
 
 Any picture can become the background in the Image viewer with **H** (or **B**, or in its
 menu). It fills the whole screen. Violyx remembers where the picture came from: while the
@@ -292,8 +347,14 @@ go back to a background from the settings, press Left or Right on Background in 
 
 Plug in a FAT32 or exFAT stick and it appears in the `/drives` folder as `usb1`, `usb2` and so on.
 Violyx reads nothing from a stick until you allow it: the first time you open a drive it
-asks for confirmation. Answer `Y` or `J` to read and save files there. Only USB drives and CD/DVD
-drives are listed, never internal disks. Use **E** in Files or `eject` in the Console before unplugging.
+asks for confirmation. Answer `Y` or `J` to read and save files there. Use **E** in Files or
+`eject` in the Console before unplugging. Sticks with a VioFS partition (made in Partitions) open
+the same way.
+
+Further partitions of internal disks appear in `/drives` as `disk1`, `disk2` and so on: VioFS
+partitions right away, FAT32 and exFAT partitions after the same question as a stick, as they may
+belong to another system. The partition Violyx runs from is not listed (it is `/` itself), and
+NTFS, Linux and EFI partitions stay untouched.
 
 SD and other memory cards work in a USB card reader. Every slot of the reader is its own
 drive, and a card appears about a second after you put it in, even if the reader was
@@ -371,23 +432,85 @@ Each program runs in its own protected memory, so a crash closes only that progr
 can use its private data folder, `/home`, `/downloads` and `/drives`, but not `/system` or other
 programs. It can still read and change your files in `/home`, so only install programs you trust.
 A file the user picks in a program's file dialog may be used too, wherever it is. The first time
-a program wants to go online, Violyx asks whether it may.
+a program wants to go online or to use the microphone, Violyx asks whether it may; the answer
+holds until Violyx is shut down (Voice notes, a part of Violyx, need not ask). Stack and heap of a
+program lie at a different place on every start, and a program that writes past the end of an
+array on its stack is stopped at once ("stack damaged") instead of running on.
+
+**Start:** a release of Violyx signs its kernel. Boot-Cat checks the signature before it starts
+the kernel; if the kernel was changed or is damaged, it takes the previous version when that one
+is right, and otherwise says so and starts the kernel only when you type START (Esc restarts the
+computer). A Violyx you build yourself without the key starts as before.
 
 To write your own program in C, see [sdk/README.md](sdk/README.md). Programs can play sounds
 and music, show pictures, use the Violyx dialogs and the network.
 
+## Programming in BASIC
+
+Violyx BASIC is the easy way into programming. A program is a text file ending in `.bas`; its
+commands exist in English and German and can be mixed (`PRINT` or `DRUCKE`, `FOR` or `FUER`),
+without line numbers, with `IF ... END IF`, loops, `SUB` and `FUNCTION`. Programs can use
+colours, boxes, the keys (also keys held down, for games), tones, chance and files in `/home`.
+
+Examples lie in `/home/Examples`: in `BASIC` a guessing game, Snake, a clock and the colours,
+in `C` a first program and Worm, with a short read-me. Violyx puts them there once, in the
+language it is set to, and swaps unchanged ones when the language changes; deleted, they stay
+deleted. Open one in Write and press **F8**: it is saved and started in its own window, Esc
+closes it again. If the program has an error, Write jumps to its line and names it. The menu of
+Write (F10) makes a new BASIC or C program from a short template in `/home/BASIC` or `/home/C`,
+**BASIC commands** shows all commands, and **Install as program** puts a BASIC program into the
+Programs overview with its own title (`TITLE "Name"`) and window size (`SCREEN 60, 18`). In the
+Console, `basic FILE.bas` starts a program, `basic` alone shows the commands and
+`install FILE.bas` installs it.
+
+**An icon of its own**, for BASIC and C: a PNG picture with the name of the program next to it
+(`game.bas` and `game.png`, `game.c` and `game.png`), or in a folder `icons` beside it. 24x24
+pixels fit exactly, other sizes are scaled, transparent parts stay transparent. In BASIC,
+`ICON "picture.png"` (`SYMBOL`) at the start of the program names another picture. A BASIC
+program without a picture gets the icon of BASIC; a C program is compiled again with F8 after
+its picture changed.
+
 ## Writing C programs in Violyx
 
-Violyx has its own C compiler, so you can write programs on Violyx itself. Write the program
-in Write, save it as a `.c` file and compile it in the Console:
+Violyx has its own C compiler, so you can write programs on Violyx itself. The quickest way is
+Write: **F8** saves, compiles and starts the program, and an error takes you to its line. In the
+menu of Write, **New C program** starts with a template and **Install as program** puts the
+compiled program into the Programs overview. In the Console it works like this:
 
     cc spiel.c
 
-This makes `spiel.vpk` next to the source and offers to start it with Enter. Errors are shown
-with the line and a marker under the place. Options: `-o NAME.vpk` for another output file,
-`-s 60x18` for the window size in columns and rows (20-76 x 5-20, default 76x20), `-t Title`
-for the window title, `-D NAME` defines a macro, `-I folder` adds a folder for `#include` and
-`-S` also keeps the assembly as `.s`.
+This makes `spiel.vpk` next to the source and offers to start it with Enter. Starting it does
+not install it: `install spiel.vpk` (or Enter on it in Files) puts it into the Programs overview
+(F2). Errors are shown with the line and a marker under the place. Options: `-o NAME.vpk` for
+another output file, `-s 60x18` for the window size in columns and rows (20-76 x 5-20, default
+76x20), `-t Title` for the window title, `-i icon.png` for the icon, `-D NAME` defines a macro,
+`-I folder` adds a folder for `#include`, `-v 1.0` and `-a Name` set version and author for the
+Info window, `-saver` makes a screen saver and `-S` also keeps the assembly as `.s`. The code is
+always optimized (see below).
+
+The icon in the Programs overview is a PNG of 24x24 pixels (other sizes are scaled down);
+transparent pixels let the tile show through. Without `-i`, cc finds it by itself as `spiel.png`
+next to the source, in an `icons` folder beside it or in `../icons`. That is the layout of the
+SDK, so the examples from the source code of Violyx get their icons as they are:
+
+    cc snake.c -s 60x19        (in sdk/examples, the icon comes from sdk/icons/snake.png)
+
+A source can also say itself what the program becomes, so that a plain `cc spiel.c` (and F8)
+makes the whole program. Lines like these at the top:
+
+    #pragma vpk title "My Game"
+    #pragma vpk size 60x18
+    #pragma vpk version "1.2"
+    #pragma vpk author "You"
+    #pragma vpk icon "pictures/game.png"
+    #pragma vpk source "lib/part.c" "lib/other.c"
+
+`source` names more C files of the program (each is compiled on its own, then all are put
+together); `saver` makes a screen saver, and Enter after building shows it once. An option on
+the command line wins over a `#pragma`. Headers of libraries by others go into a folder `lib`
+next to the source; cc looks there by itself. The source packages in the store are made like
+this: unpack one with the Archiver, then in the Console `cd` into its folder and type `cc` with
+the name of its `.c` file.
 
 The compiler understands C11 (without threads) and brings
 its own headers: `stdio.h`, `stdlib.h`, `string.h`, `math.h`, `ctype.h`, `time.h`, `stdint.h`,
@@ -399,15 +522,35 @@ Esc closes the window. A program with the SDK's `vx_` functions draws itself, li
 the folder of the source. The finished `.vpk` is an ordinary package: `run`, `install` or share
 it like any other.
 
-The compiler is built from chibicc by Rui Ueyama (MIT license) with an own assembler that
-writes the program directly. It runs like a normal program: it can read and write the folder of
-the source, `/home`, `/downloads` and `/drives`, but not `/system`.
+The compiler is Violyx's own, from the front end to the assembler, and writes the program
+directly. It optimizes: local variables stay in registers, constants and repeated expressions are
+worked out once, calculations are moved out of loops, and small functions are built into the
+places that call them. Programs built in Violyx run about as fast as those built with gcc and the
+SDK. Variable-length arrays and `alloca` work; inline assembly and labels as values do not, and
+`long double` is the same as `double`. It runs like a normal program: it can read and write
+the folder of the source, `/home`, `/downloads` and `/drives`, but not `/system`.
 
 ## Language and keyboard layout
 
 Violyx starts in English with a US keyboard layout. Change both under
 **System → Settings**. The choice takes effect immediately, is saved, and carries over
 into an installation.
+
+## Starting: Boot-Cat
+
+Violyx starts with its own boot loader, Boot-Cat, and needs UEFI (every PC of the last ten
+years or so; in VirtualBox turn on *Enable EFI* under System). When there are other systems on
+the computer, such as Windows or Linux, Boot-Cat lists them on black, each in its own colour,
+Violyx in violet. The system started last is chosen and starts after 5 seconds; an arrow key
+stops the countdown, Enter starts the chosen one. Boot-Cat also looks at every other disk, USB
+stick and SD card: Linux, FreeBSD, rEFInd and any bootable stick or card show up by their name
+(or as *USB / SD*). A stick or card is never chosen by itself, so it is not started by accident
+the next time. After an update Boot-Cat shows a small Violyx
+window with the new and the previous version.
+
+On an installed Violyx the system files are in its own file system VioFS (in `/system/boot`,
+which no program can change); on the small FAT boot partition are Boot-Cat, as UEFI requires
+it, and a copy of the system, which Boot-Cat starts if the one in VioFS is missing.
 
 ## Installing
 
@@ -417,11 +560,40 @@ There are two ways. The default answer is always No, and before anything is eras
 must type `DELETE`. Please check the disk model carefully.
 
 - **Entire disk:** Violyx erases everything on the disk and uses all of it.
-- **Next to another system** (only when Violyx was started by UEFI and the disk has a GPT
-  partition table): choose one partition or a free, unallocated area of at least 128 MB.
-  Only that area is used. Violyx creates a small boot partition of its own ("Violyx Boot")
-  and its data partition there, and adds the start entry "Violyx" to the firmware. The
-  other system and its EFI partition stay untouched and still start by default. To start
-  Violyx, choose "Violyx" in the boot menu of the firmware (often F11, F12 or F8).
-  Violyx does not shrink partitions: make room first, for example in Windows Disk
-  Management. If BitLocker is on, keep the recovery key at hand.
+- **Next to another system** (the disk needs a GPT partition table): choose one partition
+  or a free, unallocated area of at least 128 MB. Only that area is used. Violyx creates a
+  small boot partition of its own ("Violyx Boot") and its data partition there, and adds the
+  start entry "Violyx" to the firmware, at the first place. The other system and its EFI
+  partition stay untouched. At every start the boot loader Boot-Cat lists the systems (see
+  below) and starts the one chosen last.
+  To make room, reduce a partition first with **System → Partitions** (see below). If
+  BitLocker is on, keep the recovery key at hand.
+
+## Partitions
+
+**System → Partitions** (also in the Programs overview) shows every disk with its partitions:
+size, file system, how much is used and the name. ← and → switch between the disks, Enter shows
+what can be done with the chosen partition or free area:
+
+- **Format:** VioFS, FAT32 or exFAT. Type `FORMAT` to confirm.
+- **Reduce:** FAT32, exFAT and VioFS move their data to the front; Windows (NTFS) is only
+  reduced to the end of its last data, nothing is moved there. Type `REDUCE`.
+- **Expand:** into free space right behind the partition: VioFS, and FAT32 and exFAT as far as
+  their tables reach. Type `EXPAND`. NTFS is expanded in Windows (Disk Management).
+- **Delete:** type `DELETE`.
+- **New partition** in a free area, and a **new partition table** (GPT) for a whole disk, which
+  deletes all partitions on it (type `DELETE`).
+
+In German the words are `FORMATIEREN`, `VERKLEINERN`, `VERGRÖSSERN` and `LÖSCHEN` (`OE`
+works for `Ö`). Nothing is written before the word is typed. The partitions Violyx is running
+from are protected; its own data partition can only be expanded.
+
+A new VioFS, FAT32 or exFAT partition is ready in `/drives` as soon as Partitions is closed (see
+USB drives).
+
+Ext4, Btrfs, XFS, ReiserFS, Linux swap, BitLocker, macOS and other file systems are
+recognised and shown, they can be deleted or formatted, not resized.
+
+Before reducing Windows: back up important data and shut Windows down completely (turn off
+fast startup). Violyx refuses when Windows was hibernated or not shut down cleanly. After
+reducing, Windows checks the disk once at its next start, that is intended.
