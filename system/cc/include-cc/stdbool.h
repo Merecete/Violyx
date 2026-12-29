@@ -1,9 +1,8 @@
-#ifndef __STDBOOL_H
-#define __STDBOOL_H
-
+/* stdbool.h of the Violyx C compiler. SPDX-License-Identifier: BSD-3-Clause */
+#ifndef _STDBOOL_H
+#define _STDBOOL_H
 #define bool _Bool
 #define true 1
 #define false 0
 #define __bool_true_false_are_defined 1
-
 #endif

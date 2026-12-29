@@ -1,2 +1,2 @@
-These headers come with chibicc (MIT license, see ../chibicc/LICENSE) and only work with it.
-The build computer's gcc uses its own versions when it builds the compiler itself.
+The headers that belong to the Violyx C compiler itself (stdarg.h, stddef.h, float.h, ...).
+The build computer's gcc uses its own versions when it builds the compiler.

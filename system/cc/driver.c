@@ -1,12 +1,10 @@
-/* cc: the C compiler of Violyx. chibicc (by Rui Ueyama, MIT license) reads the C file, QBE (by
- * Quentin Carbonneaux, MIT license, third_party/qbe) optimizes it and writes the assembly (see
- * chibicc/qbegen.c), vas makes the finished program out of it together with the C library, and
- * the result is packed as .vpk next to the source.
+/* cc: the C compiler of Violyx, all of it Violyx's own: the front end (front/) reads the C file
+ * and writes the intermediate language, the backend (vbe.c) optimizes it and writes the assembly,
+ * vas makes the finished program out of it together with the C library, and the result is packed
+ * as .vpk next to the source.
  *
  *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME[=VALUE]]
- *      [-I folder] [-S] [-O0]
- *
- * -O0 makes the code without QBE, as before Violyx 0.5.2 (slower, for comparing).
+ *      [-I folder] [-S]
  *
  * The program icon: -i gives a PNG (24x24, other sizes are scaled). Without -i, cc looks for
  * NAME.png next to the source, then in icons/ beside it and in ../icons/ (the layout of the SDK:
@@ -14,20 +12,22 @@
  * icons as it is.
  *
  * The headers and the C library are built into the compiler, so it needs nothing else. */
-#define CC_DRIVER /* the driver itself uses the C library directly */
-#include "chibicc/chibicc.h"
+#include "front/fe.h"
+#include <libgen.h>
+#include <stdbool.h>
 #include "vas.h"
 #include "violyx.h"
 #include "ccdata.h" /* made by tools/mkccdata.py: headers and the library as assembly */
 
-StringArray include_paths;
-bool opt_fpic;
-bool opt_fcommon = true;
-char *base_file;
+static char *base_file; /* the first file: errors in it go to Write with their line */
 
 long __os_fsize(const char *path);
 #define EN vx_english()
+#undef TR
 #define TR(de, en) (EN ? (en) : (de))
+int fe_english(void) {
+    return vx_english();
+}
 
 char *cc_embedded(char *path) {
     for (int i = 0; i < cc_nfiles; i++)
@@ -47,16 +47,16 @@ static const char *embedded_text(const char *path) {
             return cc_files[i].data;
     return 0;
 }
-bool file_exists(char *path) {
+int fe_exists(char *path) {
     for (int i = 0; i < cc_nfiles; i++)
         if (!strcmp(cc_files[i].path, path))
-            return true;
+            return 1;
     return __os_fsize(path) >= 0;
 }
 
 static void usage(void) {
     printf(TR("Aufruf: cc DATEI.c [MEHR.c ...] [-o PROGRAMM.vpk] [-t Titel] [-s 60x18]\n"
-              "       [-i Icon.png] [-v 1.0] [-a Autor] [-saver] [-D NAME] [-I Ordner] [-S] [-O0]\n"
+              "       [-i Icon.png] [-v 1.0] [-a Autor] [-saver] [-D NAME] [-I Ordner] [-S]\n"
               "In der Konsole: cc spiel.c   danach: run spiel.vpk oder install spiel.vpk\n"
               "Das Icon (PNG, 24x24) findet cc auch ohne -i: spiel.png neben der Quelle,\n"
               "in icons/ oder ../icons/. Die Quelle kann selbst nennen, wie das Programm\n"
@@ -64,7 +64,7 @@ static void usage(void) {
               "text, saver und source \"lib/teil.c\" für weitere C-Dateien. Header aus\n"
               "Bibliotheken anderer liegen im Ordner lib/ neben der Quelle.\n",
               "Usage: cc FILE.c [MORE.c ...] [-o PROGRAM.vpk] [-t Title] [-s 60x18]\n"
-              "       [-i icon.png] [-v 1.0] [-a Author] [-saver] [-D NAME] [-I dir] [-S] [-O0]\n"
+              "       [-i icon.png] [-v 1.0] [-a Author] [-saver] [-D NAME] [-I dir] [-S]\n"
               "In the Console: cc game.c   then: run game.vpk or install game.vpk\n"
               "The icon (PNG, 24x24) is also found without -i: game.png next to the source,\n"
               "in icons/ or ../icons/. The source can say itself what the program becomes:\n"
@@ -108,98 +108,7 @@ static void put_str(unsigned char *h, const char *s, int n) {
 
 int cc_icon(const char *path, unsigned char out[576]);
 
-/* ---------- the memory of the compiler ----------
- * chibicc never frees anything. Its memory comes from blocks of 8 MB here, cut off one after the
- * other; after each C file all blocks go back at once (ar_release), so a program of many files
- * needs no more memory than its biggest file. */
 static void cc_report(const char *s);
-#define AR_BLK ((size_t)8 << 20)
-typedef struct ablk {
-    struct ablk *next;
-    char *end;
-} ablk;
-static ablk *ar_list, *ar_mark;
-static char *ar_cur, *ar_end, *ar_mcur, *ar_mend;
-static void ar_oom(void) {
-    printf(TR("Zu wenig Speicher: die Datei ist zu groß für den Compiler\n",
-              "Out of memory: the file is too big for the compiler\n"));
-    cc_report(TR("ERR 0\tZu wenig Speicher\n", "ERR 0\tOut of memory\n"));
-    exit(1);
-}
-static ablk *ar_mine(void *p) { /* the block of a piece, 0 if it is from the C library */
-    for (ablk *b = ar_list; b; b = b->next)
-        if ((char *)p > (char *)b && (char *)p < b->end)
-            return b;
-    return 0;
-}
-void *cc_malloc(size_t n) {
-    n = (n + 15) & ~(size_t)15;
-    if (n > AR_BLK / 8) { /* a big piece gets a block of its own */
-        ablk *b = malloc(n + 16);
-        if (!b)
-            ar_oom();
-        b->next = ar_list, ar_list = b, b->end = (char *)b + n + 16;
-        return (char *)b + 16;
-    }
-    if ((size_t)(ar_end - ar_cur) < n) {
-        ablk *b = malloc(AR_BLK);
-        if (!b)
-            ar_oom();
-        b->next = ar_list, ar_list = b, b->end = (char *)b + AR_BLK;
-        ar_cur = (char *)b + 16, ar_end = b->end;
-    }
-    void *p = ar_cur;
-    ar_cur += n;
-    return p;
-}
-void *cc_calloc(size_t n, size_t s) {
-    void *p = cc_malloc(n * s);
-    memset(p, 0, n * s);
-    return p;
-}
-void *cc_realloc(void *p, size_t n) {
-    if (!p)
-        return cc_malloc(n);
-    ablk *b = ar_mine(p);
-    if (!b) { /* from the C library (rare) */
-        void *q = realloc(p, n);
-        if (!q)
-            ar_oom();
-        return q;
-    }
-    /* the old size is not kept: copy what can be there, up to the end of its block */
-    void *q = cc_malloc(n);
-    size_t c = (size_t)(b->end - (char *)p);
-    memmove(q, p, c < n ? c : n); /* q can lie right behind p */
-    return q;
-}
-void cc_free(void *p) {
-    if (p && !ar_mine(p))
-        free(p);
-}
-char *cc_strndup(const char *s, size_t n) {
-    size_t l = 0;
-    while (l < n && s[l])
-        l++;
-    char *d = cc_malloc(l + 1);
-    memcpy(d, s, l);
-    d[l] = 0;
-    return d;
-}
-char *cc_strdup(const char *s) {
-    return cc_strndup(s, (size_t)-1);
-}
-static void ar_set_mark(void) {
-    ar_mark = ar_list, ar_mcur = ar_cur, ar_mend = ar_end;
-}
-static void ar_release(void) {
-    while (ar_list != ar_mark) {
-        ablk *b = ar_list;
-        ar_list = b->next;
-        free(b);
-    }
-    ar_cur = ar_mcur, ar_end = ar_mend;
-}
 
 /* -E FILE: the result for Write (F8): "OK", or "ERR line<TAB>message" for the first error in the
  * source file (line 0 when it is in another file). -r: start the program right after building,
@@ -320,7 +229,8 @@ static void read_pragmas(const char *in) {
 }
 
 int main(int argc, char **argv) {
-    char *in = 0, *out = 0, *title = 0, *icon = 0, *version = 0, *author = 0, *defs[32];
+    char *in = 0, *out = 0, *title = 0, *icon = 0, *version = 0, *author = 0, *defs[32], *incs[32];
+    int nincs = 0;
     int ndef = 0, cols = 76, rows = 20, keep_s = 0, saver = 0, sized = 0;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
@@ -345,12 +255,12 @@ int main(int argc, char **argv) {
             sized = 1;
         } else if (!strncmp(a, "-D", 2) && ndef < 32)
             defs[ndef++] = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : "");
-        else if (!strncmp(a, "-I", 2))
-            strarray_push(&include_paths, a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : "."));
+        else if (!strncmp(a, "-I", 2) && nincs < 32)
+            incs[nincs++] = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : ".");
         else if (!strcmp(a, "-S"))
             keep_s = 1;
-        else if (!strcmp(a, "-O0")) /* without the optimizer QBE, as before 0.5.2 */
-            opt_qbe = false;
+        else if (!strcmp(a, "-O0")) /* (the old switch without the optimizer: ignored) */
+            ;
         else if (!strcmp(a, "-E") && i + 1 < argc)
             cc_result = argv[++i];
         else if (!strcmp(a, "-r"))
@@ -415,60 +325,36 @@ int main(int argc, char **argv) {
 
     printf(TR("Übersetze %s ...\n", "Compiling %s ...\n"), in);
     long t0 = vx_ms();
-    /* the compiler: the folder of the file, then the built-in headers */
+    /* the compiler: for each file its own folder, the -I folders, lib/ next to the main source, then
+     * the built-in headers; each file starts with nothing of the one before */
     char *sdir = dirname(strdup(in)), *ldir = malloc(strlen(sdir) + 5);
     sprintf(ldir, "%s/lib", sdir); /* libraries of others, next to the source */
-    int fslot = include_paths.len; /* the folder of the file being compiled (a library's own) */
-    strarray_push(&include_paths, sdir);
-    strarray_push(&include_paths, sdir);
-    strarray_push(&include_paths, ldir);
-    strarray_push(&include_paths, "/cc/include");
-    init_macros();
-    undef_macro("__linux");
-    undef_macro("__linux__");
-    undef_macro("__gnu_linux__");
-    undef_macro("__unix");
-    undef_macro("__unix__");
-    define_macro("__violyx__", "1");
-    define_macro("VX_LIBC", "1");
-    for (int i = 0; i < ndef; i++) {
-        char *eq = strchr(defs[i], '=');
-        if (eq)
-            define_macro(strndup(defs[i], (size_t)(eq - defs[i])), eq + 1);
-        else
-            define_macro(defs[i], "1");
-    }
     base_file = in;
-    init_keywords(); /* the tables that stay for all files, then the mark for ar_release */
-    init_typenames();
-    ar_set_mark();
+    fe_init();
     char *srcas[96];
     char *as = 0;
     size_t asl = 0;
     for (int f = 0; f < nsrc; f++) {
-        if (f) { /* the next file starts with nothing of the one before */
+        if (f)
             printf("  %s\n", srcs[f]);
-            reset_macros();
-            reset_scope();
-            init_macros();
-            undef_macro("__linux");
-            undef_macro("__linux__");
-            undef_macro("__gnu_linux__");
-            undef_macro("__unix");
-            undef_macro("__unix__");
-            define_macro("__violyx__", "1");
-            define_macro("VX_LIBC", "1");
-            for (int i = 0; i < ndef; i++) {
-                char *eq = strchr(defs[i], '=');
-                if (eq)
-                    define_macro(strndup(defs[i], (size_t)(eq - defs[i])), eq + 1);
-                else
-                    define_macro(defs[i], "1");
-            }
+        fe_reset();
+        pp_include_dir(dirname(strdup(srcs[f])));
+        for (int i = 0; i < nincs; i++)
+            pp_include_dir(incs[i]);
+        pp_include_dir(sdir);
+        pp_include_dir(ldir);
+        pp_include_dir("/cc/include");
+        for (int i = 0; i < ndef; i++) {
+            char *d = strdup(defs[i]), *eq = strchr(d, '=');
+            if (eq) {
+                *eq = 0;
+                pp_define(d, eq + 1);
+            } else
+                pp_define(d, "1");
         }
-        include_paths.data[fslot] = dirname(strdup(srcs[f]));
-        Token *tok = tokenize_file(srcs[f]);
-        if (!tok) {
+        size_t len;
+        srcas[f] = fe_compile(srcs[f], &len);
+        if (!srcas[f]) {
             printf(TR("%s: Datei nicht gefunden\n", "%s: file not found\n"), srcs[f]);
             char m[300];
             snprintf(m, sizeof m, TR("ERR 0\t%s: Datei nicht gefunden\n", "ERR 0\t%s: file not found\n"),
@@ -476,14 +362,8 @@ int main(int argc, char **argv) {
             cc_report(m);
             exit(1);
         }
-        tok = preprocess(tok);
-        Obj *prog = parse(tok);
-        FILE *o = open_memstream(&srcas[f], &asl);
-        codegen(prog, o);
-        fclose(o);
-        ar_release(); /* the assembly stays (memory of the C library), everything else goes */
-        reset_files();
     }
+    fe_free_all(); /* the memory of the last file */
     as = srcas[0];
     asl = strlen(as);
     if (keep_s) {

@@ -44,8 +44,119 @@ static void pad(out_t *o, char c, int n) {
         n -= k;
     }
 }
-/* a double as digits: %f (mode 0), %e (1), %g (2) */
-static int fmt_double(char *o, int cap, long double v, int prec, int mode, int alt, int upper) {
+/* ---------- doubles as decimal digits, exactly ----------
+ * The value of a double is m * 2^e. For e < 0 that is m * 5^-e / 10^-e: an integer with -e
+ * decimal places, worked out in a big number of base 10^9. So the digits are exact, and the
+ * rounding to what is shown is the right one (half to even, like other C libraries). */
+#define NLIMB 130
+static int dbl_digits(double x, char *dig, int *e10) {
+    union {
+        double d;
+        unsigned long long u;
+    } b;
+    b.d = x;
+    unsigned long long m = b.u & ((1ull << 52) - 1);
+    int ex = (int)(b.u >> 52 & 2047);
+    if (ex)
+        m |= 1ull << 52;
+    else
+        ex = 1;
+    ex -= 1075; /* x = m * 2^ex */
+    unsigned limb[NLIMB];
+    int n = 0;
+    while (m) {
+        limb[n++] = (unsigned)(m % 1000000000u);
+        m /= 1000000000u;
+    }
+    int k = ex < 0 ? -ex : ex;
+    while (k > 0) {
+        /* times 2^c or 5^c, as much as fits in 32 bits */
+        unsigned mul;
+        int c;
+        if (ex > 0) {
+            c = k > 29 ? 29 : k;
+            mul = 1u << c;
+        } else {
+            c = k > 13 ? 13 : k;
+            mul = 1;
+            for (int i = 0; i < c; i++)
+                mul *= 5;
+        }
+        unsigned long long carry = 0;
+        for (int i = 0; i < n; i++) {
+            unsigned long long t = (unsigned long long)limb[i] * mul + carry;
+            limb[i] = (unsigned)(t % 1000000000u);
+            carry = t / 1000000000u;
+        }
+        while (carry && n < NLIMB) {
+            limb[n++] = (unsigned)(carry % 1000000000u);
+            carry /= 1000000000u;
+        }
+        k -= c;
+    }
+    /* the digits, the highest first */
+    int nd = 0;
+    char t[10];
+    for (int i = n - 1; i >= 0; i--) {
+        unsigned v = limb[i];
+        for (int j = 8; j >= 0; j--) {
+            t[j] = (char)('0' + v % 10);
+            v /= 10;
+        }
+        int j = 0;
+        if (i == n - 1)
+            while (j < 8 && t[j] == '0')
+                j++;
+        for (; j < 9; j++)
+            dig[nd++] = t[j];
+    }
+    *e10 = nd - 1 + (ex < 0 ? ex : 0); /* x = d.ddd * 10^e10 */
+    while (nd > 1 && dig[nd - 1] == '0')
+        nd--;
+    return nd;
+}
+/* keep nsig digits, rounded half to even; returns the new count (e10 may grow) */
+static int dbl_round(char *dig, int nd, int *e10, int nsig) {
+    if (nsig >= nd)
+        return nd;
+    if (nsig < 0) {
+        dig[0] = '0';
+        *e10 += 1;
+        return 0;
+    }
+    int up;
+    char d = dig[nsig];
+    if (d > '5')
+        up = 1;
+    else if (d < '5')
+        up = 0;
+    else {
+        up = 0;
+        for (int i = nsig + 1; i < nd; i++)
+            if (dig[i] != '0')
+                up = 1;
+        if (!up) /* exactly half: to the even digit */
+            up = nsig > 0 ? (dig[nsig - 1] - '0') & 1 : 0;
+    }
+    nd = nsig;
+    if (up) {
+        int i = nd - 1;
+        while (i >= 0 && dig[i] == '9')
+            dig[i--] = '0';
+        if (i >= 0)
+            dig[i]++;
+        else {
+            /* 999 became 1000 */
+            memmove(dig + 1, dig, (size_t)nd);
+            dig[0] = '1';
+            nd++;
+            *e10 += 1;
+        }
+    }
+    return nd;
+}
+/* a double as digits: %f (mode 0), %e (1), %g (2), %a (3); v >= 0 */
+static int fmt_double(char *o, int cap, double v, int prec, int mode, int alt, int upper) {
     int k = 0;
     if (v != v) {
         strcpy(o, upper ? "NAN" : "nan");
@@ -55,98 +166,127 @@ static int fmt_double(char *o, int cap, long double v, int prec, int mode, int a
         strcpy(o, upper ? "INF" : "inf");
         return 3;
     }
+    if (mode == 3) { /* hexadecimal: 0x1.8p+3 */
+        union {
+            double d;
+            unsigned long long u;
+        } b;
+        b.d = v;
+        unsigned long long m = b.u & ((1ull << 52) - 1);
+        int ex = (int)(b.u >> 52 & 2047), lead = 1;
+        if (!ex) {
+            lead = 0;
+            ex = m ? -1022 : 0;
+        } else
+            ex -= 1023;
+        int nh = 13;
+        if (prec >= 0 && prec < 13) {
+            /* round to prec hex digits, half to even */
+            int drop = 4 * (13 - prec);
+            unsigned long long rem = m & ((1ull << drop) - 1), half = 1ull << (drop - 1);
+            m >>= drop;
+            if (rem > half || rem == half && (m & 1))
+                m++;
+            if (m >> (4 * prec)) { /* carried into the leading digit */
+                m &= (1ull << (4 * prec)) - 1;
+                lead++;
+            }
+            nh = prec;
+        } else if (prec < 0) {
+            while (nh && !(m & 15)) {
+                m >>= 4;
+                nh--;
+            }
+        } else {
+            nh = 13;
+        }
+        const char *hx = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+        o[k++] = '0';
+        o[k++] = upper ? 'X' : 'x';
+        o[k++] = (char)('0' + lead);
+        if (nh || alt)
+            o[k++] = '.';
+        for (int i = nh - 1; i >= 0; i--)
+            o[k++] = hx[m >> (4 * i) & 15];
+        if (prec > 13)
+            for (int i = 13; i < prec && k < cap - 8; i++)
+                o[k++] = '0';
+        k += sprintf(o + k, "%c%+d", upper ? 'P' : 'p', ex);
+        return k;
+    }
     if (prec < 0)
         prec = 6;
-    if (prec > 40)
-        prec = 40;
-    int e10 = 0;
-    long double m = v;
-    if (m != 0) {
-        while (m >= 10) {
-            m /= 10;
-            e10++;
-        }
-        while (m < 1) {
-            m *= 10;
-            e10--;
-        }
-    }
+    if (prec > 100)
+        prec = 100;
+    char dig[800];
+    int e10 = 0, nd;
+    if (v == 0) {
+        dig[0] = '0';
+        nd = 1;
+    } else
+        nd = dbl_digits(v, dig, &e10);
+    int strip = 0;
     if (mode == 2) {
         int P = prec ? prec : 1;
-        if (e10 < -4 || e10 >= P) {
+        int x = e10;
+        if (v != 0) {
+            char d2[800];
+            memcpy(d2, dig, (size_t)nd);
+            int e2 = e10;
+            dbl_round(d2, nd, &e2, P);
+            x = e2;
+        }
+        if (x < -4 || x >= P) {
             mode = 1;
             prec = P - 1;
         } else {
             mode = 0;
-            prec = P - 1 - e10;
+            prec = P - 1 - x;
         }
-        if (!alt) /* trailing zeros go away later */
-            mode |= 4;
+        strip = !alt;
     }
-    int strip = mode & 4;
-    mode &= 3;
-    /* digits: integer and fraction for %f, mantissa for %e */
-    long double x = mode == 1 ? m : v;
-    /* rounding */
-    long double r = 0.5;
-    for (int i = 0; i < prec; i++)
-        r /= 10;
-    x += r;
-    if (mode == 1 && x >= 10) {
-        x /= 10;
-        e10++;
+    if (v != 0)
+        nd = dbl_round(dig, nd, &e10, mode == 1 ? prec + 1 : e10 + 1 + prec);
+    if (nd == 0) { /* rounded away to nothing */
+        dig[0] = '0';
+        nd = 1;
+        if (mode == 0)
+            e10 = 0;
     }
-    /* integer part */
-    char ib[400];
-    int il = 0;
-    long double ip = x;
-    int ie = 0;
-    while (ip >= 10) {
-        ip /= 10;
-        ie++;
+#define DIG(i) ((i) >= 0 && (i) < nd ? dig[i] : '0')
+    if (mode == 1) {
+        if (v == 0)
+            e10 = 0;
+        o[k++] = DIG(0);
+        if (prec || alt)
+            o[k++] = '.';
+        for (int i = 1; i <= prec && k < cap - 8; i++)
+            o[k++] = DIG(i);
+    } else {
+        if (v == 0)
+            e10 = 0;
+        if (e10 < 0)
+            o[k++] = '0';
+        else
+            for (int i = 0; i <= e10 && k < cap - 8; i++)
+                o[k++] = DIG(i);
+        if (prec || alt)
+            o[k++] = '.';
+        for (int i = 1; i <= prec && k < cap - 8; i++)
+            o[k++] = DIG(e10 + i);
     }
-    for (int i = 0; i <= ie && il < 390; i++) {
-        int d = (int)ip;
-        if (d > 9)
-            d = 9;
-        ib[il++] = (char)('0' + d);
-        ip = (ip - d) * 10;
-    }
-    long double frac = x;
-    {
-        /* the fraction after taking away the integer digits */
-        long double t = 1;
-        for (int i = 0; i < ie; i++)
-            t *= 10;
-        long double q = 0;
-        for (int i = 0; i < il; i++) {
-            q += (ib[i] - '0') * t;
-            t /= 10;
+#undef DIG
+    if (strip) {
+        int dot = -1;
+        for (int i = 0; i < k; i++)
+            if (o[i] == '.')
+                dot = i;
+        if (dot >= 0) {
+            while (k > dot + 1 && o[k - 1] == '0')
+                k--;
+            if (k == dot + 1)
+                k--;
         }
-        frac = x - q;
-        if (frac < 0)
-            frac = 0;
-    }
-    for (int i = 0; i < il && k < cap - 1; i++)
-        o[k++] = ib[i];
-    if (prec || alt)
-        o[k++] = '.';
-    for (int i = 0; i < prec && k < cap - 8; i++) {
-        frac *= 10;
-        int d = (int)frac;
-        if (d > 9)
-            d = 9;
-        if (d < 0)
-            d = 0;
-        o[k++] = (char)('0' + d);
-        frac -= d;
-    }
-    if (strip && strchr(o, '.') && k) {
-        o[k] = 0;
-        while (k && o[k - 1] == '0')
-            k--;
-        if (k && o[k - 1] == '.')
-            k--;
     }
     if (mode == 1) {
         o[k++] = upper ? 'E' : 'e';
@@ -296,12 +436,21 @@ static int vformat(out_t *o, const char *f, va_list ap) {
         case 'e':
         case 'E':
         case 'g':
-        case 'G': {
-            long double v = len == 9 ? va_arg(ap, long double) : va_arg(ap, double);
-            neg = v < 0 || (v == 0 && 1 / v < 0);
-            if (neg)
-                v = -v;
-            int mode = c == 'f' || c == 'F' ? 0 : c == 'e' || c == 'E' ? 1 : 2;
+        case 'G':
+        case 'a':
+        case 'A': {
+            double v = len == 9 ? va_arg(ap, long double) : va_arg(ap, double);
+            {
+                union {
+                    double d;
+                    unsigned long long u;
+                } sb;
+                sb.d = v;
+                neg = (int)(sb.u >> 63);
+                sb.u &= ~(1ull << 63);
+                v = sb.d;
+            }
+            int mode = c == 'f' || c == 'F' ? 0 : c == 'e' || c == 'E' ? 1 : c == 'a' || c == 'A' ? 3 : 2;
             n = fmt_double(buf, sizeof buf, v, prec, mode, alt, c < 'a');
             pre = neg ? "-" : plus ? "+" : space ? " " : "";
             if (v != v || v == 1.0 / 0.0)
@@ -814,7 +963,7 @@ int scanf(const char *f, ...) {
     return r;
 }
 
-/* ---------- reading from memory (the compiler gives its intermediate language to QBE) ---------- */
+/* ---------- reading from memory ---------- */
 FILE *fmemopen(void *buf, size_t size, const char *mode) {
     if (!mode || mode[0] != 'r') /* only for reading */
         return 0;

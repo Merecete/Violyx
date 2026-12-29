@@ -34,7 +34,7 @@ static int bput(buf *b, const void *d, size_t n) {
     return 0;
 }
 static int is_id(int c) {
-    c &= 255; /* UTF-8 bytes belong to names too (chibicc allows Unicode identifiers) */
+    c &= 255; /* UTF-8 bytes belong to names too (C allows Unicode identifiers) */
     return c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
            c == '.' || c == '$' || c == '@';
 }
@@ -782,7 +782,7 @@ static void instr(as_t *a, const char *mn, opnd *o, int n) {
                 sse(a, &e, ss[i].pfx, ss[i].op, &o[0], &o[1]);
                 return;
             }
-    /* movaps / movapd / movups / movupd from a register into memory (QBE saves xmm0-7 so) */
+    /* movaps / movapd / movups / movupd from a register into memory (a variadic function saves xmm0-7 so) */
     if ((!strcmp(mn, "movaps") || !strcmp(mn, "movapd") || !strcmp(mn, "movups") ||
          !strcmp(mn, "movupd")) && n == 2) {
         u8 p = mn[5] == 'd' ? 0x66 : 0;
@@ -1484,7 +1484,7 @@ static void line(as_t *a, char *l) {
             *p = 0;
             break;
         }
-        if (!q && p[0] == '/' && p[1] == '*') { /* C comments within the line (QBE writes them) */
+        if (!q && p[0] == '/' && p[1] == '*') { /* C comments within the line */
             char *e = strstr(p + 2, "*/");
             if (!e) {
                 *p = 0;
@@ -1614,27 +1614,28 @@ static void scan_globl(as_t *a, const vas_file *f, int fi) {
         while (*t && *t != '\n')
             t++;
         const char *p = skipsp(s);
-        if (!strncmp(p, ".local", 6) && is_sp(p[6])) {
-            p = skipsp(p + 6);
-            char n[256];
-            int k = 0;
-            while (is_id(*p) && k < 255)
-                n[k++] = *p++;
-            n[k] = 0;
-            sym *l = sadd(a, n, fi);
-            if (l)
-                l->loc = 1;
-        }
-        if ((!strncmp(p, ".globl", 6) && is_sp(p[6])) || (!strncmp(p, ".global", 7) && is_sp(p[7]))) {
-            p = skipsp(p + (p[6] == 'l' ? 7 : 6));
-            char n[256];
-            int k = 0;
-            while (is_id(*p) && k < 255)
-                n[k++] = *p++;
-            n[k] = 0;
-            sym *g = sadd(a, n, -1);
-            if (g && !g->globl)
-                g->globl = fi + 1;
+        int loc = !strncmp(p, ".local", 6) && is_sp(p[6]);
+        int glo = (!strncmp(p, ".globl", 6) && is_sp(p[6])) || (!strncmp(p, ".global", 7) && is_sp(p[7]));
+        if (loc || glo) {
+            p = skipsp(p + (loc ? 6 : p[6] == 'l' ? 7 : 6));
+            for (;;) { /* one name or a list: .globl a, b, c */
+                char n[256];
+                int k = 0;
+                while (is_id(*p) && k < 255)
+                    n[k++] = *p++;
+                n[k] = 0;
+                if (!k)
+                    break;
+                sym *x = sadd(a, n, loc ? fi : -1);
+                if (x && loc)
+                    x->loc = 1;
+                if (x && glo && !x->globl)
+                    x->globl = fi + 1;
+                p = skipsp(p);
+                if (*p != ',')
+                    break;
+                p = skipsp(p + 1);
+            }
         }
         if (*t)
             t++;

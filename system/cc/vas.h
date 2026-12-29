@@ -1,6 +1,6 @@
 #pragma once
 /* vas: the assembler of Violyx. It reads the assembly that the C compiler writes (AT&T syntax, the
- * x86-64 subset of chibicc plus what hand-written runtime code needs) and builds the finished
+ * x86-64 subset the compiler writes plus what hand-written runtime code needs) and builds the finished
  * program right away: all files together, symbols resolved across them, no object files and no
  * linker. The result is a static ELF executable at a fixed address. */
 #include <stddef.h>

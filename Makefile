@@ -120,33 +120,21 @@ build/sys/pong.elf: build/u/pong.o $(URT)
 build/sys/invaders.elf: build/u/games_invaders.o $(URT)
 build/sys/chomp.elf: build/u/games_chomp.o $(URT)
 build/sys/mines.elf: build/u/games_mines.o $(URT)
-# ---------- The C compiler (system/cc): chibicc + vas + the C library, built with gcc ----------
-# The C library for the programs the compiler makes is built by chibicc itself (build/host/chibicc
-# on this computer) into assembly and carried inside the compiler together with the headers.
+# ---------- The C compiler (system/cc): front end, vbe, vas + the C library, built with gcc ------
+# All of it is Violyx's own: the front end (system/cc/front) reads C, vbe optimizes and writes the
+# assembly, vas assembles and links. The C library for the programs the compiler makes is built by
+# the compiler itself (build/host/cc1 on this computer) into assembly and carried inside the
+# compiler together with the headers.
 CCDIR   = system/cc
-CCHOST  = build/host/chibicc
+CCHOST  = build/host/cc1
 CCLIB   = string stdlib stdio ctype math misc vx
-CCC     = $(filter-out $(CCDIR)/chibicc/main.c,$(wildcard $(CCDIR)/chibicc/*.c))
+CCFE    = lex pp parse gen fe
 CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
-CCOBJ   = $(patsubst $(CCDIR)/chibicc/%.c,build/cc/c_%.o,$(CCC)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/qbe.o
-# QBE (third_party/qbe), the optimizing backend of cc: all its files as one object that shows only
-# qbe_compile, so its names do not meet those of chibicc and the C library
-QBESRC  = $(wildcard third_party/qbe/*.c) $(wildcard third_party/qbe/amd64/*.c)
-QBEHDR  = third_party/qbe/all.h third_party/qbe/ops.h third_party/qbe/amd64/all.h
-build/cc/qbe.o: $(QBESRC) $(QBEHDR)
-	@mkdir -p build/cc/qbe
-	$(foreach f,$(QBESRC),$(CC) $(CCU) -std=gnu99 -Ithird_party/qbe -c $(f) -o build/cc/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o &&) true
-	ld -r -o build/cc/qbe/all.o $(foreach f,$(QBESRC),build/cc/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o)
-	objcopy --keep-global-symbol=qbe_compile build/cc/qbe/all.o $@
-build/host/qbe.o: $(QBESRC) $(QBEHDR)
-	@mkdir -p build/host/qbe
-	$(foreach f,$(QBESRC),gcc -O2 -std=gnu99 -w -Ithird_party/qbe -c $(f) -o build/host/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o &&) true
-	ld -r -o build/host/qbe/all.o $(foreach f,$(QBESRC),build/host/qbe/$(subst /,_,$(f:third_party/qbe/%.c=%)).o)
-	objcopy --keep-global-symbol=qbe_compile build/host/qbe/all.o $@
+CCOBJ   = $(patsubst %,build/cc/f_%.o,$(CCFE)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/vbe.o
 CCHDR   = $(wildcard $(CCDIR)/include/*.h) $(wildcard $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h
-$(CCHOST): $(wildcard $(CCDIR)/chibicc/*.c) $(CCDIR)/chibicc/chibicc.h build/host/qbe.o
+$(CCHOST): $(patsubst %,$(CCDIR)/front/%.c,$(CCFE) host) $(CCDIR)/front/fe.h $(CCDIR)/vbe.c
 	@mkdir -p build/host
-	gcc -O2 -std=c11 -w -o $@ $(wildcard $(CCDIR)/chibicc/*.c) build/host/qbe.o
+	gcc -O2 -std=gnu11 -w -o $@ $(patsubst %,$(CCDIR)/front/%.c,$(CCFE) host) $(CCDIR)/vbe.c
 # the C library for programs, one assembly file per source (static names stay apart)
 CCLS    = $(patsubst %,build/cc/lib/%.s,$(CCLIB) violyx)
 build/cc/lib/violyx.s: sdk/violyx.c sdk/violyx.h $(CCHOST) $(CCHDR)
@@ -157,15 +145,19 @@ build/cc/lib/%.s: $(CCDIR)/lib/%.c $(CCDIR)/lib/sys.h $(CCHOST) $(CCHDR)
 	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -Isdk -I$(CCDIR)/lib -S -o $@ $<
 build/cc/ccdata.h: $(CCLS) $(CCDIR)/lib/crt_violyx.s $(CCDIR)/lib/fpu.s $(CCHDR) tools/mkccdata.py
 	python3 tools/mkccdata.py $@ $(foreach h,$(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h,/cc/include/$(notdir $(h))=$(h)) /cc/lib/crt.s=$(CCDIR)/lib/crt_violyx.s /cc/lib/fpu.s=$(CCDIR)/lib/fpu.s $(foreach f,$(CCLS),/cc/lib/$(notdir $(f))=$(f))
-build/cc/c_%.o: $(CCDIR)/chibicc/%.c $(CCDIR)/chibicc/chibicc.h
+build/cc/f_%.o: $(CCDIR)/front/%.c $(CCDIR)/front/fe.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
-build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/chibicc/chibicc.h $(CCDIR)/vas.h
+build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/front/fe.h $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
 build/cc/icon.o: $(CCDIR)/icon.c third_party/stb/stb_image.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -Ithird_party/stb -c $< -o $@
+# vbe, the backend of cc: the intermediate language of the front end in, assembly out
+build/cc/vbe.o: $(CCDIR)/vbe.c
+	@mkdir -p build/cc
+	$(CC) $(CCU) -c $< -o $@
 build/cc/vas.o: $(CCDIR)/vas.c $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
@@ -199,10 +191,10 @@ build/fat.o: build/cp437.h kernel/fat.h kernel/viofs.h
 build/iso9660.o: build/cp437.h kernel/iso9660.h kernel/viofs.h
 build/cdda.o: build/cp437.h kernel/cdda.h kernel/viofs.h
 # the licence texts, shown under System > About Violyx > L
-LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE system/cc/chibicc/LICENSE third_party/qbe/LICENSE third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
+LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE  third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
 build/licdata.h: $(LICFILES) tools/mkccdata.py
 	@mkdir -p build
-	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'chibicc=system/cc/chibicc/LICENSE' 'QBE=third_party/qbe/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
+	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
 build/ui.o: build/licdata.h
 build/drives.o: kernel/iso9660.h
 build/exfat.o: build/cp437.h kernel/exfat.h kernel/viofs.h

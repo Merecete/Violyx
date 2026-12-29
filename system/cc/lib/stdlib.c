@@ -236,7 +236,136 @@ long atol(const char *s) {
 long long atoll(const char *s) {
     return strtol(s, 0, 10);
 }
-double pow(double, double);
+/* ---------- strtod, exactly ----------
+ * The digits become a big integer D, the value is D * 10^E. Times 10^E for E >= 0, or divided by
+ * 10^-E bit by bit for E < 0; the first 64 bits and whether anything is left decide the rounding
+ * to the nearest double (half to even), subnormal numbers included. */
+#define BLIMB 200
+typedef struct {
+    unsigned d[BLIMB];
+    int n;
+} big;
+static void big_set(big *b, unsigned long long v) {
+    b->n = 0;
+    while (v) {
+        b->d[b->n++] = (unsigned)v;
+        v >>= 32;
+    }
+}
+static void big_muladd(big *b, unsigned mul, unsigned add) {
+    unsigned long long c = add;
+    for (int i = 0; i < b->n; i++) {
+        unsigned long long t = (unsigned long long)b->d[i] * mul + c;
+        b->d[i] = (unsigned)t;
+        c = t >> 32;
+    }
+    if (c && b->n < BLIMB)
+        b->d[b->n++] = (unsigned)c;
+}
+static int big_bits(const big *b) {
+    if (!b->n)
+        return 0;
+    unsigned t = b->d[b->n - 1];
+    int k = 0;
+    while (t) {
+        k++;
+        t >>= 1;
+    }
+    return (b->n - 1) * 32 + k;
+}
+static int big_bit(const big *b, int i) {
+    return i / 32 < b->n ? (int)(b->d[i / 32] >> (i % 32) & 1) : 0;
+}
+static int big_cmp(const big *a, const big *b) {
+    if (a->n != b->n)
+        return a->n < b->n ? -1 : 1;
+    for (int i = a->n - 1; i >= 0; i--)
+        if (a->d[i] != b->d[i])
+            return a->d[i] < b->d[i] ? -1 : 1;
+    return 0;
+}
+static void big_sub(big *a, const big *b) { /* a -= b, a >= b */
+    long long br = 0;
+    for (int i = 0; i < a->n; i++) {
+        long long t = (long long)a->d[i] - (i < b->n ? b->d[i] : 0) - br;
+        br = t < 0;
+        a->d[i] = (unsigned)(t + (br ? 1ll << 32 : 0));
+    }
+    while (a->n && !a->d[a->n - 1])
+        a->n--;
+}
+static void big_shl1(big *a, int bit) { /* a = 2a + bit */
+    unsigned c = (unsigned)bit;
+    for (int i = 0; i < a->n; i++) {
+        unsigned t = a->d[i];
+        a->d[i] = t << 1 | c;
+        c = t >> 31;
+    }
+    if (c && a->n < BLIMB)
+        a->d[a->n++] = c;
+    else if (!a->n && bit)
+        a->d[a->n++] = 1;
+}
+/* top (highest bit at 63) * 2^exp2, plus a little more if sticky: the nearest double */
+static double make_double(unsigned long long top, int exp2, int sticky) {
+    union {
+        double d;
+        unsigned long long u;
+    } r;
+    int e = exp2 + 63; /* the exponent of the highest bit */
+    if (e > 1023)
+        return 1.0 / 0.0;
+    int shift = 11;
+    if (e < -1022)
+        shift += -1022 - e;
+    if (shift > 64) {
+        /* below half of the smallest subnormal */
+        return 0.0;
+    }
+    unsigned long long mant, rem, half;
+    if (shift == 64) {
+        mant = 0;
+        rem = top;
+        half = 1ull << 63;
+    } else {
+        mant = top >> shift;
+        rem = top & ((1ull << shift) - 1);
+        half = 1ull << (shift - 1);
+    }
+    if (rem > half || rem == half && (sticky || (mant & 1)))
+        mant++;
+    if (e < -1022) {
+        /* subnormal (or the smallest normal after rounding) */
+        r.u = mant;
+        return r.d;
+    }
+    if (mant >> 53) {
+        mant >>= 1;
+        e++;
+        if (e > 1023)
+            return 1.0 / 0.0;
+    }
+    r.u = (unsigned long long)(e + 1023) << 52 | (mant & ((1ull << 52) - 1));
+    return r.d;
+}
+/* a big number as a double: its first 64 bits */
+static double big_double(const big *b, int exp2, int sticky) {
+    int nb = big_bits(b);
+    if (!nb)
+        return 0.0;
+    unsigned long long top = 0;
+    for (int i = 0; i < 64; i++) {
+        int pos = nb - 1 - i;
+        top = top << 1 | (unsigned long long)(pos >= 0 ? big_bit(b, pos) : 0);
+    }
+    for (int i = nb - 65; i >= 0 && !sticky; i--)
+        if (big_bit(b, i))
+            sticky = 1;
+    return make_double(top, exp2 + nb - 64, sticky);
+}
+static int hexv(int c) {
+    return isdigit(c) ? c - '0' : (c | 32) - 'a' + 10;
+}
 double strtod(const char *s, char **end) {
     const char *p = s;
     while (isspace((unsigned char)*p))
@@ -250,83 +379,181 @@ double strtod(const char *s, char **end) {
         return neg ? -1.0 / 0.0 : 1.0 / 0.0;
     }
     if (!strncasecmp(p, "nan", 3)) {
+        p += 3;
+        if (*p == '(') {
+            const char *q = p + 1;
+            while (isalnum((unsigned char)*q) || *q == '_')
+                q++;
+            if (*q == ')')
+                p = q + 1;
+        }
         if (end)
-            *end = (char *)p + 3;
-        return 0.0 / 0.0;
+            *end = (char *)p;
+        union {
+            double d;
+            unsigned long long u;
+        } nan;
+        nan.u = 0x7ff8000000000000ull | (unsigned long long)neg << 63;
+        return nan.d;
     }
-    double v = 0;
-    int any = 0, ex = 0;
-    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { /* hexadecimal: 0x1.8p3 */
+    double v;
+    int any = 0;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
+        (isxdigit((unsigned char)p[2]) || p[2] == '.' && isxdigit((unsigned char)p[3]))) {
+        /* hexadecimal: 0x1.8p3, exact up to the rounding */
         p += 2;
-        for (; isxdigit((unsigned char)*p); p++, any = 1)
-            v = v * 16 + (isdigit((unsigned char)*p) ? *p - '0' : (*p | 32) - 'a' + 10);
-        if (*p == '.')
-            for (p++; isxdigit((unsigned char)*p); p++, any = 1) {
-                v = v * 16 + (isdigit((unsigned char)*p) ? *p - '0' : (*p | 32) - 'a' + 10);
-                ex -= 4;
+        unsigned long long m = 0;
+        int ex = 0, sticky = 0, nd = 0;
+        for (int frac = 0;; p++) {
+            if (*p == '.' && !frac) {
+                frac = 1;
+                continue;
             }
-        if (any && (*p == 'p' || *p == 'P')) {
-            char *q;
-            long e2 = strtol(p + 1, &q, 10);
-            if (q != p + 1) {
-                ex += (int)e2;
+            if (!isxdigit((unsigned char)*p))
+                break;
+            any = 1;
+            int d = hexv((unsigned char)*p);
+            if (nd < 16) {
+                m = m << 4 | (unsigned)d;
+                if (m)
+                    nd++;
+                if (frac)
+                    ex -= 4;
+            } else {
+                if (d)
+                    sticky = 1;
+                if (!frac)
+                    ex += 4;
+            }
+        }
+        if (*p == 'p' || *p == 'P') {
+            const char *q = p + 1;
+            int en = 0;
+            if (*q == '+' || *q == '-')
+                en = *q++ == '-';
+            if (isdigit((unsigned char)*q)) {
+                long e2 = 0;
+                while (isdigit((unsigned char)*q)) {
+                    if (e2 < 100000)
+                        e2 = e2 * 10 + (*q - '0');
+                    q++;
+                }
+                ex += (int)(en ? -e2 : e2);
                 p = q;
             }
         }
         if (end)
-            *end = (char *)(any ? p : s);
-        v = ex ? v * pow(2, ex) : v;
+            *end = (char *)p;
+        if (!m)
+            return neg ? -0.0 : 0.0;
+        int sh = 0;
+        while (!(m >> 63)) {
+            m <<= 1;
+            sh++;
+        }
+        v = make_double(m, ex - sh, sticky);
+        if (v == 1.0 / 0.0 || v == 0)
+            errno = ERANGE;
         return neg ? -v : v;
     }
-    /* decimal: the digits as an integer as long as it is exact, the rest as a power of ten */
-    unsigned long long m = 0;
-    int digits = 0;
-    for (; isdigit((unsigned char)*p); p++, any = 1) {
-        if (digits < 19) {
-            m = m * 10 + (unsigned)(*p - '0');
-            if (m)
-                digits++;
-        } else
-            ex++;
+    /* decimal */
+    static big D, T, R, Q;
+    char dig[800];
+    int nd = 0, e10 = 0, sticky = 0;
+    for (int frac = 0;; p++) {
+        if (*p == '.' && !frac) {
+            frac = 1;
+            continue;
+        }
+        if (!isdigit((unsigned char)*p))
+            break;
+        any = 1;
+        if (!nd && *p == '0') {
+            if (frac)
+                e10--;
+            continue;
+        }
+        if (nd < 800) {
+            dig[nd++] = *p;
+            if (frac)
+                e10--;
+        } else {
+            if (*p != '0')
+                sticky = 1;
+            if (!frac)
+                e10++;
+        }
     }
-    if (*p == '.')
-        for (p++; isdigit((unsigned char)*p); p++, any = 1)
-            if (digits < 19) {
-                m = m * 10 + (unsigned)(*p - '0');
-                if (m)
-                    digits++;
-                ex--;
-            }
     if (!any) {
         if (end)
             *end = (char *)s;
         return 0;
     }
     if (*p == 'e' || *p == 'E') {
-        char *q;
-        long e10 = strtol(p + 1, &q, 10);
-        if (q != p + 1) {
-            ex += (int)(e10 > 9999 ? 9999 : e10 < -9999 ? -9999 : e10);
+        const char *q = p + 1;
+        int en = 0;
+        if (*q == '+' || *q == '-')
+            en = *q++ == '-';
+        if (isdigit((unsigned char)*q)) {
+            long x = 0;
+            while (isdigit((unsigned char)*q)) {
+                if (x < 100000)
+                    x = x * 10 + (*q - '0');
+                q++;
+            }
+            e10 += (int)(en ? -x : x);
             p = q;
         }
     }
     if (end)
         *end = (char *)p;
-    /* scale with long double for accuracy */
-    long double r = (long double)m, t = 10;
-    int e = ex < 0 ? -ex : ex;
-    long double f = 1;
-    while (e) {
-        if (e & 1)
-            f *= t;
-        t *= t;
-        e >>= 1;
+    while (nd > 1 && dig[nd - 1] == '0') {
+        nd--;
+        e10++;
     }
-    r = ex < 0 ? r / f : r * f;
-    double d = (double)r;
-    if (d == 1.0 / 0.0 || (d == 0 && m))
+    if (!nd)
+        return neg ? -0.0 : 0.0;
+    if (nd + e10 > 310) {
         errno = ERANGE;
-    return neg ? -d : d;
+        return neg ? -1.0 / 0.0 : 1.0 / 0.0;
+    }
+    if (nd + e10 < -330) {
+        errno = ERANGE;
+        return neg ? -0.0 : 0.0;
+    }
+    big_set(&D, 0);
+    for (int i = 0; i < nd; i++)
+        big_muladd(&D, 10, (unsigned)(dig[i] - '0'));
+    if (e10 >= 0) {
+        for (int i = 0; i < e10; i++)
+            big_muladd(&D, 10, 0);
+        v = big_double(&D, 0, sticky);
+    } else {
+        /* D / 10^-e10: enough bits of the quotient, and whether there is a remainder */
+        big_set(&T, 1);
+        for (int i = 0; i < -e10; i++)
+            big_muladd(&T, 10, 0);
+        int s2 = 66 + big_bits(&T) - big_bits(&D);
+        if (s2 < 0)
+            s2 = 0;
+        int nb = big_bits(&D) + s2;
+        big_set(&R, 0);
+        big_set(&Q, 0);
+        for (int i = nb - 1; i >= 0; i--) {
+            int bit = i >= s2 ? big_bit(&D, i - s2) : 0;
+            big_shl1(&R, bit);
+            int q = 0;
+            if (big_cmp(&R, &T) >= 0) {
+                big_sub(&R, &T);
+                q = 1;
+            }
+            big_shl1(&Q, q);
+        }
+        v = big_double(&Q, -s2, sticky || R.n);
+    }
+    if (v == 1.0 / 0.0 || v == 0)
+        errno = ERANGE;
+    return neg ? -v : v;
 }
 float strtof(const char *s, char **e) {
     return (float)strtod(s, e);

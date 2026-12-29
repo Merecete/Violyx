@@ -17,24 +17,22 @@ vx_sys:
   int $48
   ret
 
-# setjmp and longjmp, also as GCC's __builtin_setjmp/__builtin_longjmp (buffer void *[5]).
-# Code made by chibicc keeps nothing in the callee-saved registers but rbp and rsp, so the
-# buffer holds rbp, rsp after the return, the return address and the two stack words above it:
-# a value the caller pushed before the call (the 0 of "setjmp(b) == 0", the address of
-# "r = setjmp(b)") is overwritten later and comes back from here on longjmp.
+# setjmp and longjmp, also as GCC's __builtin_setjmp/__builtin_longjmp (buffer void *[8]): the
+# callee-saved registers, the stack pointer after the return and the return address.
   .globl __builtin_setjmp, setjmp, _setjmp
 __builtin_setjmp:
 setjmp:
 _setjmp:
-  mov %rbp, (%rdi)
-  lea 8(%rsp), %rax
-  mov %rax, 8(%rdi)
+  mov %rbx, (%rdi)
+  mov %rbp, 8(%rdi)
+  mov %r12, 16(%rdi)
+  mov %r13, 24(%rdi)
+  mov %r14, 32(%rdi)
+  mov %r15, 40(%rdi)
+  lea 8(%rsp), %rdx
+  mov %rdx, 48(%rdi)
   mov (%rsp), %rdx
-  mov %rdx, 16(%rdi)
-  mov 8(%rsp), %rdx
-  mov %rdx, 24(%rdi)
-  mov 16(%rsp), %rdx
-  mov %rdx, 32(%rdi)
+  mov %rdx, 56(%rdi)
   xor %eax, %eax
   ret
 
@@ -47,10 +45,11 @@ _longjmp:
   jnz 1f
   mov $1, %eax
 1:
-  mov (%rdi), %rbp
-  mov 8(%rdi), %rsp
-  mov 24(%rdi), %rdx
-  mov %rdx, (%rsp)
-  mov 32(%rdi), %rdx
-  mov %rdx, 8(%rsp)
-  jmp *16(%rdi)
+  mov (%rdi), %rbx
+  mov 8(%rdi), %rbp
+  mov 16(%rdi), %r12
+  mov 24(%rdi), %r13
+  mov 32(%rdi), %r14
+  mov 40(%rdi), %r15
+  mov 48(%rdi), %rsp
+  jmp *56(%rdi)
