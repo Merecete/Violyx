@@ -42,28 +42,12 @@ void qsort(void *b, size_t n, size_t s, int (*c)(const void *, const void *)) {
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
-#define MINIMP3_IMPLEMENTATION
-#include "minimp3.h"
-#define STB_VORBIS_NO_STDIO
-#define STB_VORBIS_NO_PUSHDATA_API
-#define STB_VORBIS_MAX_CHANNELS 8
-#define get_bits vb_get_bits
-#include "stb_vorbis.c"
-#undef get_bits
-#undef L
-#undef R
-#undef C
-#undef M
-#define DR_FLAC_IMPLEMENTATION
-#define DR_FLAC_NO_STDIO
-#define DR_FLAC_NO_OGG
-#define DR_FLAC_NO_SIMD
-#define DR_FLAC_NO_WCHAR
-#define DRFLAC_ASSERT(x) ((void)0)
-#include "dr_flac.h"
+#include "vxmp3.h"
+#include "vxflac.h"
 #define XF_VENDOR "Vio-Audio"
 #include "xznflac.h"
 #include "xznogg.h"
+#include "vxvorbis.h"
 
 static int en; /* English or German */
 static int exact; /* the open file is 16 bit with up to two channels: saving it again loses nothing */
@@ -707,23 +691,23 @@ static int load_wav(fin *f, wr *w, int *rate, int *mono) {
     return 1;
 }
 static int load_mp3(fin *f, wr *w, int *rate, int *mono) {
-    static mp3dec_t d;
-    static short pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    static vxm_dec d;
+    static short pcm[VXM_MAX_SAMPLES];
     uint8_t h[10];
     f->pos = 0;
     if (fin_read(f, h, 10) == 10 && !memcmp(h, "ID3", 3)) /* tags, often with a cover picture */
         f->pos = 10 + ((h[6] & 127L) << 21 | (h[7] & 127L) << 14 | (h[8] & 127L) << 7 | (h[9] & 127L)) + (h[5] & 16 ? 10 : 0);
     else
         f->pos = 0;
-    mp3dec_init(&d);
+    vxm_init(&d);
     int ok = 0;
     for (;;) {
         long av;
         const uint8_t *p = fin_peek(f, 16384, &av);
         if (av <= 0)
             break;
-        mp3dec_frame_info_t in;
-        int s = mp3dec_decode_frame(&d, p, (int)(av > 16384 ? 16384 : av), pcm, &in);
+        vxm_info in;
+        int s = vxm_decode(&d, p, (int)(av > 16384 ? 16384 : av), pcm, &in);
         if (!in.frame_bytes) {
             if (av < 16384)
                 break;
@@ -744,44 +728,39 @@ static int load_mp3(fin *f, wr *w, int *rate, int *mono) {
     }
     return ok;
 }
-static size_t fl_read(void *u, void *b, size_t n) {
-    return (size_t)fin_read(u, b, (long)n);
+static long fl_read(void *u, void *b, long n) {
+    return fin_read(u, b, n);
 }
-static drflac_bool32 fl_seek(void *u, int off, drflac_seek_origin o) {
+static int fl_seek(void *u, long pos) {
     fin *f = u;
-    long p = o == DRFLAC_SEEK_SET ? off : o == DRFLAC_SEEK_CUR ? f->pos + off : f->size + off;
-    if (p < 0 || p > f->size)
-        return DRFLAC_FALSE;
-    f->pos = p;
-    return DRFLAC_TRUE;
-}
-static drflac_bool32 fl_tell(void *u, drflac_int64 *c) {
-    *c = ((fin *)u)->pos;
-    return DRFLAC_TRUE;
+    if (pos < 0 || pos > f->size)
+        return 0;
+    f->pos = pos;
+    return 1;
 }
 static int load_flac(fin *f, wr *w, int *rate, int *mono) {
     f->pos = 0;
-    drflac *fl = drflac_open(fl_read, fl_seek, fl_tell, f, 0);
+    vxf *fl = vxf_open(fl_read, fl_seek, f);
     if (!fl)
         return 0;
     int ch = fl->channels, r = 1;
-    *rate = (int)fl->sampleRate;
+    *rate = fl->rate;
     *mono = ch == 1;
-    exact = fl->bitsPerSample == 16 && ch <= 2;
+    exact = fl->bits == 16 && ch <= 2;
     if (ch < 1 || ch > 8 || *rate < 1000 || *rate > 384000) {
-        drflac_close(fl);
+        vxf_close(fl);
         return 0;
     }
     static short pcm[1024 * 8];
-    drflac_uint64 k;
-    while ((k = drflac_read_pcm_frames_s16(fl, 1024, pcm)) > 0) {
+    long k;
+    while ((k = vxf_read_s16(fl, pcm, 1024)) > 0) {
         if (!emit(w, pcm, (long)k, ch)) {
             r = 2;
             break;
         }
         busy(T("Lade", "Loading"), f->pos, f->size);
     }
-    drflac_close(fl);
+    vxf_close(fl);
     return r;
 }
 #define MAXOGG (40L << 20)
@@ -793,22 +772,21 @@ static int load_ogg(fin *f, wr *w, int *rate, int *mono) {
         return -2;
     f->pos = 0;
     long n = fin_read(f, b, f->size);
-    int e, r = 0;
-    stb_vorbis *v = stb_vorbis_open_memory(b, (int)n, &e, 0);
+    int r = 0;
+    vxv *v = vxv_open(b, n);
     if (v) {
-        stb_vorbis_info in = stb_vorbis_get_info(v);
-        *rate = (int)in.sample_rate;
-        *mono = in.channels == 1;
+        *rate = v->rate;
+        *mono = v->channels == 1;
         r = 1;
         int k;
-        while ((k = stb_vorbis_get_samples_short_interleaved(v, 2, stb, 2 * 4096)) > 0) {
+        while ((k = vxv_read(v, stb, 4096)) > 0) {
             if (!wr_put(w, stb, k)) {
                 r = 2;
                 break;
             }
-            busy(T("Lade", "Loading"), (long)stb_vorbis_get_sample_offset(v), (long)stb_vorbis_stream_length_in_samples(v));
+            busy(T("Lade", "Loading"), vxv_tell(v), vxv_length(v));
         }
-        stb_vorbis_close(v);
+        vxv_close(v);
     }
     free(b);
     return r;
@@ -2111,15 +2089,11 @@ static const char *const lic[] = {
     "Vio-Audio contains these parts of other authors:",
     "",
     "libvorbis: Copyright (c) 2002-2020 Xiph.org Foundation",
-    "libogg: Copyright (c) 2002, Xiph.org Foundation",
-    "  both under the BSD 3-Clause License, with the same conditions",
+    "  under the BSD 3-Clause License, with the same conditions",
     "  and disclaimer as above; in condition 3 the name is the",
     "  Xiph.org Foundation",
-    "stb_vorbis: Sean Barrett, public domain (or MIT)",
-    "minimp3: lieff, CC0 1.0 (public domain)",
-    "dr_flac: David Reid, public domain (or MIT-0)",
     0};
-#define NLIC 43
+#define NLIC 39
 static int lic_max(int rows) {
     int h = rows - 4 < NLIC ? rows - 4 : NLIC;
     return NLIC - h > 0 ? NLIC - h : 0;
@@ -2236,7 +2210,7 @@ static void draw_overlay(int cols, int rows) {
     clipped_text(x + 2, y + 8, "Version 1.0", w - 4, dim);
     clipped_text(x + 2, y + 9, "(c) 2026 Merecete", w - 4, dim);
     clipped_text(x + 2, y + 10, T("Veroeffentlicht unter der BSD 3-Clause License.", "Released under the BSD 3-Clause License."), w - 4, dim);
-    clipped_text(x + 2, y + 11, T("MP3: minimp3, OGG: stb_vorbis und libvorbis, FLAC: dr_flac", "MP3: minimp3, OGG: stb_vorbis and libvorbis, FLAC: dr_flac"), w - 4, dim);
+    clipped_text(x + 2, y + 11, T("Vorbis-Codec: libvorbis (Xiph.org)", "Vorbis codec: libvorbis (Xiph.org)"), w - 4, dim);
     vx_text(x + 2, y + 13, T(" L Lizenz ", " L Licence "), btn);
     const char *c = T(" Andere Taste: schliessen ", " Other key: close ");
     vx_text(x + w - 2 - (int)strlen(c), y + 13, c, btn);

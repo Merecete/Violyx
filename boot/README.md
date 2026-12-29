@@ -38,7 +38,7 @@ START is typed. Without `KEY` the kernel stays unsigned and Boot-Cat checks noth
 **Build:** part of `make`; Boot-Cat itself is `build/boot/BOOTX64.EFI`, the image a firmware
 starts from a CD `build/boot/efi.img`. It needs `clang` and `lld-link`.
 
-Files: `bootcat.c` (the loader), `efi.h` (the parts of UEFI it uses). The font is Spleen 8x16
-by Frederic Cambus (BSD-2-Clause), the same as in Violyx.
+Files: `bootcat.c` (the loader), `efi.h` (the parts of UEFI it uses). The font is VX-16, the
+system font of Violyx (fonts/vx-16-cp437.bdf).
 
 Copyright (c) 2026, Merecete. BSD-3-Clause.

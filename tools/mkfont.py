@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Creates kernel/font.h from the Spleen CP437 BDF (BSD-2-Clause)."""
+"""Creates build/font.h from a CP437 BDF font (8x16): VX-16, fonts/vx-16-cp437.bdf."""
 
 import sys
 
@@ -22,7 +22,7 @@ for l in open(sys.argv[1], errors="replace"):
         rows.append(int(p[0], 16))
 with open(sys.argv[2], "w") as o:
     o.write(
-        "/* Erzeugt aus Spleen 8x16 (c) Frederic Cambus, BSD-2-Clause */\nstatic const u8 font[256][16]={\n"
+        "/* VX-16, the system font of Violyx (fonts/vx-16-cp437.bdf) */\nstatic const u8 font[256][16]={\n"
     )
     for c in range(256):
         r = (g.get(c) or [0] * 16) + [0] * 16

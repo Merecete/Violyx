@@ -1,6 +1,6 @@
 /* Host test for XZN's OGG rips, with the same encoder objects as on Violyx:
- *   (cd sdk && make apps) && gcc -O2 -static -Isdk/examples -Ithird_party/ogg/include
- *   -Ithird_party/vorbis/include -I<dir with ogg/config_types.h> tools/oggtest.c
+ *   (cd sdk && make apps) && gcc -O2 -static -Isdk/examples -Ithird_party/vorbis/include
+ *   -I<dir with a copy of sdk/helpers/inc/ogg> tools/oggtest.c
  *   sdk/build/lib-xzn/[a-z]*.o -lm -o oggtest && ./oggtest t.ogg 60. A made-up piece of music,
  *   encoded six times; ffmpeg then checks the file. */
 #include <stdint.h>

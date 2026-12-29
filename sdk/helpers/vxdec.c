@@ -3,7 +3,7 @@
  * checks everything it gets back. Mode 0: image (PNG, JPEG, GIF, BMP) -> 256-colour pixels, 4x8 per
  * text cell. Mode 1: gzip -> plain data. */
 #ifdef VXDEC_LIB
-/* Built into a program (image viewer, browser): it supplies out(), a_malloc, a_free, a_realloc */
+/* Built into a program (image viewer, browser): it supplies out(), a_malloc, a_free */
 #include <string.h>
 #else
 #include "violyx.h"
@@ -20,7 +20,7 @@ static inline void in_read(void *b, long n) {
 static inline void out(const void *b, long n, int flag) {
     vx_sys(20, (long)b, n, flag);
 }
-/* Heap: stb_image rarely frees memory, a bump pointer is enough */
+/* Heap: a bump pointer is enough (the decoders give memory back in reverse order) */
 typedef struct {
     size_t n;
     size_t pad;
@@ -56,37 +56,12 @@ static void a_free(void *p) {
         last = 0;
     }
 }
-static void *a_realloc(void *p, size_t n) {
-    if (!p)
-        return a_malloc(n);
-    blk *b = (blk *)p - 1;
-    if (n <= b->n)
-        return p;
-    size_t o = b->n;
-    void *q = a_malloc(n);
-    if (q)
-        memcpy(q, p, o);
-    return q;
-}
 #endif
-#define STBI_MALLOC  a_malloc
-#define STBI_FREE    a_free
-#define STBI_REALLOC a_realloc
-#define STBI_NO_STDIO
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#define STBI_NO_PSD
-#define STBI_NO_TGA
-#define STBI_NO_PIC
-#define STBI_NO_PNM
-#define STBI_NO_FAILURE_STRINGS
-#define STBI_NO_THREAD_LOCALS
-#define STBI_MAX_DIMENSIONS 30000 /* JPEG photos; other formats stay below 12 megapixels */
-#define STBI_ASSERT(x)      ((void)0)
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
+#define VXI_MALLOC(n) a_malloc(n)
+#define VXI_FREE(p)   a_free(p)
+#define VXI_MAX_DIM   30000 /* JPEG photos; other formats stay below 12 megapixels */
 #pragma GCC diagnostic ignored "-Wunused-function"
-#include "stb_image.h"
+#include "vximage.h"
 #ifdef VXDEC_WEBP
 /* WebP through libwebp (decoder only, plain C) */
 #include "src/webp/decode.h"
@@ -97,12 +72,11 @@ static int is_webp(const uint8_t *in, int n) {
 #define is_webp(in, n) 0
 #endif
 static int px_info(const uint8_t *in, int n, int *w, int *h) {
-    int c;
 #ifdef VXDEC_WEBP
     if (is_webp(in, n))
         return WebPGetInfo(in, (size_t)n, w, h);
 #endif
-    return stbi_info_from_memory(in, n, w, h, &c);
+    return vxi_info(in, n, w, h);
 }
 static int is_jpeg(const uint8_t *in, int n) {
     return n >= 4 && in[0] == 0xff && in[1] == 0xd8 && !is_webp(in, n);
@@ -110,15 +84,11 @@ static int is_jpeg(const uint8_t *in, int n) {
 /* sh > 0 decodes a JPEG at 1/2, 1/4 or 1/8 of its size: a photo of any size then needs little
  * memory (w and h receive the smaller size) */
 static uint8_t *px_load(const uint8_t *in, int n, int *w, int *h, int sh) {
-    int c;
 #ifdef VXDEC_WEBP
     if (is_webp(in, n))
         return WebPDecodeRGBA(in, (size_t)n, w, h);
 #endif
-    stbi__vx_shift = is_jpeg(in, n) ? sh : 0;
-    uint8_t *p = stbi_load_from_memory(in, n, w, h, &c, 4);
-    stbi__vx_shift = 0;
-    return p;
+    return vxi_load(in, n, w, h, is_jpeg(in, n) ? sh : 0);
 }
 static void px_free(const uint8_t *in, int n, uint8_t *p) {
 #ifdef VXDEC_WEBP
@@ -127,7 +97,7 @@ static void px_free(const uint8_t *in, int n, uint8_t *p) {
         return;
     }
 #endif
-    stbi_image_free(p);
+    vxi_free(p);
 }
 #define MINPX 32
 static int cube(int v) {
@@ -468,11 +438,9 @@ static void gunzip(const uint8_t *in, long n, long cap) {
     char *o = a_malloc((size_t)cap);
     if (!o)
         return;
-    stbi__zbuf z;
-    z.zbuffer = (stbi_uc *)in + i;
-    z.zbuffer_end = (stbi_uc *)in + n;
-    int ok = stbi__do_zlib(&z, o, (int)cap, 0, 0);
-    long l = z.zout_start ? z.zout - z.zout_start : 0;
+    size_t got = 0;
+    int ok = vxz_inflate(in + i, (size_t)(n - i), (uint8_t *)o, (size_t)cap, &got, NULL);
+    long l = (long)got;
     if (l > 0 || ok)
         out(o, l, !ok);
     a_free(o);

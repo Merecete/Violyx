@@ -9,18 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define STBI_ONLY_PNG
-#define STBI_NO_STDIO
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#define STBI_NO_SIMD
-#define STBI_NO_FAILURE_STRINGS
-#define STBI_NO_THREAD_LOCALS
-#define STBI_MAX_DIMENSIONS 4096
-#define STBI_ASSERT(x) ((void)0)
-#define STB_IMAGE_STATIC
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
+/* the picture decoder of the SDK; only its PNG part is used here */
+#define VXI_MAX_DIM 4096
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "../../sdk/helpers/vximage.h"
 
 static const int L[6] = {0, 95, 135, 175, 215, 255};
 static void rgb(int i, int *r, int *g, int *b) {
@@ -65,11 +57,12 @@ int cc_icon(const char *path, unsigned char out[576]) {
         return 2;
     }
     fclose(f);
-    int w, h, c;
-    unsigned char *p = stbi_load_from_memory(d, (int)n, &w, &h, &c, 4);
+    int w, h;
+    unsigned char *p = vxi_png(d, (size_t)n, &w, &h, 0);
     free(d);
     if (!p || w < 1 || h < 1) {
-        stbi_image_free(p);
+        if (p)
+            vxi_free(p);
         return 2;
     }
     /* each of the 24x24 pixels is the average of its part of the picture */
@@ -95,6 +88,6 @@ int cc_icon(const char *path, unsigned char out[576]) {
             else
                 out[y * 24 + x] = nearest((int)(r / a), (int)(g / a), (int)(b / a));
         }
-    stbi_image_free(p);
+    vxi_free(p);
     return 0;
 }

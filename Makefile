@@ -1,4 +1,4 @@
-FONT   ?= third_party/spleen/spleen-8x16-ibm-437.bdf
+FONT   ?= fonts/vx-16-cp437.bdf
 CC      = gcc
 CFLAGS  = -U__linux__ -U__unix__ -U__unix -Ulinux -Uunix -nostdinc -isystem $(shell gcc -print-file-name=include) -m64 -ffreestanding -fno-pic -fno-pie -fstack-protector-strong -mstack-protector-guard=global -fno-builtin -mno-red-zone \
           -mcmodel=kernel -mgeneral-regs-only -O2 -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indentation -Wno-missing-field-initializers -std=gnu11 $(EXTRA)
@@ -16,7 +16,7 @@ KMB     = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util 
 KMBOBJ  = $(patsubst %,build/mb/%.o,$(KMB))
 OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootold.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o $(LWOBJ) $(KMBOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
-build/font.h: tools/mkfont.py
+build/font.h: tools/mkfont.py $(FONT)
 	@mkdir -p build
 	python3 tools/mkfont.py $(FONT) $@
 build/ui.o: build/font.h
@@ -59,9 +59,9 @@ build/u/str.o: kernel/str.c kernel/str.h
 build/u/vfsname.o: kernel/vfsname.c kernel/viofs.h
 	@mkdir -p build/u
 	$(CC) $(U3) -c $< -o $@
-build/u/decode.o: system/decode.c sdk/helpers/vxdec.c $(UHDR)
+build/u/decode.o: system/decode.c sdk/helpers/vxdec.c sdk/helpers/vximage.h sdk/helpers/vxinflate.h $(UHDR)
 	@mkdir -p build/u
-	$(CC) $(U3) -Isdk/helpers/inc -Ithird_party/stb -Ithird_party/libwebp -w -c $< -o $@
+	$(CC) $(U3) -Isdk/helpers/inc -Ithird_party/libwebp -w -c $< -o $@
 build/uwebp/libwebp.a: $(WEBPOBJ)
 	rm -f $@
 	ar rcs $@ $^
@@ -151,9 +151,9 @@ build/cc/f_%.o: $(CCDIR)/front/%.c $(CCDIR)/front/fe.h
 build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/front/fe.h $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
-build/cc/icon.o: $(CCDIR)/icon.c third_party/stb/stb_image.h
+build/cc/icon.o: $(CCDIR)/icon.c sdk/helpers/vximage.h sdk/helpers/vxinflate.h
 	@mkdir -p build/cc
-	$(CC) $(CCU) -Ithird_party/stb -c $< -o $@
+	$(CC) $(CCU) -c $< -o $@
 # vbe, the backend of cc: the intermediate language of the front end in, assembly out
 build/cc/vbe.o: $(CCDIR)/vbe.c
 	@mkdir -p build/cc
@@ -191,10 +191,10 @@ build/fat.o: build/cp437.h kernel/fat.h kernel/viofs.h
 build/iso9660.o: build/cp437.h kernel/iso9660.h kernel/viofs.h
 build/cdda.o: build/cp437.h kernel/cdda.h kernel/viofs.h
 # the licence texts, shown under System > About Violyx > L
-LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/stb/LICENSE third_party/minimp3/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/spleen/LICENSE  third_party/vorbis/COPYING third_party/ogg/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
+LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/vorbis/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
 build/licdata.h: $(LICFILES) tools/mkccdata.py
 	@mkdir -p build
-	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'stb_image, stb_vorbis=third_party/stb/LICENSE' 'minimp3=third_party/minimp3/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'Spleen font=third_party/spleen/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libogg=third_party/ogg/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
+	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
 build/ui.o: build/licdata.h
 build/drives.o: kernel/iso9660.h
 build/exfat.o: build/cp437.h kernel/exfat.h kernel/viofs.h

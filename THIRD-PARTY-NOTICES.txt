@@ -38,9 +38,6 @@ certificates (certifi)
 OpenBSD rge driver       ISC
   Realtek RTL8125/8126 (kernel/rge.c, kernel/rge_reg.h,
   adapted, no Realtek firmware), third_party/rge/LICENSE
-Spleen 8x16              BSD-2-Clause
-  system font, also in the boot loader Boot-Cat,
-  third_party/spleen/LICENSE
 ATSC A/52 tables         data from a public standard
   two number tables of the AC3 decoder in XZN (latab, hth in
   sdk/examples/xzncodec.h), from ATSC A/52:2018

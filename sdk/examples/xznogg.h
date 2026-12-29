@@ -1,5 +1,6 @@
 /* OGG Vorbis for XZN's CD rips: 16-bit stereo at 44.1 kHz, quality 6 (about 190 kbit/s), with
-   the Vorbis encoder of Xiph.org (libvorbis and libogg, BSD-3-Clause, in third_party).
+   the Vorbis encoder of Xiph.org (libvorbis, BSD-3-Clause, in third_party; the Ogg pages come
+   from helpers/vxoggframe.c).
    SPDX-License-Identifier: BSD-3-Clause */
 #include <vorbis/vorbisenc.h>
 #define XO_QUALITY 0.6f

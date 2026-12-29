@@ -13,30 +13,12 @@ static void out(const void *b, long n, int flag) {
     d_got = (u64)n;
     d_flag = flag;
 }
-/* stb_image wants realloc: each block keeps its size in front */
 static void *a_malloc(size_t n) {
-    u64 *p = kmalloc(n + 16);
-    if (!p)
-        return 0;
-    p[0] = n;
-    return p + 2;
+    return kmalloc(n);
 }
 static void a_free(void *p) {
     if (p)
-        kfree((u64 *)p - 2);
-}
-static void *a_realloc(void *p, size_t n) {
-    if (!p)
-        return a_malloc(n);
-    u64 o = ((u64 *)p)[-2];
-    if (n <= o)
-        return p;
-    void *q = a_malloc(n);
-    if (q) {
-        memcpy(q, p, (size_t)o);
-        a_free(p);
-    }
-    return q;
+        kfree(p);
 }
 /* libwebp allocates through these (it is built with -Dmalloc=vxw_malloc and so on) */
 void *vxw_malloc(size_t n) {

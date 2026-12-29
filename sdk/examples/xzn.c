@@ -63,29 +63,13 @@ void qsort(void *b, size_t n, size_t s,
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
-#define MINIMP3_IMPLEMENTATION
-#include "minimp3.h"
-#define STB_VORBIS_NO_STDIO
-#define STB_VORBIS_NO_PUSHDATA_API
-#define STB_VORBIS_MAX_CHANNELS 8
-#define get_bits                vb_get_bits
-#include "stb_vorbis.c"
-#undef get_bits
-#undef L
-#undef R
-#undef C
-#undef M
-#define DR_FLAC_IMPLEMENTATION
-#define DR_FLAC_NO_STDIO
-#define DR_FLAC_NO_OGG
-#define DR_FLAC_NO_SIMD
-#define DR_FLAC_NO_WCHAR
-#define DRFLAC_ASSERT(x) ((void)0)
-#include "dr_flac.h"
+#include "vxmp3.h"   /* MP3 (and MP1, MP2) */
+#include "vxflac.h"  /* FLAC */
 #include "xzncodec.h" /* AIFF, CAF/ALAC, True Audio, WavPack, DSD, Matroska, AC3 */
 #include "xznlogo.h"
 #include "xznflac.h" /* CD rips */
 #include "xznogg.h"
+#include "vxvorbis.h" /* OGG files: the Vorbis decoder of libvorbis */
 #define tg_alloc(n) vx_alloc(n)
 #include "xzntags.h" /* Edit tags: MP3, FLAC, OGG and WAV */
 #include "vxhttps.h" /* MusicBrainz lookups for CDs without CD-Text */
@@ -178,15 +162,15 @@ static const unsigned char *file;
 static long flen;
 
 /* mp3 */
-static mp3dec_t mp3;
+static vxm_dec mp3;
 static long mp3_off;
 static int *mp3_seek;
 static int mp3_nseek;
-static short mp3_pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+static short mp3_pcm[VXM_MAX_SAMPLES];
 static int mp3_have, mp3_at;
 /* others */
-static stb_vorbis *vb;
-static drflac *fl;
+static vxv *vb;
+static vxf *fl;
 static long wav_off, wav_end;
 static int wav_bits;
 static xdec gd; /* the other formats */
@@ -227,16 +211,16 @@ static int mp3_open(void) {
                   (file[9] & 127));
     if (o >= flen)
         o = 0;
-    mp3dec_init(&mp3);
+    vxm_init(&mp3);
     mp3_off = o;
     mp3_nseek = 0;
     mp3_seek = malloc(sizeof(int) * 14400);
     long frames = 0, next = 0, bytes = 0, n = 0;
-    mp3dec_frame_info_t in;
+    vxm_info in;
     srate = 0;
     while (o < flen) {
         int s =
-            mp3dec_decode_frame(&mp3, file + o, (int)(flen - o > 16384 ? 16384 : flen - o), 0, &in);
+            vxm_decode(&mp3, file + o, (int)(flen - o > 16384 ? 16384 : flen - o), 0, &in);
         if (!in.frame_bytes)
             break;
         if (s) {
@@ -259,7 +243,7 @@ static int mp3_open(void) {
         return 0;
     total = frames;
     kbps = frames ? (int)(bytes * 8 / (frames * 1000 / srate + 1)) : 0;
-    mp3dec_init(&mp3);
+    vxm_init(&mp3);
     mp3_have = mp3_at = 0;
     return 1;
 }
@@ -267,11 +251,11 @@ static int mp3_read(short *o, int n) {
     int g = 0;
     while (g < n) {
         if (mp3_at >= mp3_have) {
-            mp3dec_frame_info_t in;
+            vxm_info in;
             if (mp3_off >= flen)
                 break;
             long left = flen - mp3_off;
-            int s = mp3dec_decode_frame(&mp3, file + mp3_off, (int)(left > 16384 ? 16384 : left),
+            int s = vxm_decode(&mp3, file + mp3_off, (int)(left > 16384 ? 16384 : left),
                                         mp3_pcm, &in);
             if (!in.frame_bytes)
                 break;
@@ -412,7 +396,7 @@ static void r_show(const char *t, int k) {
     }
     title[n] = 0;
 }
-/* Ogg Vorbis stations: pages from rb_ into libogg, packets into libvorbis. At every new song
+/* Ogg Vorbis stations: pages from rb_ into the Ogg code, packets into libvorbis. At every new song
  * such a station starts a new logical stream (chained Ogg) with fresh headers, whose comments
  * carry artist and title. */
 static int r_ogg, r_oinit, r_odsp, r_ohdr, r_osync, r_obad;
@@ -613,8 +597,8 @@ static int radio_read(short *o, int n) {
                 break;
             if (left <= 0)
                 break;
-            mp3dec_frame_info_t in;
-            int s_ = mp3dec_decode_frame(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left),
+            vxm_info in;
+            int s_ = vxm_decode(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left),
                                          mp3_pcm, &in);
             if (!in.frame_bytes) {
                 if (left > 16384)
@@ -645,11 +629,11 @@ static int read_src(short *o, int n) {
         case F_MP3:
             return mp3_read(o, n);
         case F_OGG:
-            return stb_vorbis_get_samples_short_interleaved(vb, 2, o, n * 2);
+            return vxv_read(vb, o, n);
         case F_FLAC: {
             static short t[8192 * 8];
             int ch = chans > 8 ? 8 : chans, k = n > 8192 ? 8192 : n;
-            int g = (int)drflac_read_pcm_frames_s16(fl, (drflac_uint64)k, t);
+            int g = (int)vxf_read_s16(fl, t, k);
             for (int i = 0; i < g; i++) {
                 o[i * 2] = t[i * chans];
                 o[i * 2 + 1] = t[i * chans + (ch > 1)];
@@ -678,15 +662,15 @@ static void seek_src(long fr) {
             if (i < 0)
                 i = 0;
             mp3_off = mp3_seek[i];
-            mp3dec_init(&mp3);
+            vxm_init(&mp3);
             mp3_have = mp3_at = 0;
             break;
         }
         case F_OGG:
-            stb_vorbis_seek_frame(vb, (unsigned)fr);
+            vxv_seek(vb, fr);
             break;
         case F_FLAC:
-            drflac_seek_to_pcm_frame(fl, (drflac_uint64)fr);
+            vxf_seek(fl, fr);
             break;
         case F_WAV:
             wav_off = (wav_off - wav_off) + 0;
@@ -982,6 +966,8 @@ static void flac_tags(void) {
 }
 static int load_track(int i) {
     track *t = &list[i];
+    if (vb) /* the Vorbis decoder keeps memory of its own */
+        vxv_close(vb);
     hp = hb;
     vb = 0;
     fl = 0;
@@ -1095,24 +1081,22 @@ static int load_track(int i) {
         kbps = gd.kbps;
         ok = 1;
     } else if (flen > 4 && !memcmp(file, "OggS", 4)) {
-        int e;
-        vb = stb_vorbis_open_memory(file, (int)flen, &e, 0);
+        vb = vxv_open(file, flen);
         if (vb) {
-            stb_vorbis_info in = stb_vorbis_get_info(vb);
-            srate = (int)in.sample_rate;
-            chans = in.channels;
-            total = stb_vorbis_stream_length_in_samples(vb);
+            srate = vb->rate;
+            chans = vb->channels;
+            total = vxv_length(vb);
             kbps = total ? (int)(flen * 8 / (total * 1000 / srate + 1)) : 0;
             fmt = F_OGG;
             ok = chans >= 1;
         }
     } else if (flen > 4 && !memcmp(file, "fLaC", 4)) {
         flac_tags();
-        fl = drflac_open_memory(file, (size_t)flen, 0);
+        fl = vxf_open_mem(file, flen);
         if (fl) {
-            srate = (int)fl->sampleRate;
+            srate = fl->rate;
             chans = fl->channels;
-            total = (long)fl->totalPCMFrameCount;
+            total = fl->total;
             kbps = total ? (int)(flen * 8 / (total * 1000 / srate + 1)) : 0;
             fmt = F_FLAC;
             ok = 1;
@@ -1529,7 +1513,7 @@ static void radio_start(int i) {
     total = 0;
     kbps = r_kbps;
     srate = 0;
-    mp3dec_init(&mp3);
+    vxm_init(&mp3);
     mp3_have = mp3_at = 0;
     r_bufat = vx_ms();
     r_set(r_msg, "Puffere ...", "Buffering ...", sizeof r_msg);
@@ -1579,18 +1563,18 @@ static void radio_tick(void) {
                 return;
             }
             /* the first frame tells the sample rate */
-            mp3dec_frame_info_t in;
+            vxm_info in;
             int s_ = 0;
             for (int tries = 0; tries < 64; tries++) {
                 long left = rb_len - rb_pos;
                 if (left < 512)
                     break;
-                s_ = mp3dec_decode_frame(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left), 0, &in);
+                s_ = vxm_decode(&mp3, rb_ + rb_pos, (int)(left > 16384 ? 16384 : left), 0, &in);
                 if (s_)
                     break;
                 rb_pos += in.frame_bytes ? in.frame_bytes : 1024;
             }
-            mp3dec_init(&mp3);
+            vxm_init(&mp3);
             if (!s_) {
                 radio_fail(vx_english() ? "This is not MP3" : "Das ist kein MP3");
                 return;
@@ -4918,7 +4902,7 @@ long xt_radio(const char *file, char *last) {
     rb_len = rb_pos = 0;
     r_metaint = r_mcount = si_.metaint;
     r_mleft = 0;
-    mp3dec_init(&mp3);
+    vxm_init(&mp3);
     mp3_have = mp3_at = 0;
     og_close();
     r_ogg = has(si_.type, "ogg");

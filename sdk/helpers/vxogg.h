@@ -1,4 +1,4 @@
-/* What libogg and libvorbis need from a C library, for Violyx programs without one.
+/* What libvorbis and the Ogg code need from a C library, for Violyx programs without one.
    Built with -include helpers/vxogg.h (see the xzn target in the Makefile).
    Their memory comes from an own pool with a real free (helpers/vxogg.c), so an encoder
    can be opened and closed many times, separate from the program's own malloc.
