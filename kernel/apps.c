@@ -712,6 +712,13 @@ static void lp_draw(void) {
         u8 bg = sel ? C_SEL : C_RAISE;
         fill(tx, ty, 15, 6, ' ', AT(bg, C_LAV));
         int inst = i >= NP;
+        const char *pn = inst ? ipr[i - NP].title : TR(progs[i].n, progs[i].en);
+        int l = strlen(pn);
+        if (l > 14)
+            l = 14;
+        /* the middle of the name, in dots of the picture (4 to a cell) from cell 3 of the tile: the
+           name stands in whole cells, the picture is moved by dots to stand right above it */
+        int mid = (15 - l) / 2 * 4 + l * 2 - 12;
         const u8 *px = inst ? (ipr[i - NP].haspx ? ipr[i - NP].px : 0) : progs[i].px;
         { /* a picture of the user in its place */
             char k[32];
@@ -724,7 +731,7 @@ static void lp_draw(void) {
                 px = u;
         }
         if (px) { /* a picture: transparent where 0, so the tile shows through */
-            static u8 tile[PC * PV][2][32 * 32];
+            static u8 tile[PC * PV][2][36 * 32];
             static int key[PC * PV], bank[PC * PV];
             int t = i - top * PC, k = (i * 2 + sel + 1) + ov_gen * 4096 + (cfg_scheme << 24); /* a new picture: new cells */
             if (key[t] != k) { /* other content, other id: the screen draws the cells anew */
@@ -733,24 +740,51 @@ static void lp_draw(void) {
             }
             u8 *b = tile[t][bank[t]];
             u8 id = (u8)(224 + t + 8 * bank[t]);
+            /* where the drawing in the picture really is: its middle goes over the name */
+            int lo = 24, hi = -1;
+            for (int q = 0; q < 576; q++)
+                if (px[q]) {
+                    if (q % 24 < lo)
+                        lo = q % 24;
+                    if (q % 24 > hi)
+                        hi = q % 24;
+                }
+            int am = hi >= lo ? lo + hi + 1 : 24; /* twice its middle */
             if (cfg_scheme == 1 || cfg_scheme == 3) {
                 /* Dark, Yellow: black windows; each icon stands on a dark grey tile of its own,
                    32 x 32 dots with the icon in the middle, so black shows */
                 u8 tc = 234; /* just lighter than black */
-                for (int q = 0; q < 32 * 32; q++) {
-                    int qx = q % 32 - 4, qy = q / 32 - 4;
+                int so = mid - 16, io = 16 - am / 2; /* the square under the name, the drawing in it */
+                if (so < 0)
+                    so = 0;
+                if (so > 4)
+                    so = 4;
+                if (io < 0)
+                    io = 0;
+                if (io > 8)
+                    io = 8;
+                for (int q = 0; q < 36 * 32; q++) {
+                    int sx = q % 36 - so, qx = sx - io, qy = q / 36 - 4;
                     u8 v = qx >= 0 && qx < 24 && qy >= 0 && qy < 24 ? px[qy * 24 + qx] : 0;
-                    b[q] = v ? v : tc;
+                    b[q] = sx < 0 || sx >= 32 ? bg : v ? v : tc;
                 }
                 for (int r = 0; r < 4; r++)
-                    for (int c = 0; c < 8; c++)
-                        gput(tx + 3 + c, ty + r, id, b, 32, c, r);
+                    for (int c = 0; c < 9; c++)
+                        gput(tx + 3 + c, ty + r, id, b, 36, c, r);
             } else {
-                for (int q = 0; q < 576; q++)
-                    b[q] = px[q] ? px[q] : bg;
+                int o = mid - am / 2; /* from cell 3 */
+                if (o < 0)
+                    o = 0;
+                if (o > 12)
+                    o = 12;
+                for (int q = 0; q < 36 * 24; q++) {
+                    int qx = q % 36 - o;
+                    u8 v = qx >= 0 && qx < 24 ? px[q / 36 * 24 + qx] : 0;
+                    b[q] = v ? v : bg;
+                }
                 for (int r = 0; r < 3; r++)
-                    for (int c = 0; c < 6; c++)
-                        gput(tx + 4 + c, ty + 1 + r, id, b, 24, c, r);
+                    for (int c = 0; c < 9; c++)
+                        gput(tx + 3 + c, ty + 1 + r, id, b, 36, c, r);
             }
         } else
             for (int r = 0; r < 3; r++) {
@@ -761,10 +795,6 @@ static void lp_draw(void) {
                                : inst ? C_NEON
                                       : progs[i].c));
             }
-        const char *pn = inst ? ipr[i - NP].title : TR(progs[i].n, progs[i].en);
-        int l = strlen(pn);
-        if (l > 14)
-            l = 14;
         for (int c = 0; c < l; c++)
             put(tx + (15 - l) / 2 + c, ty + 4, (u8)pn[c], AT(bg, sel ? C_GLOW : C_LAV));
         if (!inst)
