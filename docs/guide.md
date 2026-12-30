@@ -543,10 +543,10 @@ a normal program: it can read and write the folder of the source, `/home`, `/dow
 
 Violyx builds itself from its source code, with nothing but its own compiler: the kernel, the
 boot loader Boot-Cat, all programs and the images. Put the source package
-(`Violyx_vX_Quellcode.zip`) into `/home`, a stick or a card, and type in the Console:
+(`Violyx-source_vX.zip`) into `/home`, a stick or a card, and type in the Console:
 
-    unzip Violyx_v0.6.0_Quellcode.zip
-    build Violyx_v0.6.0_Quellcode
+    unzip Violyx-source_v0.6.0.zip
+    build Violyx-source_v0.6.0
 
 `build` without a folder takes the current one. The C compiler opens and shows every file as it
 is compiled, then the images are made. They are in the folder `build` inside the source:
