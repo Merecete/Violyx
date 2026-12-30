@@ -142,15 +142,15 @@ make
 
 The finished images are in the `build` folder.
 
-In Violyx, nothing else is needed: put the source package (`Violyx_v0.6.0_Quellcode.zip`) into
+In Violyx, nothing else is needed: put the source package ( `Violyx_source_v0.6.0.zip`) into
 `/home` and type in the Console:
 
 ```
-unzip Violyx_v0.6.0_Quellcode.zip
-build Violyx_v0.6.0_Quellcode
+unzip Violyx_source_v0.6.0.zip
+build Violyx_source_v0.6.0
 ```
 
-The images are then in `Violyx_v0.6.0_Quellcode/build`.
+The images are then in ` Violyx_source_v0.6.0/build`.
 
 ## Limitations
 
