@@ -5,6 +5,7 @@
  *
  *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME[=VALUE]]
  *      [-I folder] [-S]
+ *   cc /home/violyx [-k KEYFILE] [-n NOTES]   builds Violyx itself from its source (build.c)
  *
  * The program icon: -i gives a PNG (24x24, other sizes are scaled). Without -i, cc looks for
  * NAME.png next to the source, then in icons/ beside it and in ../icons/ (the layout of the SDK:
@@ -228,7 +229,20 @@ static void read_pragmas(const char *in) {
     fclose(f);
 }
 
+int bld_isdir(const char *p);
+int vx_build(int argc, char **argv);
 int main(int argc, char **argv) {
+    /* a folder instead of a C file: the source code of Violyx, cc builds the system (build.c) */
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] == '-') {
+            if (argv[i][1] && strchr("oktsviaDIEn", argv[i][1]) && !argv[i][2])
+                i++; /* its value */
+            continue;
+        }
+        if (bld_isdir(argv[i]))
+            return vx_build(argc, argv);
+        break;
+    }
     char *in = 0, *out = 0, *title = 0, *icon = 0, *version = 0, *author = 0, *defs[32], *incs[32];
     int nincs = 0;
     int ndef = 0, cols = 76, rows = 20, keep_s = 0, saver = 0, sized = 0;
@@ -265,6 +279,10 @@ int main(int argc, char **argv) {
             cc_result = argv[++i];
         else if (!strcmp(a, "-r"))
             cc_run = 1;
+        else if (!strcmp(a, "-mgeneral-regs-only")) /* kernel code: no xmm registers */
+            vbe_noxmm = 1;
+        else if (!strncmp(a, "-fstack-protector", 17)) /* a guard value below the frames */
+            vbe_stackprot = 1;
         else if (a[0] == '-')
             usage();
         else if (!in)
@@ -388,6 +406,7 @@ int main(int argc, char **argv) {
     for (int f = 0; f < nsrc; f++)
         fs[nf++] = (vas_file){srcs[f], srcas[f]};
     vas_opts op = {0x640000400000ull, "_start", 0};
+    op.gc = 1; /* only what the program uses of the library */
     vas_result r;
     if (vas_build(fs, nf, &op, &r)) {
         /* "undefined symbol foo": a function that is missing everywhere */

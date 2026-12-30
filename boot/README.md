@@ -24,7 +24,7 @@ an update). That part can go when no update from 0.5.1 or older is offered any m
   offers it), memory map, the direct map of physical memory, RSDP, kernel file with its disk and
   partition IDs, modules, EFI system table and EFI memory map.
 
-**Updates:** the kernel carries Boot-Cat (`kernel/bootcat.asm`) and keeps the one on the boot
+**Updates:** the kernel carries Boot-Cat (`kernel/bootcat.s`) and keeps the one on the boot
 partition current (`kernel/update.c`, `upd_loader`). There, a Violyx 0.4 that Limine started
 moves its system into VioFS and gets Boot-Cat in place of Limine.
 
@@ -36,7 +36,10 @@ the previous version if that one is right; otherwise Boot-Cat warns and starts i
 START is typed. Without `KEY` the kernel stays unsigned and Boot-Cat checks nothing.
 
 **Build:** part of `make`; Boot-Cat itself is `build/boot/BOOTX64.EFI`, the image a firmware
-starts from a CD `build/boot/efi.img`. It needs `clang` and `lld-link`.
+starts from a CD `build/boot/efi.img`. On Linux it needs `clang` and `lld-link`. In Violyx, cc
+builds it as part of the whole system (`build` in the Console, `system/cc/build.c`): vas writes
+UEFI programs (PE32+ with base relocations), and `efi_main` takes the Microsoft calling
+convention through `__attribute__((ms_abi))`.
 
 Files: `bootcat.c` (the loader), `efi.h` (the parts of UEFI it uses). The font is VX-16, the
 system font of Violyx (fonts/vx-16-cp437.bdf).

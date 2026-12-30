@@ -73,6 +73,14 @@ long prog_decode(int mode, const u8 *in, u64 n, u8 *o, u64 max, long a1, long a2
     return d_got ? (long)d_got : VE_FORMAT;
 }
 
+/* Raw deflate for unzip in the Console: the number of bytes that came out, or -1 */
+long prog_inflate(const u8 *in, u64 n, u8 *out, u64 cap) {
+    size_t ol = 0, used = 0;
+    if (!vxz_inflate(in, n, out, cap, &ol, &used))
+        return -1;
+    return (long)ol;
+}
+
 /* The picture icon of a program as the Programs overview shows it (24x24 colours) from a PNG or
  * another picture file: 0 made, 1 the file is missing, 2 it is not a usable picture */
 int icon_from_file(const char *path, u8 out[576]) {

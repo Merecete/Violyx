@@ -43,7 +43,9 @@ static int is_sp(int c) {
 }
 
 /* ---------- symbols ---------- */
-enum { S_TEXT, S_DATA, S_BSS, NSEC };
+/* the sections; .rodata and .vxboot of their own only in a kernel (vas_opts.kernel), else
+ * .rodata goes with .data */
+enum { S_TEXT, S_DATA, S_BSS, S_RODATA, S_VXB, NSEC };
 typedef struct sym {
     char *name;
     int file;    /* -1: global */
@@ -58,7 +60,8 @@ typedef struct sym {
 #define HSZ 8192
 typedef struct {
     sym *h[HSZ];
-    int file, pass, line, sec, listing;
+    int file, pass, line, sec, listing, kernel;
+    const vas_opts *opts;
     const char *fname;
     buf s[NSEC];
     u64 bss;
@@ -66,6 +69,9 @@ typedef struct {
     char *err;
     buf list;
     int nlab[10], deflab[10]; /* numeric labels 0:-9: of this file */
+    int pe;                   /* PE: the places of 64-bit addresses (offsets from the image base) */
+    uint32_t *rel;
+    int nrel, crel;
 } as_t;
 static unsigned hash(const char *s, int f) {
     unsigned h = 2166136261u ^ (unsigned)f;
@@ -145,6 +151,22 @@ typedef struct {
     sym *s;
     int has; /* something was read */
 } expr;
+/* PE: a 64-bit address at offset off of the current section, for the base relocations */
+static void pe_rel(as_t *a, size_t off) {
+    if (!a->pe || a->pass != 2 || a->listing)
+        return;
+    if (a->nrel == a->crel) {
+        int n = a->crel ? a->crel * 2 : 1024;
+        uint32_t *r = realloc(a->rel, sizeof *r * (size_t)n);
+        if (!r) {
+            fail(a, "out of memory", 0);
+            return;
+        }
+        a->rel = r;
+        a->crel = n;
+    }
+    a->rel[a->nrel++] = (uint32_t)(a->base[a->sec] + off - a->opts->base);
+}
 static const char *skipsp(const char *p) {
     while (is_sp(*p))
         p++;
@@ -286,7 +308,7 @@ static u64 eval(as_t *a, expr *e) {
 }
 
 /* ---------- registers and operands ---------- */
-enum { R_GPR = 1, R_XMM, R_ST, R_RIP, R_SEG };
+enum { R_GPR = 1, R_XMM, R_ST, R_RIP, R_SEG, R_CR };
 typedef struct {
     const char *n;
     u8 cls, num, size, flg; /* flg 1: needs REX (spl..dil), 2: high byte (ah..bh) */
@@ -312,6 +334,9 @@ static const regd regs[] = {
     {"r8l", 1, 8, 1, 0},   {"r9l", 1, 9, 1, 0},   {"r10l", 1, 10, 1, 0}, {"r11l", 1, 11, 1, 0},
     {"r12l", 1, 12, 1, 0}, {"r13l", 1, 13, 1, 0}, {"r14l", 1, 14, 1, 0}, {"r15l", 1, 15, 1, 0},
     {"rip", 4, 0, 8, 0},   {"fs", 5, 4, 2, 0},    {"gs", 5, 5, 2, 0},    {"st", 3, 0, 10, 0},
+    {"es", 5, 0, 2, 0},    {"cs", 5, 1, 2, 0},    {"ss", 5, 2, 2, 0},    {"ds", 5, 3, 2, 0},
+    {"cr0", 6, 0, 8, 0},   {"cr2", 6, 2, 8, 0},   {"cr3", 6, 3, 8, 0},   {"cr4", 6, 4, 8, 0},
+    {"cr8", 6, 8, 8, 0},
 };
 enum { O_NONE, O_REG, O_IMM, O_MEM, O_EXP };
 typedef struct {
@@ -520,6 +545,8 @@ static void emit(as_t *a, enc *e) {
                 u64 v = eval(a, &disp);
                 if (a->pass == 2 && !a->listing && (i64)v != (int32_t)v)
                     fail(a, "address does not fit 32 bits", 0);
+                if (a->pe && disp.s)
+                    fail(a, "a 32-bit address cannot be moved (UEFI program)", 0);
                 memcpy(b + n, &v, 4);
                 n += 4;
             } else {
@@ -544,6 +571,8 @@ static void emit(as_t *a, enc *e) {
                     u64 v = sym_ ? eval(a, &disp) : (u64)dv;
                     if (sym_ && a->pass == 2 && !a->listing && (i64)v != (int32_t)v)
                         fail(a, "address does not fit 32 bits", 0);
+                    if (a->pe && sym_)
+                        fail(a, "a 32-bit address cannot be moved (UEFI program)", 0);
                     memcpy(b + n, &v, 4);
                     n += 4;
                 }
@@ -557,6 +586,12 @@ static void emit(as_t *a, enc *e) {
         n += 4;
     else if (e->isz) {
         u64 v = eval(a, &e->imm);
+        if (a->pe && e->imm.s) {
+            if (e->isz == 8)
+                pe_rel(a, a->s[a->sec].n + (size_t)n);
+            else
+                fail(a, "a 32-bit address cannot be moved (UEFI program)", 0);
+        }
         memcpy(b + n, &v, (size_t)e->isz);
         n += e->isz;
     }
@@ -653,6 +688,110 @@ static void sse(as_t *a, enc *e, u8 pfx, u8 op, opnd *src, opnd *dst) {
     emit(a, e);
 }
 
+/* system instructions: in/out, descriptor tables, control and segment registers, fxsave, rdrand.
+ * What the kernel and its inline assembly need; 1 when it was one of them. */
+static int sysinstr(as_t *a, enc *pe, const char *mn, opnd *o, int n) {
+    enc e = *pe;
+    /* in and out: the port a number or %dx */
+    int isin = !strncmp(mn, "in", 2) && (!mn[2] || ((mn[2] == 'b' || mn[2] == 'w' || mn[2] == 'l') && !mn[3]));
+    int isout = !strncmp(mn, "out", 3) && (!mn[3] || ((mn[3] == 'b' || mn[3] == 'w' || mn[3] == 'l') && !mn[4]));
+    if ((isin || isout) && n == 2) {
+        opnd *port = isin ? &o[0] : &o[1], *acc = isin ? &o[1] : &o[0];
+        if (!is_r(acc) || acc->num != 0 || acc->size == 8 || acc->flg) {
+            bad(a, mn);
+            return 1;
+        }
+        if (acc->size == 2)
+            e.pfx[e.npfx++] = 0x66;
+        int w = acc->size != 1;
+        if (port->k == O_IMM) {
+            if (port->e.s || port->e.v < 0 || port->e.v > 255) {
+                fail(a, "port number above 255: use %dx", 0);
+                return 1;
+            }
+            OP1((u8)((isin ? 0xE4 : 0xE6) + w));
+            e.isz = 1;
+            e.imm = port->e;
+        } else if (is_r(port) && port->num == 2 && port->size == 2)
+            OP1((u8)((isin ? 0xEC : 0xEE) + w));
+        else {
+            bad(a, mn);
+            return 1;
+        }
+        emit(a, &e);
+        return 1;
+    }
+    /* lgdt lidt sgdt sidt invlpg: memory */
+    static const struct {
+        const char *n;
+        u8 op2, r;
+    } t01[] = {{"lgdt", 0x01, 2}, {"lgdtq", 0x01, 2}, {"lidt", 0x01, 3}, {"lidtq", 0x01, 3},
+               {"sgdt", 0x01, 0}, {"sgdtq", 0x01, 0}, {"sidt", 0x01, 1}, {"sidtq", 0x01, 1},
+               {"invlpg", 0x01, 7}, {"fxsave", 0xAE, 0}, {"fxrstor", 0xAE, 1},
+               {"fxsave64", 0xAE, 0}, {"fxrstor64", 0xAE, 1}, {"fxsaveq", 0xAE, 0},
+               {"fxrstorq", 0xAE, 1}};
+    for (size_t i = 0; i < sizeof t01 / sizeof *t01; i++)
+        if (!strcmp(mn, t01[i].n)) {
+            if (n != 1 || !is_m(&o[0])) {
+                bad(a, mn);
+                return 1;
+            }
+            if (t01[i].op2 == 0xAE && (strstr(mn, "64") || mn[strlen(mn) - 1] == 'q'))
+                e.w = 1;
+            OP2(0x0F, t01[i].op2);
+            rm_reg(&e, t01[i].r, &o[0]);
+            emit(a, &e);
+            return 1;
+        }
+    /* ltr lldt: a 16-bit register or memory */
+    if ((!strcmp(mn, "ltr") || !strcmp(mn, "lldt") || !strcmp(mn, "ltrw") || !strcmp(mn, "lldtw")) && n == 1 &&
+        is_rm(&o[0])) {
+        OP2(0x0F, 0x00);
+        rm_reg(&e, mn[1] == 't' ? 3 : 2, &o[0]);
+        emit(a, &e);
+        return 1;
+    }
+    /* rdrand rdseed: a register */
+    if ((!strncmp(mn, "rdrand", 6) || !strncmp(mn, "rdseed", 6)) && n == 1 && is_r(&o[0]) &&
+        o[0].size >= 2) {
+        size_pfx(&e, o[0].size);
+        OP2(0x0F, 0xC7);
+        rm_reg(&e, mn[2] == 'r' ? 6 : 7, &o[0]);
+        emit(a, &e);
+        return 1;
+    }
+    /* mov to and from the control and segment registers */
+    if (!strncmp(mn, "mov", 3) && (!mn[3] || ((mn[3] == 'q' || mn[3] == 'l' || mn[3] == 'w') && !mn[4])) && n == 2) {
+        if (o[0].k == O_REG && o[0].cls == R_CR && is_r(&o[1]) && o[1].size == 8) {
+            OP2(0x0F, 0x20);
+            rm_reg(&e, o[0].num, &o[1]);
+            emit(a, &e);
+            return 1;
+        }
+        if (o[1].k == O_REG && o[1].cls == R_CR && is_r(&o[0]) && o[0].size == 8) {
+            OP2(0x0F, 0x22);
+            rm_reg(&e, o[1].num, &o[0]);
+            emit(a, &e);
+            return 1;
+        }
+        if (o[1].k == O_REG && o[1].cls == R_SEG && is_rm(&o[0])) {
+            OP1(0x8E);
+            rm_reg(&e, o[1].num, &o[0]);
+            emit(a, &e);
+            return 1;
+        }
+        if (o[0].k == O_REG && o[0].cls == R_SEG && is_rm(&o[1])) {
+            if (is_r(&o[1]) && o[1].size == 8)
+                e.w = 1;
+            OP1(0x8C);
+            rm_reg(&e, o[0].num, &o[1]);
+            emit(a, &e);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void instr(as_t *a, const char *mn, opnd *o, int n) {
     enc e;
     enc_init(&e);
@@ -673,6 +812,16 @@ static void instr(as_t *a, const char *mn, opnd *o, int n) {
             }
         }
     }
+    /* a bare number or symbol is a memory operand at that address (movq %rax, 0), except as the
+     * target of a jump or call */
+    if (mn[0] != 'j' && strncmp(mn, "call", 4) && strncmp(mn, "loop", 4))
+        for (int i = 0; i < n; i++)
+            if (o[i].k == O_EXP) {
+                o[i].k = O_MEM;
+                o[i].base = o[i].idx = -1;
+            }
+    if (sysinstr(a, &e, mn, o, n))
+        return;
     /* simple ones without operands */
     struct {
         const char *n;
@@ -696,7 +845,17 @@ static void instr(as_t *a, const char *mn, opnd *o, int n) {
                   {"fsin", {0xD9, 0xFE}, 2},  {"fcos", {0xD9, 0xFF}, 2}, {"fpatan", {0xD9, 0xF3}, 2},
                   {"fyl2x", {0xD9, 0xF1}, 2}, {"f2xm1", {0xD9, 0xF0}, 2}, {"fscale", {0xD9, 0xFD}, 2},
                   {"fldl2e", {0xD9, 0xEA}, 2}, {"fldln2", {0xD9, 0xED}, 2}, {"fptan", {0xD9, 0xF2}, 2},
-                  {"fstp", {0xDD, 0xD9}, 2}};
+                  {"fstp", {0xDD, 0xD9}, 2},
+                  /* system instructions */
+                  {"cli", {0xFA}, 1},         {"sti", {0xFB}, 1},       {"cld", {0xFC}, 1},
+                  {"std", {0xFD}, 1},         {"cpuid", {0x0F, 0xA2}, 2}, {"rdtsc", {0x0F, 0x31}, 2},
+                  {"rdtscp", {0x0F, 0x01, 0xF9}, 3}, {"rdmsr", {0x0F, 0x32}, 2}, {"wrmsr", {0x0F, 0x30}, 2},
+                  {"mfence", {0x0F, 0xAE, 0xF0}, 3}, {"lfence", {0x0F, 0xAE, 0xE8}, 3},
+                  {"sfence", {0x0F, 0xAE, 0xF8}, 3}, {"stac", {0x0F, 0x01, 0xCB}, 3},
+                  {"clac", {0x0F, 0x01, 0xCA}, 3}, {"pushfq", {0x9C}, 1},   {"popfq", {0x9D}, 1},
+                  {"pushf", {0x9C}, 1},       {"popf", {0x9D}, 1},      {"iretq", {0x48, 0xCF}, 2},
+                  {"lretq", {0x48, 0xCB}, 2}, {"int3", {0xCC}, 1},      {"swapgs", {0x0F, 0x01, 0xF8}, 3},
+                  {"wbinvd", {0x0F, 0x09}, 2}, {"xgetbv", {0x0F, 0x01, 0xD0}, 3}, {"clts", {0x0F, 0x06}, 2}};
     if (n == 0) {
         if (!strcmp(mn, "data16") || !strcmp(mn, "rex64")) {
             fail(a, "unsupported instruction (thread-local storage)", mn);
@@ -1251,7 +1410,15 @@ static void instr(as_t *a, const char *mn, opnd *o, int n) {
 static int setsec(as_t *a, const char *n) {
     if (!strncmp(n, ".text", 5))
         a->sec = S_TEXT;
-    else if (!strncmp(n, ".data", 5) || !strncmp(n, ".rodata", 7))
+    else if (!strncmp(n, ".rodata", 7))
+        a->sec = a->kernel ? S_RODATA : S_DATA;
+    else if (!strcmp(n, ".vxboot")) {
+        if (!a->kernel) {
+            fail(a, "the section .vxboot is only for the kernel", 0);
+            return -1;
+        }
+        a->sec = S_VXB;
+    } else if (!strncmp(n, ".data", 5))
         a->sec = S_DATA;
     else if (!strncmp(n, ".bss", 4))
         a->sec = S_BSS;
@@ -1397,12 +1564,54 @@ static void directive(as_t *a, const char *d, const char *p) {
             u64 v = eval(a, &e);
             if (e.s && sz != 8)
                 fail(a, "a symbol needs 8 bytes (.quad)", 0);
+            if (e.s && a->sec != S_BSS)
+                pe_rel(a, a->s[a->sec].n);
             data(a, &v, (size_t)sz);
             p = skipsp(p);
             if (*p != ',')
                 break;
             p++;
         }
+        return;
+    }
+    if (!strcmp(d, ".incbin")) {
+        /* .incbin "file"[, skip[, count]]: the bytes of a file, read by the caller */
+        p = skipsp(p);
+        if (*p != '"') {
+            fail(a, ".incbin needs a file name in quotes", 0);
+            return;
+        }
+        char fn[512];
+        int k = 0;
+        for (p++; *p && *p != '"' && k < 511; p++)
+            fn[k++] = *p;
+        fn[k] = 0;
+        p = skipsp(*p == '"' ? p + 1 : p);
+        i64 skip = 0, cnt = -1;
+        int ok;
+        if (*p == ',') {
+            p = number(skipsp(p + 1), &skip, &ok);
+            p = skipsp(p);
+            if (*p == ',')
+                number(skipsp(p + 1), &cnt, &ok);
+        }
+        unsigned char *fd = 0;
+        size_t fl = 0;
+        if (!a->opts->readfile || a->opts->readfile(fn, &fd, &fl, a->opts->ctx)) {
+            fail(a, ".incbin: cannot read", fn);
+            return;
+        }
+        if (skip < 0 || (size_t)skip > fl)
+            skip = (i64)fl;
+        size_t len = fl - (size_t)skip;
+        if (cnt >= 0 && (size_t)cnt < len)
+            len = (size_t)cnt;
+        if (a->sec == S_BSS)
+            fail(a, ".incbin in .bss", 0);
+        else
+            bput(&a->s[a->sec], fd + skip, len);
+        if (a->opts->freefile)
+            a->opts->freefile(fd, a->opts->ctx);
         return;
     }
     if (!strcmp(d, ".string") || !strcmp(d, ".asciz") || !strcmp(d, ".ascii")) {
@@ -1642,6 +1851,537 @@ static void scan_globl(as_t *a, const vas_file *f, int fi) {
     }
 }
 
+/* ---------- leaving out what nothing uses ----------
+ * Before assembling, every file is cut into pieces at its labels: a function with its jump
+ * labels, a variable, a string. From the entry point on, each piece that is used marks the
+ * pieces it names; the others are blanked out of the text, as a linker with --gc-sections
+ * does with object files built with -ffunction-sections. Directives such as .text, .globl or
+ * .comm stay. It errs on the side of keeping:
+ * - code that does not end with ret or jmp keeps the piece after it (it runs on into it),
+ * - data keeps the piece after it unless that one starts with an alignment of its own (a table
+ *   in hand-written code may be read on past its label),
+ * - a file with numeric labels (1: ... 1b) is kept whole,
+ * - pieces in other sections (.vxboot) and text before the first label are always kept. */
+typedef struct gref {
+    int from;
+    char *name;
+} gref;
+typedef struct gname {
+    char *name;
+    int file; /* -1 global */
+    int chunk;
+    struct gname *next;
+} gname;
+typedef struct {
+    int file, sec, root, ends, aligned, live;
+} gchunk;
+typedef struct {
+    gchunk *c;
+    int nc, cc;
+    gref *r;
+    int nr, cr;
+    gname *h[HSZ];
+    char secs[32][40];
+    int nsecs;
+    int err;
+} gc_t;
+static void *grow(void *p, int *cap, int n, size_t sz, int *err) {
+    if (n < *cap)
+        return p;
+    int nc = *cap ? *cap * 2 : 256;
+    void *q = realloc(p, (size_t)nc * sz);
+    if (!q) {
+        *err = 1;
+        return p;
+    }
+    *cap = nc;
+    return q;
+}
+static char *gdup(const char *s, size_t n) {
+    char *d = malloc(n + 1);
+    if (d) {
+        memcpy(d, s, n);
+        d[n] = 0;
+    }
+    return d;
+}
+static gname *gfind(gc_t *g, const char *n, int f) {
+    for (gname *x = g->h[hash(n, f)]; x; x = x->next)
+        if (x->file == f && !strcmp(x->name, n))
+            return x;
+    return 0;
+}
+static void gput(gc_t *g, const char *n, int f, int chunk) {
+    if (gfind(g, n, f))
+        return;
+    gname *x = calloc(1, sizeof *x);
+    if (!x || !(x->name = gdup(n, strlen(n)))) {
+        free(x);
+        g->err = 1;
+        return;
+    }
+    x->file = f;
+    x->chunk = chunk;
+    unsigned h = hash(n, f);
+    x->next = g->h[h];
+    g->h[h] = x;
+}
+static int gsec(gc_t *g, const char *n, size_t len) {
+    if (len > 39)
+        len = 39;
+    for (int i = 0; i < g->nsecs; i++)
+        if (strlen(g->secs[i]) == len && !strncmp(g->secs[i], n, len))
+            return i;
+    if (g->nsecs == 32)
+        return 31;
+    memcpy(g->secs[g->nsecs], n, len);
+    g->secs[g->nsecs][len] = 0;
+    return g->nsecs++;
+}
+static int gnormal(const char *n) {
+    return !strncmp(n, ".text", 5) || !strncmp(n, ".data", 5) || !strncmp(n, ".rodata", 7) ||
+           !strncmp(n, ".bss", 4);
+}
+static int gnew(gc_t *g, int file, int sec, int root) {
+    g->c = grow(g->c, &g->cc, g->nc, sizeof *g->c, &g->err);
+    if (g->err)
+        return 0;
+    gchunk *c = &g->c[g->nc];
+    memset(c, 0, sizeof *c);
+    c->file = file;
+    c->sec = sec;
+    c->root = root || !gnormal(g->secs[sec]);
+    c->ends = 1;
+    return g->nc++;
+}
+/* the names a statement uses: identifiers outside of strings, not registers or numbers */
+static void grefs(gc_t *g, int chunk, const char *p) {
+    while (*p) {
+        if (*p == '"') {
+            for (p++; *p && *p != '"'; p++)
+                if (*p == '\\' && p[1])
+                    p++;
+            if (*p)
+                p++;
+            continue;
+        }
+        if (*p == '%') {
+            p++;
+            while (is_id(*p))
+                p++;
+            continue;
+        }
+        if (*p >= '0' && *p <= '9') {
+            while (is_id(*p))
+                p++;
+            continue;
+        }
+        if (is_id(*p)) {
+            const char *s = p;
+            while (is_id(*p))
+                p++;
+            g->r = grow(g->r, &g->cr, g->nr, sizeof *g->r, &g->err);
+            if (g->err)
+                return;
+            g->r[g->nr].from = chunk;
+            g->r[g->nr].name = gdup(s, (size_t)(p - s));
+            if (!g->r[g->nr].name) {
+                g->err = 1;
+                return;
+            }
+            g->nr++;
+            continue;
+        }
+        p++;
+    }
+}
+static int gis(const char *mn, const char *const *l) {
+    for (; *l; l++)
+        if (!strcmp(mn, *l))
+            return 1;
+    return 0;
+}
+static const char *const gcontent[] = {".ascii", ".asciz", ".string", ".byte", ".short", ".value",
+                                       ".word", ".int", ".long", ".quad", ".zero", ".skip",
+                                       ".space", ".incbin", 0};
+static const char *const galign[] = {".align", ".balign", ".p2align", 0};
+static const char *const gend[] = {"ret", "retq", "jmp", "jmpq", "iretq", "iret", "ud2", "lretq",
+                                   "sysretq", 0};
+/* one statement; mode 0: cut into pieces, mode 1: blank it if its piece is not used */
+typedef struct {
+    int file, chunk, cur[32], sec, pend, npend, numlab;
+    char gl[64][64]; /* .globl names of this file are collected after the pass */
+} gfile;
+static int gstmt(gc_t *g, gfile *st, char *s, int len, int mode, int *stno, int **owner, int *nown,
+                 int *cown) {
+    char l[4096];
+    if (len > (int)sizeof l - 1)
+        len = (int)sizeof l - 1;
+    memcpy(l, s, (size_t)len);
+    l[len] = 0;
+    /* comments, as line() */
+    int q = 0;
+    for (char *p = l; *p; p++) {
+        if (*p == '"' && (p == l || p[-1] != '\\'))
+            q = !q;
+        if (!q && *p == '#') {
+            *p = 0;
+            break;
+        }
+        if (!q && p[0] == '/' && p[1] == '*') {
+            char *e = strstr(p + 2, "*/");
+            if (!e) {
+                *p = 0;
+                break;
+            }
+            for (char *c = p; c < e + 2; c++)
+                *c = ' ';
+        }
+    }
+    int no = (*stno)++;
+    if (mode == 1) {
+        int ch = no < *nown ? (*owner)[no] : -1;
+        if (ch >= 0 && !g->c[ch].live)
+            memset(s, ' ', (size_t)len);
+        return 0;
+    }
+    int ch = -1; /* the piece this statement belongs to, -1: it always stays */
+    char *p = (char *)skipsp(l);
+    int labels = 0;
+    while (*p) {
+        char *e = p;
+        while (is_id(*e))
+            e++;
+        if (e > p && *e == ':') {
+            *e = 0;
+            if (*p >= '0' && *p <= '9')
+                st->numlab = 1;
+            else {
+                int text = !strncmp(g->secs[st->sec], ".text", 5);
+                if (!(text && p[0] == '.' && p[1] == 'L') || st->cur[st->sec] < 0) {
+                    /* a new piece starts here */
+                    int c = gnew(g, st->file, st->sec, 0);
+                    if (g->err)
+                        return -1;
+                    int prev = st->cur[st->sec];
+                    if (prev >= 0)
+                        g->c[c].aligned = st->npend > 0;
+                    st->cur[st->sec] = c;
+                    (void)prev;
+                }
+                ch = st->cur[st->sec];
+                /* remember the label: global or not is known after the file */
+                g->r = grow(g->r, &g->cr, g->nr, sizeof *g->r, &g->err);
+                if (g->err)
+                    return -1;
+                g->r[g->nr].from = -2 - ch; /* a definition, not a use */
+                g->r[g->nr].name = gdup(p, strlen(p));
+                if (!g->r[g->nr].name)
+                    return g->err = 1, -1;
+                g->nr++;
+            }
+            labels = 1;
+            p = (char *)skipsp(e + 1);
+            continue;
+        }
+        break;
+    }
+    char mn[32];
+    int k = 0;
+    while (*p && !is_sp(*p) && k < 31)
+        mn[k++] = *p++;
+    mn[k] = 0;
+    p = (char *)skipsp(p);
+    int content = 0;
+    if (!k) {
+        content = 0;
+    } else if (mn[0] == '.') {
+        if (!strcmp(mn, ".text") || !strcmp(mn, ".data") || !strcmp(mn, ".bss"))
+            st->sec = gsec(g, mn, strlen(mn));
+        else if (!strcmp(mn, ".section")) {
+            size_t n = 0;
+            while (p[n] && p[n] != ',' && !is_sp(p[n]))
+                n++;
+            st->sec = gsec(g, p, n);
+        } else if (gis(mn, galign)) {
+            /* belongs to the piece of the next label, or else to the current one */
+            if (st->npend < 64)
+                st->npend++;
+            g->r = grow(g->r, &g->cr, g->nr, sizeof *g->r, &g->err);
+            if (g->err)
+                return -1;
+            g->r[g->nr].from = -1000000000 - no; /* placed later */
+            g->r[g->nr].name = 0;
+            g->nr++;
+            return 0;
+        } else if (gis(mn, gcontent))
+            content = 1;
+        else if (!strcmp(mn, ".globl") || !strcmp(mn, ".global")) {
+            for (;;) {
+                char n[64];
+                int j = 0;
+                while (is_id(*p) && j < 63)
+                    n[j++] = *p++;
+                n[j] = 0;
+                if (!j)
+                    break;
+                gput(g, n, -100 - st->file, 0); /* marks: global in this file */
+                p = (char *)skipsp(p);
+                if (*p != ',')
+                    break;
+                p = (char *)skipsp(p + 1);
+            }
+        }
+    } else
+        content = 1;
+    if (content || labels) {
+        if (st->cur[st->sec] < 0) {
+            /* text before the first label of its section stays */
+            st->cur[st->sec] = gnew(g, st->file, st->sec, 1);
+            if (g->err)
+                return -1;
+        }
+        ch = st->cur[st->sec];
+    }
+    if (content) {
+        int text = !strncmp(g->secs[st->sec], ".text", 5);
+        if (text)
+            g->c[ch].ends = gis(mn, gend);
+        grefs(g, ch, p);
+        if (g->err)
+            return -1;
+    }
+    if (ch >= 0 || content) {
+        /* the alignments before it go with it */
+        for (int i = g->nr - 1; i >= 0 && st->npend; i--)
+            if (g->r[i].from <= -1000000000) {
+                int sn = -1000000000 - g->r[i].from;
+                *owner = grow(*owner, cown, sn, sizeof **owner, &g->err);
+                if (g->err)
+                    return -1;
+                while (*nown <= sn)
+                    (*owner)[(*nown)++] = -1;
+                (*owner)[sn] = ch;
+                g->r[i].from = -1; /* done */
+                st->npend--;
+            }
+        st->npend = 0;
+    }
+    *owner = grow(*owner, cown, no, sizeof **owner, &g->err);
+    if (g->err)
+        return -1;
+    while (*nown <= no)
+        (*owner)[(*nown)++] = -1;
+    (*owner)[no] = ch;
+    return 0;
+}
+/* every statement of a text, split as run_file does */
+static int gwalk(gc_t *g, gfile *st, char *t, int mode, int **owner, int *nown, int *cown) {
+    int stno = 0;
+    while (*t) {
+        char *ls = t;
+        while (*t && *t != '\n')
+            t++;
+        char *le = t;
+        if (le - ls > 4095)
+            le = ls + 4095;
+        char *s = ls;
+        int q = 0;
+        for (char *p = ls;; p++) {
+            if (p < le && *p == '"' && (p == ls || p[-1] != '\\'))
+                q = !q;
+            if (p >= le || (*p == ';' && !q)) {
+                if (gstmt(g, st, s, (int)(p - s), mode, &stno, owner, nown, cown))
+                    return -1;
+                if (p >= le)
+                    break;
+                s = p + 1;
+            }
+        }
+        if (*t)
+            t++;
+    }
+    return 0;
+}
+/* gives new texts (malloc) for the files, or 0 to use them as they are */
+static char **gc_files(const vas_file *files, int nf, const char *entry, vas_result *r) {
+    gc_t *g = calloc(1, sizeof *g);
+    char **out = calloc((size_t)nf, sizeof *out);
+    int **own = calloc((size_t)nf, sizeof *own);
+    int *nown = calloc((size_t)nf, sizeof *nown);
+    int *cown = calloc((size_t)nf, sizeof *cown);
+    int *first = calloc((size_t)nf + 1, sizeof *first);
+    gfile *st = calloc(1, sizeof *st);
+    int ok = g && out && own && nown && cown && first && st;
+    gsec(g ? g : (gc_t *)st, ".text", 5);
+    for (int f = 0; ok && f < nf; f++) {
+        size_t n = strlen(files[f].text);
+        out[f] = malloc(n + 1);
+        if (!out[f]) {
+            ok = 0;
+            break;
+        }
+        memcpy(out[f], files[f].text, n + 1);
+        memset(st, 0, sizeof *st);
+        st->file = f;
+        for (int i = 0; i < 32; i++)
+            st->cur[i] = -1;
+        st->sec = 0;
+        first[f] = g->nc;
+        int r0 = g->nr;
+        if (gwalk(g, st, out[f], 0, &own[f], &nown[f], &cown[f]) || g->err) {
+            ok = 0;
+            break;
+        }
+        first[f + 1] = g->nc;
+        if (st->numlab) /* numeric labels: kept whole */
+            for (int c = first[f]; c < g->nc; c++)
+                g->c[c].root = 1;
+        /* the labels of this file: global if the file said .globl */
+        for (int i = r0; i < g->nr; i++)
+            if (g->r[i].from <= -2 && g->r[i].from > -1000000000 && g->r[i].name) {
+                int c = -2 - g->r[i].from;
+                const char *nm = g->r[i].name;
+                gput(g, nm, gfind(g, nm, -100 - f) ? -1 : f, c);
+                free(g->r[i].name);
+                g->r[i].name = 0;
+                g->r[i].from = -1;
+            }
+        /* running on into the next piece */
+        for (int c = first[f]; c < g->nc; c++) {
+            gchunk *x = &g->c[c];
+            int text = !strncmp(g->secs[x->sec], ".text", 5);
+            for (int d = c + 1; d < g->nc; d++)
+                if (g->c[d].sec == x->sec) {
+                    if ((text && !x->ends) || (!text && !g->c[d].aligned)) {
+                        /* a link by number: the target piece + 1 in the name slot */
+                        g->r = grow(g->r, &g->cr, g->nr, sizeof *g->r, &g->err);
+                        if (g->err)
+                            break;
+                        g->r[g->nr].from = c | 0x40000000;
+                        g->r[g->nr].name = (char *)(intptr_t)(d + 1);
+                        g->nr++;
+                    }
+                    break;
+                }
+        }
+        if (g->err) {
+            ok = 0;
+            break;
+        }
+    }
+    int dropped = 0;
+    if (ok) {
+        /* mark from the roots and the entry point */
+        int *work = malloc(sizeof(int) * (size_t)(g->nc + 1));
+        /* uses by piece: sort the references by their piece once */
+        int *cnt = calloc((size_t)g->nc + 1, sizeof(int));
+        int *idx = malloc(sizeof(int) * (size_t)(g->nr + 1));
+        ok = work && cnt && idx;
+        if (ok) {
+            for (int i = 0; i < g->nr; i++) {
+                int fr = g->r[i].from;
+                if (fr >= 0)
+                    cnt[(fr & 0x3fffffff) + 1]++;
+            }
+            for (int c = 0; c < g->nc; c++)
+                cnt[c + 1] += cnt[c];
+            int *pos_ = malloc(sizeof(int) * (size_t)(g->nc + 1));
+            ok = pos_ != 0;
+            if (ok) {
+                memcpy(pos_, cnt, sizeof(int) * (size_t)(g->nc + 1));
+                for (int i = 0; i < g->nr; i++) {
+                    int fr = g->r[i].from;
+                    if (fr >= 0)
+                        idx[pos_[fr & 0x3fffffff]++] = i;
+                }
+                free(pos_);
+                int nw = 0;
+                for (int c = 0; c < g->nc; c++)
+                    if (g->c[c].root) {
+                        g->c[c].live = 1;
+                        work[nw++] = c;
+                    }
+                gname *e = gfind(g, entry, -1);
+                if (e && !g->c[e->chunk].live) {
+                    g->c[e->chunk].live = 1;
+                    work[nw++] = e->chunk;
+                }
+                if (!e)
+                    ok = 0; /* vas_build says what is missing */
+                while (ok && nw) {
+                    int c = work[--nw];
+                    int fl = g->c[c].file;
+                    for (int j = cnt[c]; j < cnt[c + 1]; j++) {
+                        gref *x = &g->r[idx[j]];
+                        int t1 = -1, t2 = -1;
+                        if (x->from & 0x40000000)
+                            t1 = (int)(intptr_t)x->name - 1;
+                        else {
+                            gname *a1 = gfind(g, x->name, fl), *a2 = gfind(g, x->name, -1);
+                            if (a1)
+                                t1 = a1->chunk;
+                            if (a2)
+                                t2 = a2->chunk;
+                        }
+                        if (t1 >= 0 && !g->c[t1].live) {
+                            g->c[t1].live = 1;
+                            work[nw++] = t1;
+                        }
+                        if (t2 >= 0 && !g->c[t2].live) {
+                            g->c[t2].live = 1;
+                            work[nw++] = t2;
+                        }
+                    }
+                }
+            }
+        }
+        free(work);
+        free(cnt);
+        free(idx);
+        if (ok) {
+            for (int c = 0; c < g->nc; c++)
+                dropped += !g->c[c].live;
+            r->gc_kept = g->nc - dropped;
+            r->gc_dropped = dropped;
+            for (int f = 0; f < nf; f++) {
+                memset(st, 0, sizeof *st);
+                st->file = f;
+                gwalk(g, st, out[f], 1, &own[f], &nown[f], &cown[f]);
+            }
+        }
+    }
+    /* free the tables */
+    if (g) {
+        for (int i = 0; i < g->nr; i++)
+            if (!(g->r[i].from >= 0 && (g->r[i].from & 0x40000000)))
+                free(g->r[i].name);
+        free(g->r);
+        free(g->c);
+        for (int h = 0; h < HSZ; h++)
+            for (gname *x = g->h[h], *nx; x; x = nx) {
+                nx = x->next;
+                free(x->name);
+                free(x);
+            }
+    }
+    for (int f = 0; own && f < nf; f++)
+        free(own[f]);
+    free(own);
+    free(nown);
+    free(cown);
+    free(first);
+    free(st);
+    free(g);
+    if (!ok || !dropped) {
+        for (int f = 0; out && f < nf; f++)
+            free(out[f]);
+        free(out);
+        return 0;
+    }
+    return out;
+}
+
 /* ---------- ELF ---------- */
 static void w16(u8 *p, u64 v) {
     p[0] = (u8)v;
@@ -1656,15 +2396,167 @@ static void w64(u8 *p, u64 v) {
         p[i] = (u8)(v >> (8 * i));
 }
 
+static int build(const vas_file *files, int nf, const vas_opts *op, vas_result *r, char ***gt,
+                 vas_file **gf, as_t **ap);
+/* everything of a build back, except what the result keeps (the program, the listing) */
+static void as_free(as_t *a, vas_result *r) {
+    for (int h = 0; h < HSZ; h++)
+        for (sym *s = a->h[h], *n; s; s = n) {
+            n = s->next;
+            free(s->name);
+            free(s);
+        }
+    for (int i = 0; i < NSEC; i++)
+        free(a->s[i].p);
+    if (!r->list || (u8 *)r->list != a->list.p)
+        free(a->list.p);
+    free(a->rel);
+    free(a);
+}
+static int cmpu32(const void *x, const void *y) {
+    uint32_t a = *(const uint32_t *)x, b = *(const uint32_t *)y;
+    return a < b ? -1 : a > b;
+}
+/* The UEFI program: DOS header, PE header, the sections .text (code), .data (data, read-only data
+ * and .bss in memory) and .reloc (where the firmware adds the difference when it loads the
+ * program somewhere else than at its image base). */
+static int pe_image(as_t *a, const vas_opts *op, vas_result *r, u64 entry) {
+    const u64 FA = 512; /* file alignment */
+    u64 ib = op->base, tlen = a->s[S_TEXT].n, dlen = a->s[S_DATA].n;
+    u64 trva = a->base[S_TEXT] - ib, drva = a->base[S_DATA] - ib;
+    u64 dvsz = (a->base[S_BSS] - a->base[S_DATA]) + r->bss_size;
+    if (!dvsz)
+        dvsz = 1;
+    u64 rrva = (drva + dvsz + 4095) & ~4095ull;
+    /* the relocations: blocks of one 4 KB page each, entries "type 10 (64 bit) | offset" */
+    qsort(a->rel, (size_t)a->nrel, sizeof *a->rel, cmpu32);
+    buf rb = {0};
+    for (int i = 0; i < a->nrel;) {
+        uint32_t page = a->rel[i] & ~4095u;
+        int j = i;
+        while (j < a->nrel && (a->rel[j] & ~4095u) == page)
+            j++;
+        int ne = j - i, pad = ne & 1;
+        u8 h[8];
+        w32(h, page);
+        w32(h + 4, (u64)(8 + 2 * (ne + pad)));
+        bput(&rb, h, 8);
+        for (int k = i; k < j; k++) {
+            u8 en[2];
+            w16(en, 0xA000u | (a->rel[k] & 4095u));
+            bput(&rb, en, 2);
+        }
+        if (pad)
+            bput(&rb, "\0\0", 2);
+        i = j;
+    }
+    u64 rlen = rb.n;
+    u64 hsz = FA; /* all headers fit in 512 bytes */
+    u64 toff = hsz, tfsz = (tlen + FA - 1) / FA * FA;
+    u64 doff = toff + tfsz, dfsz = (dlen + FA - 1) / FA * FA;
+    u64 roff = doff + dfsz, rfsz = (rlen + FA - 1) / FA * FA;
+    u64 total = roff + rfsz, imgsz = (rrva + (rlen ? rlen : 1) + 4095) & ~4095ull;
+    u8 *f = calloc(1, (size_t)total);
+    if (!f) {
+        strcpy(r->err, "out of memory");
+        return -1;
+    }
+    f[0] = 'M', f[1] = 'Z';
+    w32(f + 0x3C, 0x40);
+    u8 *p = f + 0x40;
+    memcpy(p, "PE\0\0", 4);
+    w16(p + 4, 0x8664);        /* x86-64 */
+    w16(p + 6, 3);             /* sections */
+    w16(p + 20, 240);          /* size of the optional header */
+    w16(p + 22, 0x0022);       /* executable, addresses above 2 GB are fine */
+    u8 *o = p + 24;
+    w16(o, 0x20B);             /* PE32+ */
+    w32(o + 4, tfsz);          /* size of code */
+    w32(o + 8, dfsz + rfsz);   /* initialized data */
+    w32(o + 16, entry - ib);   /* entry point */
+    w32(o + 20, trva);         /* base of code */
+    w64(o + 24, ib);
+    w32(o + 32, 4096);         /* section alignment */
+    w32(o + 36, FA);
+    w16(o + 48, 1);            /* subsystem version */
+    w32(o + 56, imgsz);
+    w32(o + 60, hsz);
+    w16(o + 68, 10);           /* subsystem: EFI application */
+    w64(o + 72, 0x100000);     /* stack reserve, commit, heap reserve, commit */
+    w64(o + 80, 0x1000);
+    w64(o + 88, 0x100000);
+    w64(o + 96, 0x1000);
+    w32(o + 108, 16);          /* data directories */
+    w32(o + 112 + 5 * 8, rrva); /* 5: base relocations */
+    w32(o + 112 + 5 * 8 + 4, rlen);
+    u8 *s = o + 240;
+    static const char *nm[3] = {".text", ".data", ".reloc"};
+    u64 va[3] = {trva, drva, rrva}, vs[3] = {tlen ? tlen : 1, dvsz, rlen ? rlen : 1};
+    u64 fo[3] = {toff, doff, roff}, fs[3] = {tfsz, dfsz, rfsz};
+    static const uint32_t ch[3] = {0x60000020u, 0xC0000040u, 0x42000040u};
+    for (int i = 0; i < 3; i++, s += 40) {
+        memcpy(s, nm[i], strlen(nm[i]));
+        w32(s + 8, vs[i]);
+        w32(s + 12, va[i]);
+        w32(s + 16, fs[i]);
+        w32(s + 20, fs[i] ? fo[i] : 0);
+        w32(s + 36, ch[i]);
+    }
+    if (tlen)
+        memcpy(f + toff, a->s[S_TEXT].p, tlen);
+    if (dlen)
+        memcpy(f + doff, a->s[S_DATA].p, dlen);
+    if (rlen)
+        memcpy(f + roff, rb.p, rlen);
+    free(rb.p);
+    r->elf = f;
+    r->elf_len = (size_t)total;
+    return 0;
+}
 int vas_build(const vas_file *files, int nf, const vas_opts *op, vas_result *r) {
+    char **gt = 0;
+    vas_file *gf = 0;
+    as_t *a = 0;
+    int e = build(files, nf, op, r, &gt, &gf, &a);
+    if (a)
+        as_free(a, r);
+    free(gf);
+    if (gt) {
+        for (int i = 0; i < nf; i++)
+            free(gt[i]);
+        free(gt);
+    }
+    return e;
+}
+static int build(const vas_file *files, int nf, const vas_opts *op, vas_result *r, char ***gt,
+                 vas_file **gf, as_t **ap) {
     memset(r, 0, sizeof *r);
     as_t *a = calloc(1, sizeof *a);
+    *ap = a;
     if (!a) {
         strcpy(r->err, "out of memory");
         return -1;
     }
     a->err = r->err;
     a->listing = op->listing;
+    a->kernel = op->kernel;
+    a->pe = op->pe && !op->kernel;
+    a->opts = op;
+    char **gtext = 0;
+    vas_file *gfiles = 0;
+    if (op->gc && !op->listing && nf > 0) {
+        gtext = gc_files(files, nf, op->entry ? op->entry : "_start", r);
+        *gt = gtext;
+        gfiles = gtext ? malloc(sizeof *gfiles * (size_t)nf) : 0;
+        if (gfiles) {
+            for (int i = 0; i < nf; i++) {
+                gfiles[i].name = files[i].name;
+                gfiles[i].text = gtext[i];
+            }
+            files = gfiles;
+            *gf = gfiles;
+        }
+    }
     for (int i = 0; i < nf; i++)
         scan_globl(a, &files[i], i);
     for (a->pass = 1; a->pass <= 2 && !a->err[0]; a->pass++) {
@@ -1688,8 +2580,19 @@ int vas_build(const vas_file *files, int nf, const vas_opts *op, vas_result *r) 
                     }
             r->bss_size = a->bss;
             u64 t = a->s[S_TEXT].n, d = a->s[S_DATA].n;
-            a->base[S_TEXT] = op->base;
-            a->base[S_DATA] = (op->base + t + 4095) & ~4095ull;
+            if (a->kernel) {
+                /* as kernel/link.ld: .vxboot, .text, .rodata, .data with .bss, each from a page */
+                a->base[S_VXB] = op->base;
+                a->base[S_TEXT] = (op->base + a->s[S_VXB].n + 4095) & ~4095ull;
+                a->base[S_RODATA] = (a->base[S_TEXT] + t + 4095) & ~4095ull;
+                a->base[S_DATA] = (a->base[S_RODATA] + a->s[S_RODATA].n + 4095) & ~4095ull;
+            } else if (a->pe) { /* after the headers in their own page */
+                a->base[S_TEXT] = op->base + 4096;
+                a->base[S_DATA] = (a->base[S_TEXT] + t + 4095) & ~4095ull;
+            } else {
+                a->base[S_TEXT] = op->base;
+                a->base[S_DATA] = (op->base + t + 4095) & ~4095ull;
+            }
             a->base[S_BSS] = (a->base[S_DATA] + d + 4095) & ~4095ull; /* up to .align 4096 */
             /* the global copy of a symbol is the one the files mean: link the file's .globl names */
         }
@@ -1715,6 +2618,54 @@ int vas_build(const vas_file *files, int nf, const vas_opts *op, vas_result *r) 
         return -1;
     }
     u64 entry = eval(a, &en);
+    if (a->pe) {
+        return pe_image(a, op, r, entry);
+    }
+    if (a->kernel) {
+        /* the file: header, 4 program headers, each segment from a page of the file */
+        static const int sec[4] = {S_VXB, S_TEXT, S_RODATA, S_DATA};
+        static const int flg[4] = {6, 5, 4, 6};
+        u64 off[4], len[4], o_ = 4096;
+        for (int i = 0; i < 4; i++) {
+            off[i] = o_;
+            len[i] = a->s[sec[i]].n;
+            o_ = (o_ + len[i] + 4095) & ~4095ull;
+        }
+        size_t total = (size_t)(off[3] + len[3]);
+        u8 *f = calloc(1, total);
+        if (!f) {
+            strcpy(r->err, "out of memory");
+            return -1;
+        }
+        memcpy(f, "\x7f" "ELF\x02\x01\x01", 7);
+        w16(f + 16, 2);
+        w16(f + 18, 62);
+        w32(f + 20, 1);
+        w64(f + 24, entry);
+        w64(f + 32, 64);
+        w16(f + 52, 64);
+        w16(f + 54, 56);
+        w16(f + 56, 4);
+        for (int i = 0; i < 4; i++) {
+            u8 *ph = f + 64 + 56 * i;
+            u64 msz = len[i];
+            if (sec[i] == S_DATA)
+                msz = (a->base[S_BSS] - a->base[S_DATA]) + r->bss_size;
+            w32(ph, 1);
+            w32(ph + 4, (u64)flg[i]);
+            w64(ph + 8, off[i]);
+            w64(ph + 16, a->base[sec[i]]);
+            w64(ph + 24, a->base[sec[i]]);
+            w64(ph + 32, len[i]);
+            w64(ph + 40, msz ? msz : 1);
+            w64(ph + 48, 4096);
+            if (len[i])
+                memcpy(f + off[i], a->s[sec[i]].p, len[i]);
+        }
+        r->elf = f;
+        r->elf_len = total;
+        return 0;
+    }
     /* the file: header, 2 program headers, text at 0x1000, data at its page offset */
     u64 toff = 4096, tlen = a->s[S_TEXT].n;
     u64 doff = (toff + tlen + 4095) & ~4095ull, dlen = a->s[S_DATA].n;

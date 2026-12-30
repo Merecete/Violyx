@@ -14,7 +14,7 @@ INC     = -Ikernel/lwip_port -Ikernel/libc -I$(LW)/include -I$(MB)/include -Iker
 # the parts of Mbed TLS the kernel needs to check the signature of an update (kernel/sig.c)
 KMB     = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
 KMBOBJ  = $(patsubst %,build/mb/%.o,$(KMB))
-OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootold.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o $(LWOBJ) $(KMBOBJ)
+OBJ     = build/entry.o build/intro.o build/main.o build/kbd.o build/lib.o build/str.o build/disk.o build/ui.o build/apps.o build/pci.o build/ahci.o build/nvme.o build/xhci.o build/acpi.o build/net.o build/sound.o build/install.o build/viofs.o build/vfsname.o build/fat.o build/exfat.o build/format.o build/drives.o build/iso9660.o build/cdda.o build/cdrom.o build/clock.o build/saver.o build/prog.o build/rge.o build/wall.o build/efi.o build/bootold.o build/bootcat.o build/shot.o build/rec.o build/usb2.o build/update.o build/parts.o build/resize.o build/sig.o build/examples.o build/apps_bin.o $(LWOBJ) $(KMBOBJ)
 all: build/violyx.img build/violyx.iso build/violyx.vdi
 build/font.h: tools/mkfont.py $(FONT)
 	@mkdir -p build
@@ -27,9 +27,6 @@ build/apps.o: build/appicons.h
 build/ca_der.h: tools/mkca.py $(CACERTS)
 	@mkdir -p build
 	python3 tools/mkca.py $@ $(CACERTS)
-build/cp437.h: tools/mkcp437.py
-	@mkdir -p build
-	python3 tools/mkcp437.py $@
 APPSRC=$(wildcard sdk/examples/*.c sdk/examples/*.h sdk/examples/basic/* sdk/helpers/*.c sdk/helpers/*.h sdk/*.h sdk/icons/*.png) sdk/violyx.c sdk/violyx.h sdk/link.ld sdk/mkvpk.py sdk/Makefile
 # the help of Violyx BASIC (built into it) and the examples for /home/Examples (built into the kernel)
 sdk/examples/basic_help.h kernel/examples.h &: $(wildcard sdk/examples/basic/* sdk/examples/home/*) sdk/icons/snake.png sdk/icons/hello.png tools/mkbasex.py
@@ -72,7 +69,7 @@ build/u/web/%.o: system/web/%.c system/web/web.h system/web/html.h $(UHDR)
 	@mkdir -p build/u/web
 	$(CC) $(U3) $(UMB) -c $< -o $@
 build/u/web/tls.o: build/ca_der.h
-build/u/web/html.o: build/cp437.h
+build/u/web/html.o: kernel/cp437.h
 build/umb/libmbed.a: $(UMBOBJ)
 	rm -f $@
 	ar rcs $@ $^
@@ -127,30 +124,42 @@ build/sys/mines.elf: build/u/games_mines.o $(URT)
 # compiler together with the headers.
 CCDIR   = system/cc
 CCHOST  = build/host/cc1
-CCLIB   = string stdlib stdio ctype math misc vx
+CCLIB   = string stdlib stdio ctype math misc builtins vx
 CCFE    = lex pp parse gen fe
-CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
-CCOBJ   = $(patsubst %,build/cc/f_%.o,$(CCFE)) build/cc/driver.o build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/vbe.o
-CCHDR   = $(wildcard $(CCDIR)/include/*.h) $(wildcard $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h
+CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -Isystem/cc/include-free -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
+# build.c: Violyx from its source code (cc FOLDER), with Mbed TLS for the signature (Boot-Cat's parts)
+CCMB    = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
+CCOBJ   = $(patsubst %,build/cc/f_%.o,$(CCFE)) build/cc/driver.o build/cc/build.o $(patsubst %,build/cc/mb_%.o,$(CCMB)) build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/vbe.o
+CCHDR   = $(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h $(CCDIR)/include-free/*.h) sdk/violyx.h sdk/chip.h
 $(CCHOST): $(patsubst %,$(CCDIR)/front/%.c,$(CCFE) host) $(CCDIR)/front/fe.h $(CCDIR)/vbe.c
 	@mkdir -p build/host
 	gcc -O2 -std=gnu11 -w -o $@ $(patsubst %,$(CCDIR)/front/%.c,$(CCFE) host) $(CCDIR)/vbe.c
+# the builder of Violyx on this computer, for tests: build/host/vxbuild -o /tmp/out .
+build/host/vxbuild: $(patsubst %,$(CCDIR)/front/%.c,$(CCFE)) $(CCDIR)/front/fe.h $(CCDIR)/vbe.c $(CCDIR)/vas.c $(CCDIR)/vas.h $(CCDIR)/build.c $(CCDIR)/build_host.c $(CCDIR)/icon.c
+	@mkdir -p build/host
+	gcc -O2 -std=gnu11 -w -Iboot -I$(MB)/include -DMBEDTLS_CONFIG_FILE='"bc_mbed_config.h"' -I$(CCDIR) -o $@ $(patsubst %,$(CCDIR)/front/%.c,$(CCFE)) $(CCDIR)/vbe.c $(CCDIR)/vas.c $(CCDIR)/build.c $(CCDIR)/build_host.c $(CCDIR)/icon.c $(patsubst %,$(MB)/library/%.c,$(CCMB))
 # the C library for programs, one assembly file per source (static names stay apart)
 CCLS    = $(patsubst %,build/cc/lib/%.s,$(CCLIB) violyx)
 build/cc/lib/violyx.s: sdk/violyx.c sdk/violyx.h $(CCHOST) $(CCHDR)
 	@mkdir -p build/cc/lib
-	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -Isdk -I$(CCDIR)/lib -S -o $@ $<
+	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -I$(CCDIR)/include-free -Isdk -I$(CCDIR)/lib -S -o $@ $<
 build/cc/lib/%.s: $(CCDIR)/lib/%.c $(CCDIR)/lib/sys.h $(CCHOST) $(CCHDR)
 	@mkdir -p build/cc/lib
-	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -Isdk -I$(CCDIR)/lib -S -o $@ $<
+	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -I$(CCDIR)/include-free -Isdk -I$(CCDIR)/lib -S -o $@ $<
 build/cc/ccdata.h: $(CCLS) $(CCDIR)/lib/crt_violyx.s $(CCDIR)/lib/fpu.s $(CCHDR) tools/mkccdata.py
-	python3 tools/mkccdata.py $@ $(foreach h,$(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h) sdk/violyx.h sdk/chip.h,/cc/include/$(notdir $(h))=$(h)) /cc/lib/crt.s=$(CCDIR)/lib/crt_violyx.s /cc/lib/fpu.s=$(CCDIR)/lib/fpu.s $(foreach f,$(CCLS),/cc/lib/$(notdir $(f))=$(f))
+	python3 tools/mkccdata.py $@ $(foreach h,$(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h $(CCDIR)/include-free/*.h) sdk/violyx.h sdk/chip.h,/cc/include/$(notdir $(h))=$(h)) /cc/lib/crt.s=$(CCDIR)/lib/crt_violyx.s /cc/lib/fpu.s=$(CCDIR)/lib/fpu.s $(foreach f,$(CCLS),/cc/lib/$(notdir $(f))=$(f))
 build/cc/f_%.o: $(CCDIR)/front/%.c $(CCDIR)/front/fe.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
 build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/front/fe.h $(CCDIR)/vas.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
+build/cc/build.o: $(CCDIR)/build.c $(CCDIR)/front/fe.h $(CCDIR)/vas.h kernel/cp437.h boot/bc_mbed_config.h
+	@mkdir -p build/cc
+	$(CC) $(CCU) -Iboot -I$(MB)/include -DMBEDTLS_CONFIG_FILE='"bc_mbed_config.h"' -c $< -o $@
+build/cc/mb_%.o: $(MB)/library/%.c boot/bc_mbed_config.h
+	@mkdir -p build/cc
+	$(CC) $(CCU) -Iboot -I$(MB)/include -DMBEDTLS_CONFIG_FILE='"bc_mbed_config.h"' -c $< -o $@
 build/cc/icon.o: $(CCDIR)/icon.c sdk/helpers/vximage.h sdk/helpers/vxinflate.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
@@ -181,15 +190,19 @@ build/sys/%.elf: sdk/link.ld
 	$(ULD) -o $@ $(filter %.o,$^) $(filter %.a,$^)
 build/sys/%.vpk: build/sys/%.elf sdk/mkvpk.py kernel/version.h
 	python3 sdk/mkvpk.py $< $@ $(VPK_$*) --author Merecete --version $(shell sed -n 's/.*"\(.*\)".*/\1/p' kernel/version.h)
-build/apps.h: build/apps/sdk.stamp $(patsubst %,build/sys/%.vpk,$(SYSPROG)) tools/mkapps.py
-	python3 tools/mkapps.py $@ basic=build/apps/basic.vpk snake=build/apps/snake.vpk bricks=build/apps/bricks.vpk novastrike=build/apps/novastrike.vpk xzn=build/apps/xzn.vpk $(foreach p,$(SYSPROG),$(p)=build/sys/$(p).vpk)
+build/apps.h build/apps.s &: build/apps/sdk.stamp $(patsubst %,build/sys/%.vpk,$(SYSPROG)) tools/mkapps.py
+	python3 tools/mkapps.py build/apps.h build/apps.s basic=build/apps/basic.vpk snake=build/apps/snake.vpk bricks=build/apps/bricks.vpk novastrike=build/apps/novastrike.vpk xzn=build/apps/xzn.vpk $(foreach p,$(SYSPROG),$(p)=build/sys/$(p).vpk)
 build/prog.o: build/apps.h
-build/upcase.h: tools/mkupcase.py
-	@mkdir -p build
-	python3 tools/mkupcase.py $@
-build/fat.o: build/cp437.h kernel/fat.h kernel/viofs.h
-build/iso9660.o: build/cp437.h kernel/iso9660.h kernel/viofs.h
-build/cdda.o: build/cp437.h kernel/cdda.h kernel/viofs.h
+build/apps_bin.o: build/apps.s
+	$(CC) -c $< -o $@
+# two fixed tables from the Unicode data of Python, kept in the source: make tables renews them
+tables:
+	python3 tools/mkcp437.py kernel/cp437.h
+	python3 tools/mkupcase.py kernel/upcase.h
+.PHONY: tables
+build/fat.o: kernel/cp437.h kernel/fat.h kernel/viofs.h
+build/iso9660.o: kernel/cp437.h kernel/iso9660.h kernel/viofs.h
+build/cdda.o: kernel/cp437.h kernel/cdda.h kernel/viofs.h
 # the licence texts, shown under System > About Violyx > L
 LICFILES = LICENSE THIRD-PARTY-NOTICES.txt third_party/lwip/COPYING third_party/mbedtls/LICENSE third_party/cacert/LICENSE-certifi.txt third_party/rge/LICENSE third_party/vorbis/COPYING third_party/libwebp/COPYING third_party/libwebp/PATENTS
 build/licdata.h: $(LICFILES) tools/mkccdata.py
@@ -197,8 +210,8 @@ build/licdata.h: $(LICFILES) tools/mkccdata.py
 	python3 tools/mkccdata.py $@ --name=lic 'Violyx: BSD-3-Clause=LICENSE' 'Third-party components=THIRD-PARTY-NOTICES.txt' 'lwIP=third_party/lwip/COPYING' 'Mbed TLS=third_party/mbedtls/LICENSE' 'Root certificates (certifi)=third_party/cacert/LICENSE-certifi.txt' 'Realtek driver (OpenBSD rge)=third_party/rge/LICENSE' 'libvorbis=third_party/vorbis/COPYING' 'libwebp=third_party/libwebp/COPYING' 'libwebp: patent grant=third_party/libwebp/PATENTS'
 build/ui.o: build/licdata.h
 build/drives.o: kernel/iso9660.h
-build/exfat.o: build/cp437.h kernel/exfat.h kernel/viofs.h
-build/format.o: build/cp437.h build/upcase.h kernel/format.h kernel/viofs.h
+build/exfat.o: kernel/cp437.h kernel/exfat.h kernel/viofs.h
+build/format.o: kernel/cp437.h kernel/upcase.h kernel/format.h kernel/viofs.h
 build/drives.o: kernel/fat.h kernel/exfat.h kernel/format.h kernel/viofs.h
 build/clock.o: kernel/clockface.h kernel/sintab.h
 build/%.o: kernel/%.c $(wildcard kernel/*.h)
@@ -210,15 +223,16 @@ build/mb/%.o: $(MB)/library/%.c kernel/mbed_port/violyx_tls_config.h
 build/lw/%.o: $(LW)/%.c kernel/lwip_port/lwipopts.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -w $(INC) -c $< -o $@
-build/entry.o: kernel/entry.asm
+# the parts in assembly (AT&T syntax, which vas in Violyx reads as well)
+build/entry.o: kernel/entry.s
 	@mkdir -p build
-	nasm -f elf64 $< -o $@
-build/bootcat.o: kernel/bootcat.asm build/boot/BOOTX64.EFI
+	$(CC) -c $< -o $@
+build/bootcat.o: kernel/bootcat.s build/boot/BOOTX64.EFI
 	@mkdir -p build
-	nasm -f elf64 $< -o $@
-build/intro.o: kernel/intro.asm system/sounds/intro.raw
+	$(CC) -c $< -o $@
+build/intro.o: kernel/intro.s system/sounds/intro.raw
 	@mkdir -p build
-	nasm -f elf64 $< -o $@
+	$(CC) -c $< -o $@
 build/kernel.elf: $(OBJ) kernel/link.ld
 	ld -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T kernel/link.ld -o $@ $(OBJ)
 # KEY=/safe/place/violyx-update.key signs the kernel (72 bytes at its end) and builds Boot-Cat so

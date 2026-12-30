@@ -11,6 +11,7 @@
  *   emit      the frame and the assembly text
  *
  * BSD-3-Clause, (c) 2026 Merecete */
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,11 +120,11 @@ enum {
     O_NOP, O_COPY, O_ADD, O_SUB, O_NEG, O_DIV, O_REM, O_UDIV, O_UREM, O_MUL, O_AND, O_OR, O_XOR,
     O_SAR, O_SHR, O_SHL, O_CMP, O_STORE, O_LOAD, O_EXT, O_EXTS, O_TRUNCD, O_STOSI, O_STOUI,
     O_DTOSI, O_DTOUI, O_SWTOF, O_UWTOF, O_SLTOF, O_ULTOF, O_CAST, O_ALLOC, O_VASTART, O_BLIT,
-    O_SQRT, O_CALL, O_ADDR, O_SPADJ,
+    O_SQRT, O_CALL, O_ADDR, O_SPADJ, O_ASM,
     /* x86 */
     X_MOV, X_LOAD, X_STORE, X_LEA, X_ALU, X_IMUL3, X_SHIFT, X_NEG, X_NOT, X_CQO, X_DIV, X_CMP,
     X_TEST, X_SETCC, X_CMOV, X_FALU, X_FCMP, X_CVT, X_CAST, X_SQRT, X_CALL, X_REPMOVS, X_SPADJ,
-    X_FZERO, X_EXT, X_SALLOC,
+    X_FZERO, X_EXT, X_SALLOC, X_ASM,
 };
 /* X_ALU */
 enum { A_ADD, A_SUB, A_AND, A_OR, A_XOR, A_IMUL };
@@ -212,7 +213,26 @@ typedef struct {
     Arg *args;
     int nargs;
     int vararg;     /* the index of the first variadic argument, or -1 */
+    int msabi;      /* the Microsoft x64 convention (UEFI) */
 } Call;
+
+/* inline assembly: each operand in a register chosen when the line is read, a memory operand
+ * (its address in a register) or a number; the instruction uses and defines those registers */
+#define ASMOPS 30
+typedef struct {
+    char kind;      /* o output, b output also read, i input, m memory, n number, t as output d */
+    char size;      /* bytes, for the name of the register */
+    int reg;        /* the register (o b i m) */
+    i64 imm;        /* n: the number; t: the output */
+} AsmOpnd;
+typedef struct {
+    char *tmpl;
+    int nop;
+    AsmOpnd op[ASMOPS];
+    u64 clob;       /* registers it changes besides its outputs */
+} AsmIns;
+static AsmIns *asms;
+static int nasms, casms;
 
 /* the function being compiled */
 static Blk *blk;
@@ -240,6 +260,13 @@ static int fvararg;
 
 static FILE *outf;
 static int dynstack; /* the function moves the stack pointer itself (alloca) */
+
+/* switches of the compiler (cc -mgeneral-regs-only, -fstack-protector-strong) */
+int vbe_noxmm;     /* no xmm registers: kernel code, which must not touch the registers of programs */
+int vbe_stackprot; /* a guard value below the frame of functions with slots on the stack */
+static int nallocslots; /* the slots of variables (alloc), before the spill slots */
+static int fnosp;       /* this function without the guard (no_stack_protector) */
+static int fmsabi;      /* called in the Microsoft convention (ms_abi): a piece in front */
 
 /* ---------- making things ---------- */
 static int newtmp(int k) {
@@ -696,6 +723,195 @@ static int lget(char *n) {
 
 static void compile_fn(void);
 
+/* a register by its name, any size (for clobbers); -1 unknown */
+static int regbyname(char *n) {
+    static char *names[4][16] = {
+        {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"},
+        {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"},
+        {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"},
+        {"al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"}};
+    if (*n == '%')
+        n++;
+    for (int s = 0; s < 4; s++)
+        for (int r = 0; r < 16; r++)
+            if (!strcmp(n, names[s][r]))
+                return r;
+    if (!strncmp(n, "xmm", 3) && n[3] >= '0' && n[3] <= '9') {
+        int x = atoi(n + 3);
+        if (x < 16)
+            return XMM0 + x;
+    }
+    return -1;
+}
+static int fixedreg(int c) {
+    switch (c) {
+    case 'a': return RAX;
+    case 'b': return RBX;
+    case 'c': return RCX;
+    case 'd': return RDX;
+    case 'S': return RSI;
+    case 'D': return RDI;
+    }
+    return -1;
+}
+/* asm "template" operands ; clobbers  (the form is described in gen.c of the front end) */
+static void asmline(Blk *b) {
+    blank();
+    if (*p != '"')
+        die("asm template expected");
+    p++;
+    char *t = amem(strlen(p) + 1), *d = t;
+    while (*p && *p != '"' && *p != '\n') {
+        if (*p == '\\') {
+            p++;
+            if (*p == 'n')
+                *d++ = '\n', p++;
+            else if (*p == 't')
+                *d++ = '\t', p++;
+            else if (*p == 'x') {
+                int v = 0;
+                p++;
+                for (int k = 0; k < 2 && isxdigit((unsigned char)*p); k++, p++)
+                    v = v * 16 + (*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+                *d++ = (char)v;
+            } else
+                *d++ = *p++;
+        } else
+            *d++ = *p++;
+    }
+    if (*p != '"')
+        die("end of asm template expected");
+    p++;
+    *d = 0;
+    GROW(asms, nasms, casms);
+    AsmIns *a = &asms[nasms];
+    memset(a, 0, sizeof *a);
+    a->tmpl = t;
+    char letter[ASMOPS];
+    int k[ASMOPS];
+    Ref in[ASMOPS], out[ASMOPS];
+    blank();
+    while (*p && *p != ';' && *p != '\n') {
+        if (a->nop >= ASMOPS)
+            die("too many asm operands");
+        AsmOpnd *o = &a->op[a->nop];
+        int i = a->nop++;
+        letter[i] = 0;
+        in[i] = out[i] = 0;
+        k[i] = KL;
+        o->kind = *p++;
+        o->reg = -1;
+        o->size = 8;
+        switch (o->kind) {
+        case 'o': case 'b': case 'i':
+            blank();
+            letter[i] = *p++;
+            blank();
+            k[i] = kclass(*p++);
+            o->size = (char)number();
+            if (o->kind != 'i') {
+                blank();
+                if (*p != '%')
+                    die("asm output expected");
+                out[i] = TMP(tmpref());
+                tmp[RV(out[i])].k = KFLT(k[i]) ? 1 : 0;
+                if (k[i] > tmp[RV(out[i])].kd)
+                    tmp[RV(out[i])].kd = k[i];
+            }
+            if (o->kind != 'o')
+                in[i] = operand();
+            break;
+        case 'm':
+            letter[i] = 'r';
+            in[i] = operand();
+            break;
+        case 'n':
+        case 't':
+            o->imm = number();
+            break;
+        default:
+            die("asm operand expected");
+        }
+        blank();
+        if (!accept(','))
+            break;
+        blank();
+    }
+    /* the clobbers */
+    if (accept(';')) {
+        for (;;) {
+            blank();
+            char *s0 = p;
+            while (*p && *p != ',' && *p != '\n' && *p != ' ')
+                p++;
+            if (p > s0) {
+                char nm[16];
+                int n = p - s0 < 15 ? (int)(p - s0) : 15;
+                memcpy(nm, s0, n);
+                nm[n] = 0;
+                int r = regbyname(nm);
+                if (r >= 0)
+                    a->clob |= (u64)1 << r;
+            }
+            if (!accept(','))
+                break;
+        }
+    }
+    /* the registers: the fixed ones first, then free ones for r q x and the addresses of m. An
+     * output only (o) may share its register with an input: it is written after the inputs are
+     * read ("=a"(x) : "a"(y), as gcc allows) */
+    u64 used = a->clob | (u64)1 << RSP | (u64)1 << RBP, uin = 0, uout = 0;
+    for (int i = 0; i < a->nop; i++) {
+        int r = fixedreg(letter[i]);
+        if (r < 0)
+            continue;
+        int rd = a->op[i].kind != 'o', wr = a->op[i].kind == 'o' || a->op[i].kind == 'b';
+        if ((a->clob >> r & 1) || (rd && (uin >> r & 1)) || (wr && (uout >> r & 1)))
+            die("asm: a register asked for twice");
+        a->op[i].reg = r;
+        if (rd)
+            uin |= (u64)1 << r;
+        if (wr)
+            uout |= (u64)1 << r;
+        used |= (u64)1 << r;
+    }
+    static const int rpool[] = {R10, R11, R8, R9, RSI, RDI, RCX, RDX, RAX, RBX, R12, R13, R14, R15};
+    static const int qpool[] = {RAX, RCX, RDX, RBX};
+    for (int i = 0; i < a->nop; i++) {
+        AsmOpnd *o = &a->op[i];
+        if (o->reg >= 0 || !letter[i])
+            continue;
+        const int *pool = rpool;
+        int np = 14;
+        if (letter[i] == 'q')
+            pool = qpool, np = 4;
+        int r = -1;
+        if (letter[i] == 'x' && vbe_noxmm)
+            die("asm: x operand in code without xmm registers");
+        if (letter[i] == 'x') {
+            for (int x = XMM0; x < XMM0 + 16 && r < 0; x++)
+                if (!(used >> x & 1))
+                    r = x;
+        } else
+            for (int j = 0; j < np && r < 0; j++)
+                if (!(used >> pool[j] & 1))
+                    r = pool[j];
+        if (r < 0)
+            die("asm: no register left");
+        o->reg = r;
+        used |= (u64)1 << r;
+    }
+    /* the inputs into their registers, the instruction, the outputs out of them */
+    for (int i = 0; i < a->nop; i++)
+        if (in[i])
+            emit(b, O_COPY, a->op[i].kind == 'm' ? KL : k[i], TMP(a->op[i].reg), in[i], 0);
+    emit(b, O_ASM, KL, 0, 0, 0)->aux = nasms;
+    for (int i = 0; i < a->nop; i++)
+        if (out[i])
+            emit(b, O_COPY, k[i], out[i], TMP(a->op[i].reg), 0);
+    nasms++;
+}
+
 static void function(int export) {
     /* function [ret] $name(params) { */
     fexport = export;
@@ -821,6 +1037,11 @@ static void function(int export) {
             endline();
             continue;
         }
+        if (word("asm")) {
+            asmline(b);
+            endline();
+            continue;
+        }
         /* an instruction */
         Ref to = 0;
         int k = KW;
@@ -834,6 +1055,8 @@ static void function(int export) {
             blank();
             rty = abity();
             k = rty.k == KAGG ? KL : rty.k;
+            if (vbe_noxmm && KFLT(k))
+                die("floating point in code without xmm registers (-mgeneral-regs-only)");
             tmp[RV(to)].k = KFLT(k) ? 1 : 0;
             if (k > tmp[RV(to)].kd)
                 tmp[RV(to)].kd = k;
@@ -851,6 +1074,7 @@ static void function(int export) {
             memset(c, 0, sizeof(Call));
             c->ret = rty;
             c->vararg = -1;
+            c->msabi = word("msabi");
             i->a = operand();
             expect('(');
             int ca = 0;
@@ -1029,8 +1253,44 @@ static Ref slotfor(Agg *a) {
     return newalloc((a->size + 15) & ~15, a->align > 8 ? 16 : 8);
 }
 
+/* A call of the Microsoft x64 convention, as UEFI uses it: the first four arguments in rcx, rdx,
+ * r8, r9 (or xmm0-3, by their place), 32 bytes kept free on the stack for the callee, the rest
+ * above them. rsi, rdi and xmm6-15 it keeps, but they count as changed here, as by any call. */
+static void lowercall_ms(Ins *ci) {
+    static const int msregs[4] = {RCX, RDX, R8, R9};
+    Call *c = &calls[ci->aux];
+    if (c->vararg >= 0 || c->ret.k == KAGG)
+        die("ms_abi: variadic calls and structs returned are not supported");
+    int n = c->nargs;
+    int st = (32 + (n > 4 ? 8 * (n - 4) : 0) + 15) & ~15;
+    put(O_SPADJ, KL, 0, 0, 0)->aux = st;
+    for (int j = 4; j < n; j++) {
+        Aty t = c->args[j].ty;
+        if (t.k == KAGG)
+            die("ms_abi: structs as arguments are not supported");
+        put(O_STORE, t.k, 0, c->args[j].r, memat(TMP(RSP), 32 + 8 * (j - 4)))->aux =
+            t.k == KS ? SS : t.k == KD ? SD : t.k == KL ? SL : SW;
+    }
+    int fmask = 0;
+    for (int j = 0; j < n && j < 4; j++) {
+        Aty t = c->args[j].ty;
+        if (t.k == KAGG)
+            die("ms_abi: structs as arguments are not supported");
+        if (KFLT(t.k))
+            fmask |= 1 << j;
+        put(O_COPY, t.k, TMP(KFLT(t.k) ? XMM0 + j : msregs[j]), c->args[j].r, 0);
+    }
+    put(O_CALL, KL, 0, ci->a, 0)->aux = (n < 4 ? n : 4) | 1 << 9 | fmask << 12;
+    put(O_SPADJ, KL, 0, 0, 0)->aux = -st;
+    if (ci->to)
+        put(O_COPY, ci->k, ci->to, TMP(KFLT(ci->k) ? XMM0 : RAX), 0);
+}
 static void lowercall(Ins *ci) {
     Call *c = &calls[ci->aux];
+    if (c->msabi) {
+        lowercall_ms(ci);
+        return;
+    }
     int ni = 0, nf = 0, st = 0;
     Ref hidden = 0;
     int bigret = c->ret.k == KAGG && agg[c->ret.agg].mem;
@@ -1185,8 +1445,11 @@ static void abi(void) {
         vgp = ni, vfp = nf, vst = st;
         for (int k = ni; k < 6; k++)
             put(O_STORE, KL, 0, TMP(iregs[k]), memat(savearea, 8 * k))->aux = SL;
-        for (int k = nf; k < 8; k++)
-            put(O_STORE, KD, 0, TMP(XMM0 + k), memat(savearea, 48 + 16 * k))->aux = SD;
+        if (vbe_noxmm)
+            vfp = 8; /* no float arguments: va_arg of a double would take it from the stack */
+        else
+            for (int k = nf; k < 8; k++)
+                put(O_STORE, KD, 0, TMP(XMM0 + k), memat(savearea, 48 + 16 * k))->aux = SD;
     }
     ni = ni0, nf = 0, st = 0;
     for (int j = 0; j < nfpar; j++) {
@@ -2094,6 +2357,9 @@ static void sel(Ins *i) {
     case O_SPADJ:
         put(X_SPADJ, KL, 0, 0, 0)->aux = i->aux;
         return;
+    case O_ASM:
+        put(X_ASM, KL, 0, 0, 0)->aux = i->aux;
+        return;
     }
     die("cannot select instruction");
 }
@@ -2111,6 +2377,7 @@ static void isel(void) {
                 tmp[t].slot = newslot(sz ? sz : 1, i->aux & 0xff);
             }
         }
+    nallocslots = nslot;
     usedef();
     nsdef = ntmp;
     sdef = xcalloc(sizeof(int) * (nsdef + 1));
@@ -2354,6 +2621,16 @@ static void insregs(Ins *i) {
         break;
     case X_CALL: {
         addu(i->a);
+        if (i->aux >> 9 & 1) { /* ms_abi: the argument registers by their place */
+            static const int msregs[4] = {RCX, RDX, R8, R9};
+            for (int j = 0; j < (i->aux & 15); j++)
+                uses[nu++] = i->aux >> (12 + j) & 1 ? XMM0 + j : msregs[j];
+            for (int j = 0; j < 9; j++)
+                defs[nd++] = callersaved[j];
+            for (int j = 0; j < 16; j++)
+                defs[nd++] = XMM0 + j;
+            break;
+        }
         int ni = i->aux & 15, nf = i->aux >> 4 & 15;
         for (int j = 0; j < ni; j++)
             uses[nu++] = iregs[j];
@@ -2375,6 +2652,20 @@ static void insregs(Ins *i) {
         defs[nd++] = RDI;
         defs[nd++] = RCX;
         break;
+    case X_ASM: {
+        AsmIns *a = &asms[i->aux];
+        for (int j = 0; j < a->nop; j++) {
+            AsmOpnd *o = &a->op[j];
+            if (o->kind == 'i' || o->kind == 'b' || o->kind == 'm')
+                uses[nu++] = o->reg;
+            if (o->kind == 'o' || o->kind == 'b')
+                defs[nd++] = o->reg;
+        }
+        for (int r = 0; r < NPHYS; r++)
+            if (a->clob >> r & 1)
+                defs[nd++] = r;
+        break;
+    }
     }
 }
 static int pure(Ins *i) {
@@ -2389,7 +2680,7 @@ static int pure(Ins *i) {
 static int setsflags(Ins *i) {
     switch (i->op) {
     case X_CMP: case X_TEST: case X_FCMP: case X_ALU: case X_SHIFT: case X_NEG: case X_IMUL3:
-    case X_DIV: case X_CALL: case X_SPADJ: case X_SALLOC:
+    case X_DIV: case X_CALL: case X_SPADJ: case X_SALLOC: case X_ASM:
         return 1;
     }
     return 0;
@@ -3551,6 +3842,7 @@ static void gvnblock(int bi) {
         case O_BLIT:
         case O_CALL:
         case O_VASTART:
+        case O_ASM:
             memk = j;
             break;
         }
@@ -3953,6 +4245,54 @@ static char *mn(char *base, int k) {
     return mbuf;
 }
 
+/* inline assembly: the template with its operands. %N, %kN %bN %wN %qN (the register in 32, 8, 16
+ * or 64 bits), %= (a number of its own for each use), %% */
+static void emitasm(AsmIns *a) {
+    static int uniq;
+    uniq++;
+    fputc('\t', outf);
+    for (char *t = a->tmpl; *t; t++) {
+        if (*t == '\n') {
+            fputs("\n\t", outf);
+            continue;
+        }
+        if (*t != '%') {
+            fputc(*t, outf);
+            continue;
+        }
+        t++;
+        if (*t == '%') {
+            fputc('%', outf);
+            continue;
+        }
+        if (*t == '=') {
+            fprintf(outf, "%d", uniq);
+            continue;
+        }
+        int sz = 0;
+        if (*t == 'k' || *t == 'b' || *t == 'w' || *t == 'q') {
+            sz = *t == 'k' ? 4 : *t == 'b' ? 1 : *t == 'w' ? 2 : 8;
+            t++;
+        }
+        if (*t < '0' || *t > '9')
+            die("asm: % without an operand number");
+        int n = *t - '0';
+        while (t[1] >= '0' && t[1] <= '9' && n < 100)
+            n = n * 10 + (*++t - '0');
+        if (n >= a->nop)
+            die("asm: operand number too high");
+        AsmOpnd *o = &a->op[n];
+        if (o->kind == 't')
+            o = &a->op[o->imm];
+        if (o->kind == 'n')
+            fprintf(outf, "$%lld", (long long)o->imm);
+        else if (o->kind == 'm')
+            fprintf(outf, "(%%%s)", rn64[o->reg]);
+        else
+            preg(o->reg, sz ? sz : o->size);
+    }
+    fputc('\n', outf);
+}
 static void emitins(Ins *i) {
     int k = i->k, sz = ksz(k);
     switch (i->op) {
@@ -4097,6 +4437,9 @@ static void emitins(Ins *i) {
     case X_REPMOVS:
         fputs("\trep movsb\n", outf);
         return;
+    case X_ASM:
+        emitasm(&asms[i->aux]);
+        return;
     case X_SPADJ:
         if (i->aux > 0)
             fprintf(outf, "\tsubq $%d, %%rsp\n", i->aux);
@@ -4135,8 +4478,10 @@ static void jmpto(char *j, int b) {
 }
 
 static void emitfn(void) {
+    /* the guard value: right below %rbp, above everything an overflow could run over */
+    int guard = vbe_stackprot && !fnosp && (nallocslots > 0 || dynstack);
     /* the slots below %rbp */
-    int off = 0;
+    int off = guard ? 8 : 0;
     for (int s = 0; s < nslot; s++) {
         int al = slot[s].align < 4 ? 4 : slot[s].align;
         off += slot[s].size;
@@ -4167,7 +4512,7 @@ static void emitfn(void) {
     ncs = 0;
     for (int c = 0; c < 5; c++)
         ncs += csused[c];
-    hasframe = calls || userbp || dynstack;
+    hasframe = calls || userbp || dynstack || guard;
     fsize = (off + 7) & ~7;
     if (hasframe)
         while ((fsize + 8 * ncs) % 16)
@@ -4176,12 +4521,30 @@ static void emitfn(void) {
     fputs(".text\n.balign 16\n", outf);
     if (fexport)
         fprintf(outf, ".globl %s\n", fname);
-    fprintf(outf, "%s:\n", fname);
+    if (fmsabi) {
+        /* called by the Microsoft convention (the UEFI firmware calls efi_main so): arguments in
+         * rcx, rdx, r8, r9 to the registers of the System V convention, and rsi, rdi and
+         * xmm6-15 are kept for the caller. The stack stays aligned to 16 for the call. */
+        fprintf(outf, "%s:\n\tpushq %%rdi\n\tpushq %%rsi\n\tsubq $168, %%rsp\n", fname);
+        if (!vbe_noxmm)
+            for (int x = 6; x < 16; x++)
+                fprintf(outf, "\tmovups %%xmm%d, %d(%%rsp)\n", x, (x - 6) * 16);
+        fprintf(outf, "\tmovq %%rcx, %%rdi\n\tmovq %%rdx, %%rsi\n\tmovq %%r8, %%rdx\n"
+                      "\tmovq %%r9, %%rcx\n\tcall %s.sysv\n", fname);
+        if (!vbe_noxmm)
+            for (int x = 6; x < 16; x++)
+                fprintf(outf, "\tmovups %d(%%rsp), %%xmm%d\n", (x - 6) * 16, x);
+        fputs("\taddq $168, %rsp\n\tpopq %rsi\n\tpopq %rdi\n\tret\n.balign 16\n", outf);
+        fprintf(outf, "%s.sysv:\n", fname);
+    } else
+        fprintf(outf, "%s:\n", fname);
     if (hasframe) {
         fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", outf);
         if (fsize)
             fprintf(outf, "\tsubq $%d, %%rsp\n", fsize);
     }
+    if (guard)
+        fputs("\tmovq __stack_chk_guard(%rip), %r11\n\tmovq %r11, -8(%rbp)\n", outf);
     for (int c = 0; c < 5; c++)
         if (csused[c])
             fprintf(outf, "\tpushq %%%s\n", rn64[csregs[c]]);
@@ -4237,6 +4600,9 @@ static void emitfn(void) {
             }
             break;
         case J_RET:
+            if (guard)
+                fprintf(outf, "\tmovq -8(%%rbp), %%r11\n\txorq __stack_chk_guard(%%rip), %%r11\n"
+                              "\tjnz .Lsg%d\n", lbase);
             if (dynstack && ncs)
                 fprintf(outf, "\tleaq -%d(%%rbp), %%rsp\n", fsize + 8 * ncs);
             for (int c = 4; c >= 0; c--)
@@ -4250,8 +4616,10 @@ static void emitfn(void) {
             fputs("\tud2\n", outf);
         }
     }
+    if (guard)
+        fprintf(outf, ".Lsg%d:\n\tcallq __stack_chk_fail\n\tud2\n", lbase);
     fprintf(outf, ".type %s, @function\n.size %s, .-%s\n", fname, fname, fname);
-    lbase += nblk;
+    lbase += nblk + guard;
     free(back);
 }
 
@@ -4259,10 +4627,10 @@ static void emitfn(void) {
 static char *opn[] = {"nop", "copy", "add", "sub", "neg", "div", "rem", "udiv", "urem", "mul", "and", "or", "xor",
     "sar", "shr", "shl", "cmp", "store", "load", "ext", "exts", "truncd", "stosi", "stoui",
     "dtosi", "dtoui", "swtof", "uwtof", "sltof", "ultof", "cast", "alloc", "vastart", "blit",
-    "sqrt", "call", "addr", "spadj",
+    "sqrt", "call", "addr", "spadj", "asm",
     "X_mov", "X_load", "X_store", "X_lea", "X_alu", "X_imul3", "X_shift", "X_neg", "X_not", "X_cqo", "X_div", "X_cmp",
     "X_test", "X_setcc", "X_cmov", "X_falu", "X_fcmp", "X_cvt", "X_cast", "X_sqrt", "X_call", "X_repmovs", "X_spadj",
-    "X_fzero", "X_ext", "X_salloc"};
+    "X_fzero", "X_ext", "X_salloc", "X_asm"};
 static void dref(Ref r) {
     switch (RK(r)) {
     case RNONE: fprintf(stderr, "_"); break;
@@ -4381,7 +4749,7 @@ static void compile_fn(void) {
 
 static void beginfn(void) {
     afree();
-    ntmp = ncon = nmem = nslot = ncall = nblk = 0;
+    ntmp = ncon = nmem = nslot = ncall = nblk = nasms = 0;
     for (int r = 0; r < NPHYS; r++)
         newtmp(r >= XMM0 ? KD : KL);
     for (int j = 0; j < cshash; j++)
@@ -4424,6 +4792,7 @@ static void compile_all(FILE *out) {
     outf = out;
     nagg = 0;
     lineno = 1;
+    lbase = 0; /* each file counts its labels from 0: the same output in one process or many */
     for (;;) {
         blank();
         if (!*p)
@@ -4442,6 +4811,8 @@ static void compile_all(FILE *out) {
             endline();
             continue;
         }
+        fmsabi = word("msabi");
+        fnosp = word("nosp");
         int ex = word("export");
         if (word("function")) {
             beginfn();

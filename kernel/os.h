@@ -334,6 +334,8 @@ int prog_active(void);
 void snd_select(void);
 int snd_has_hdmi(void);
 void snd_report(void (*)(const char *, void *), void *);
+void snd_summary(char *, int);
+void app_counts(int *builtin, int *installed);
 extern int cfg_out;
 int snd_ok(void);
 /* rec.c: recording, from USB audio (xhci.c) or HD Audio (sound.c) */

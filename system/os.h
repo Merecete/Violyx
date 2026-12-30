@@ -211,7 +211,8 @@ enum {
     REP_DEVICES,
     REP_DEVICES_ALL,
     REP_MEM,
-    REP_DF
+    REP_DF,
+    REP_INFO
 };
 int prog_open(const char *name, const char *arg);
 static inline void app_write(const char *f) {

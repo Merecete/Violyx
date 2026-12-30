@@ -363,6 +363,14 @@ static int split(const char *p, int *i, const char **rel) {
     }
     return 2;
 }
+/* The disk a path lies on, when it is on a drive under /drives (0 otherwise: VioFS) */
+blkdev *fsx_blk(const char *p) {
+    int i = -1;
+    const char *rel;
+    if (split(p, &i, &rel) == 2 && i >= 0 && i < MAXD)
+        return dr[i].d;
+    return 0;
+}
 static int open_(int i) {
     if (i < 0 || i >= MAXD || !dr[i].d || dr[i].d->gone)
         return VE_NOENT;

@@ -4,7 +4,9 @@
 /* Partitions: the disks with their partitions and file systems. Partitions can be deleted, made,
  * formatted (VioFS, FAT32, exFAT), reduced and expanded. Every change that can lose data needs the
  * word for it typed in: LÖSCHEN, FORMATIEREN, VERKLEINERN, VERGRÖSSERN (DELETE, FORMAT, REDUCE,
- * EXPAND). The partitions Violyx is running from are protected. The file systems themselves are
+ * EXPAND). The partitions Violyx is running from are protected. A disk image (violyx.img) can be
+ * written onto a whole disk, a USB stick or an SD card (SCHREIBEN / WRITE), and is read back to
+ * check it. The file systems themselves are
  * changed by resize.c and format.c; here the partition tables (GPT and MBR) and the dialogs. */
 static u32 crc32(const u8 *p, size_t n) {
     u32 c = ~0u;
@@ -527,11 +529,11 @@ static void pt_draw(int *ox, int *oy) {
          TR("\x18\x19 wählen   \x1B\x1A Platte   Enter Aktionen   Esc schließen",
             "\x18\x19 select   \x1B\x1A disk   Enter actions   Esc close"));
     text(x + 3, y + rows + 10, AT(C_RAISE, C_MID),
-         TR("Löschen, Formatieren, Verkleinern und Vergrößern fragen nach",
-            "Deleting, formatting, reducing and expanding ask for the word"));
+         TR("Löschen, Formatieren, Größe ändern und Image schreiben fragen",
+            "Deleting, formatting, resizing and writing an image ask for"));
     text(x + 3, y + rows + 11, AT(C_RAISE, C_MID),
-         TR("dem Wort dafür, erst dann wird geschrieben.",
-            "for it, nothing is written before."));
+         TR("nach dem Wort dafür, erst dann wird geschrieben.",
+            "the word for it, nothing is written before."));
 }
 
 /* ---------- Dialogs ---------- */
@@ -1141,6 +1143,148 @@ static void act_table(void) {
     result(t, r, TR("Die Platte hat jetzt eine leere GPT-Partitionstabelle.",
                     "The disk now has an empty GPT partition table."));
 }
+/* An image onto the whole disk: read into memory first (it may lie on a drive that is closed
+ * for writing), written, read back and compared. A GPT in it gets its copy at the end of the disk,
+ * so that the rest of a bigger stick can be used for partitions. */
+blkdev *fsx_blk(const char *p);
+static void act_image(void) {
+    const char *t = TR("Image schreiben", "Write image");
+    blkdev *d = K.d;
+    char path[VFS_PATH], m[200], a[16], b[16];
+    if (!dlg_pick(TR("Image wählen (z. B. violyx.img)", "Choose the image (e.g. violyx.img)"), path,
+                  VFS_PATH))
+        return;
+    vfs_ent e;
+    if (fsx_stat(path, &e) || e.dir || !e.size) {
+        dlg_msg(t, TR("Die Datei kann nicht gelesen werden.", "The file cannot be read."));
+        return;
+    }
+    if (fsx_blk(path) == d) {
+        dlg_msg(t, TR("Das Image liegt auf genau dieser Platte. Bitte erst woanders hin kopieren.",
+                      "The image lies on this very disk. Please copy it somewhere else first."));
+        return;
+    }
+    u64 secs = (e.size + 511) / 512;
+    szs(secs < 2048 ? 2048 : secs, a, 16);
+    szs(d->sectors, b, 16);
+    if (secs > d->sectors) {
+        ksnprintf(m, 200, TR("Das Image (%s) ist größer als die Platte (%s).",
+                             "The image (%s) is bigger than the disk (%s)."),
+                  a, b);
+        dlg_msg(t, m);
+        return;
+    }
+    u8 *img = kmalloc(secs * 512);
+    if (!img) {
+        dlg_msg(t, TR("Zu wenig Arbeitsspeicher für dieses Image.", "Not enough memory for this image."));
+        return;
+    }
+    busy(TR("Image lesen", "Reading the image"));
+    memset(img + e.size, 0, secs * 512 - e.size);
+    int r = 0;
+    for (u64 o = 0; o < e.size && !r; o += 1u << 20) {
+        u64 k = e.size - o < (1u << 20) ? e.size - o : 1u << 20;
+        if (fsx_read_at(path, img + o, o, k) != (int64_t)k)
+            r = VE_IO;
+        prog(o + k, e.size);
+    }
+    if (r) {
+        kfree(img);
+        dlg_msg(t, TR("Die Datei kann nicht gelesen werden.", "The file cannot be read."));
+        return;
+    }
+    char d1[100], d2[100];
+    ksnprintf(d1, 100, TR("Platte %s, %s, %s", "Disk %s, %s, %s"), d->name, b,
+              d->model[0] ? d->model : TR("unbekanntes Modell", "unknown model"));
+    const char *fn = strrchr(path, '/');
+    char nm[52];
+    strlcpy_(nm, fn ? fn + 1 : path, sizeof nm); /* shortened for the line */
+    ksnprintf(d2, 100, "Image %s, %s", nm, a);
+    if (!confirm_word(t,
+                      TR("ALLES AUF DIESER PLATTE WIRD ÜBERSCHRIEBEN.",
+                         "EVERYTHING ON THIS DISK WILL BE OVERWRITTEN."),
+                      TR("Danach enthält sie nur das Image.", "Then it holds only the image."), d1, d2,
+                      TR("Danach wird alles zurückgelesen und geprüft.",
+                         "Afterwards everything is read back and checked."),
+                      TR("SCHREIBEN", "WRITE"))) {
+        kfree(img);
+        cancelled();
+        return;
+    }
+    before_write();
+    const u32 CH = 2048; /* 1 MB at a time */
+    busy(t);
+    for (u64 s = 0; s < secs && !r; s += CH) {
+        u32 n = secs - s < CH ? (u32)(secs - s) : CH;
+        if (d->wrn)
+            r = d->wrn(d, s, n, img + s * 512) ? VE_IO : 0;
+        else
+            for (u32 i = 0; i < n && !r; i++)
+                r = d->wr(d, s + i, img + (s + i) * 512) ? VE_IO : 0;
+        prog(s + n, secs);
+    }
+    if (!r && d->fl(d))
+        r = VE_IO;
+    /* read back: every sector as it should be */
+    u8 *chk = r ? 0 : kmalloc((u64)CH * 512);
+    if (!r && !chk)
+        r = VE_NOSPC;
+    busy(TR("Image prüfen", "Checking the image"));
+    int bad = 0;
+    for (u64 s = 0; s < secs && !r && !bad; s += CH) {
+        u32 n = secs - s < CH ? (u32)(secs - s) : CH;
+        if (d->rdn)
+            r = d->rdn(d, s, n, chk) ? VE_IO : 0;
+        else
+            for (u32 i = 0; i < n && !r; i++)
+                r = d->rd(d, s + i, chk + i * 512) ? VE_IO : 0;
+        if (!r && memcmp(chk, img + s * 512, (u64)n * 512))
+            bad = 1;
+        prog(s + n, secs);
+    }
+    kfree(chk);
+    /* the copy of the GPT at the end of the disk */
+    int gpt = !r && !bad && secs > 34 && !memcmp(img + 512, "EFI PART", 8) && d->sectors > secs;
+    if (gpt) {
+        u8 h[512];
+        memcpy(h, img + 512, 512);
+        u32 hs = *(u32 *)(h + 12), es = *(u32 *)(h + 84), ne = *(u32 *)(h + 80);
+        u64 el = *(u64 *)(h + 72), tsec = ((u64)ne * es + 511) / 512, tot = d->sectors;
+        if (hs >= 92 && hs <= 512 && el == 2 && es >= 128 && tsec && tsec <= 128 && 2 + tsec <= secs) {
+            *(u64 *)(h + 32) = tot - 1;         /* where the copy is */
+            *(u64 *)(h + 48) = tot - 2 - tsec;  /* the last usable sector */
+            *(u32 *)(h + 16) = 0;
+            *(u32 *)(h + 16) = crc32(h, hs);
+            u8 c[512];
+            memcpy(c, h, 512);
+            *(u64 *)(c + 24) = tot - 1;
+            *(u64 *)(c + 32) = 1;
+            *(u64 *)(c + 72) = tot - 1 - tsec;
+            *(u32 *)(c + 16) = 0;
+            *(u32 *)(c + 16) = crc32(c, hs);
+            for (u64 i = 0; i < tsec && !r; i++)
+                r = d->wr(d, tot - 1 - tsec + i, img + (2 + i) * 512) ? VE_IO : 0;
+            /* the protective MBR over the whole disk */
+            u8 *pm = img;
+            if (pm[510] == 0x55 && pm[511] == 0xAA && pm[446 + 4] == 0xEE)
+                *(u32 *)(pm + 446 + 12) = tot - 1 > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)(tot - 1);
+            if (!r && (d->wr(d, tot - 1, c) || d->wr(d, 1, h) || d->wr(d, 0, pm) || d->fl(d)))
+                r = VE_IO;
+        }
+    }
+    kfree(img);
+    if (bad)
+        dlg_msg(t, TR("Beim Prüfen stimmen Daten nicht überein: der Stick oder die Karte ist "
+                      "vermutlich defekt.",
+                      "The check found different data: the stick or card is probably faulty."));
+    else {
+        ksnprintf(m, 200, TR("Das Image (%s) ist geschrieben und geprüft. Die Platte kann jetzt "
+                             "abgezogen werden.",
+                             "The image (%s) is written and checked. The disk can be removed now."),
+                  a);
+        result(t, r, m);
+    }
+}
 static int has_running(void) {
     for (int i = 0; i < K.np; i++)
         if (K.p[i].prot == 1)
@@ -1151,23 +1295,32 @@ static void actions(void) {
     part_t *p = K.np ? &K.p[sel] : 0;
     const char *T = TR("Aktionen", "Actions");
     if (p && p->idx == -1) {
-        const char *it[2] = {TR("Neue Partition anlegen ...", "Make a new partition ..."),
+        const char *it[3] = {TR("Neue Partition anlegen ...", "Make a new partition ..."),
                              TR("Neue Partitionstabelle für die ganze Platte ...",
-                                "New partition table for the whole disk ...")};
-        int ok[2] = {K.kind == K_GPT || K.kind == K_MBR, !has_running()};
-        int s = menu(T, it, ok, 2, 0);
+                                "New partition table for the whole disk ..."),
+                             TR("Image auf die ganze Platte schreiben ...",
+                                "Write an image onto the whole disk ...")};
+        int ok[3] = {K.kind == K_GPT || K.kind == K_MBR, !has_running(), !has_running() && !K.d->cd};
+        int s = menu(T, it, ok, 3, 0);
         if (s == 0)
             act_new(p);
         else if (s == 1)
             act_table();
+        else if (s == 2)
+            act_image();
         return;
     }
     if (!p || p->idx == -2 || K.kind == K_BADGPT || K.kind == K_NONE) {
-        const char *it[1] = {TR("Neue Partitionstabelle für die ganze Platte ...",
-                                "New partition table for the whole disk ...")};
-        int ok[1] = {!has_running()};
-        if (menu(T, it, ok, 1, 0) == 0)
+        const char *it[2] = {TR("Neue Partitionstabelle für die ganze Platte ...",
+                                "New partition table for the whole disk ..."),
+                             TR("Image auf die ganze Platte schreiben ...",
+                                "Write an image onto the whole disk ...")};
+        int ok[2] = {!has_running(), !has_running() && !K.d->cd};
+        int s = menu(T, it, ok, 2, 0);
+        if (s == 0)
             act_table();
+        else if (s == 1)
+            act_image();
         return;
     }
     measure(p);
@@ -1216,12 +1369,14 @@ static void actions(void) {
         int l = strlen(nt);
         ksnprintf(nt + l, 100 - l, "%s%s %s", l ? "  " : "", TR("kleinstmöglich:", "smallest:"), a);
     }
-    const char *it[5] = {TR("Formatieren ...", "Format ..."), TR("Verkleinern ...", "Reduce ..."),
+    const char *it[6] = {TR("Formatieren ...", "Format ..."), TR("Verkleinern ...", "Reduce ..."),
                          TR("Vergrößern ...", "Expand ..."), TR("Löschen ...", "Delete ..."),
                          TR("Neue Partitionstabelle für die ganze Platte ...",
-                            "New partition table for the whole disk ...")};
-    int ok[5] = {canfmt, canred, canexp, candel, !has_running()};
-    int s = menu(T, it, ok, 5, nt[0] ? nt : 0);
+                            "New partition table for the whole disk ..."),
+                         TR("Image auf die ganze Platte schreiben ...",
+                            "Write an image onto the whole disk ...")};
+    int ok[6] = {canfmt, canred, canexp, candel, !has_running(), !has_running() && !K.d->cd};
+    int s = menu(T, it, ok, 6, nt[0] ? nt : 0);
     if (s == 0)
         act_format(p);
     else if (s == 1)
@@ -1232,6 +1387,8 @@ static void actions(void) {
         act_delete(p);
     else if (s == 4)
         act_table();
+    else if (s == 5)
+        act_image();
 }
 static void pt_under(void) {
     int x, y;

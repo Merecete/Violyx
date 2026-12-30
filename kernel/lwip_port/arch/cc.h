@@ -23,3 +23,5 @@ void panic(const char *);
 #define LWIP_PLATFORM_ASSERT(x) panic(x)
 unsigned int net_rand(void);
 #define LWIP_RAND() ((u32_t)net_rand())
+/* packed structs for gcc and for Violyx's own compiler alike (lwIP packs only for __GNUC__) */
+#define PACK_STRUCT_STRUCT __attribute__((packed))

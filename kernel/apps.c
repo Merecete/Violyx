@@ -650,6 +650,19 @@ static const u8 *ov_get(const char *key) {
             return ov[i].px;
     return 0;
 }
+/* for "info" in the Console: programs of Violyx and installed ones */
+void app_counts(int *builtin, int *installed) {
+    static prog_info pi[MAXIP];
+    int c = 0;
+    for (int i = 0; i < NP; i++) {
+        int dup = 0;
+        for (int j = 0; j < i; j++)
+            dup |= progs[j].fn == progs[i].fn;
+        c += !dup;
+    }
+    *builtin = c;
+    *installed = prog_scan(pi, MAXIP, 0);
+}
 int icons_list(icon_ent *o, int max) {
     static prog_info pi[MAXIP];
     int c = 0, ni = prog_scan(pi, MAXIP, 0);
@@ -948,6 +961,7 @@ static const char *help_de[] = {"#Willkommen bei Violyx!",
                                 "Partitionen liegen im Ordner /drives,",
                                 "in Dateien (F3).",
                                 "Platten einteilen: System > Partitionen",
+                                "Image auf Stick/SD-Karte: dort, Enter",
                                 "",
                                 "#Sprache",
                                 "System > Einstellungen > Sprache",
@@ -984,6 +998,7 @@ static const char *help_en[] = {"#Welcome to Violyx!",
                                 "partitions are in the folder /drives,",
                                 "in Files (F3).",
                                 "Dividing disks: System > Partitions",
+                                "Image onto a stick/SD card: there, Enter",
                                 "",
                                 "#Language",
                                 "System > Settings > Language",

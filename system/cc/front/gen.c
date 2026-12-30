@@ -725,10 +725,41 @@ typedef struct Inl {
 static Inl *inl;
 static int ninl, inl_budget;
 
+/* The size of a function for the inliner counts the functions that will be put inline into it
+ * as well: a small function that calls a big one used only there is not small. */
+static int calls_setjmp(Node *n);
+static int count_nodes(Node *n, int max);
+static int inl_limit(Var *f) {
+    if (f->isstatic && f->ncalls == 1)
+        return 1500;
+    return f->isinline ? 300 : 160;
+}
+static int inl_size(Var *f) {
+    if (f->nnodes == -1 || f->nnodes == 0) {
+        if (calls_setjmp(f->body)) {
+            f->nnodes = -2;
+            return -1;
+        }
+        f->nnodes = -3; /* being counted */
+        f->nnodes = count_nodes(f->body, 4000);
+        if (f->nnodes <= 0)
+            f->nnodes = 1;
+    }
+    return f->nnodes < 0 ? -1 : f->nnodes;
+}
 static int count_nodes(Node *n, int max) {
     int c = 0;
     for (; n && c <= max; n = n->next) {
         c++;
+        if (n->kind == N_CALL && n->l->kind == N_ADDR && n->l->l->kind == N_VAR) {
+            Var *g = n->l->l->var;
+            if (g->ty->kind == TY_FUNC && g->isdef && g->body && !g->rec && !g->ty->variadic &&
+                g->nnodes != -2 && g->nnodes != -3) {
+                int s = inl_size(g);
+                if (s > 0 && s <= inl_limit(g))
+                    c += s;
+            }
+        }
         if (n->kind == N_ALLOCA || n->kind == N_VASTART || n->kind == N_LABELADDR ||
             n->kind == N_GOTOEXPR)
             return 1 << 20;
@@ -757,12 +788,81 @@ static void count_calls(Node *n) {
                 count_calls(kids[i]);
     }
 }
+/* Functions that call themselves, directly or round a cycle (a parser descending recursively),
+ * are not put inline: each of them would carry copies of the others, and the code grows many
+ * times without getting faster. Tarjan's algorithm over the calls of this file. */
+static Var **sccstk;
+static int nscc, sccn, sccidx_;
+static void callees(Node *n, Var ***out, int *no, int *co) {
+    for (; n; n = n->next) {
+        if (n->kind == N_CALL && n->l->kind == N_ADDR && n->l->l->kind == N_VAR) {
+            Var *f = n->l->l->var;
+            if (f->ty->kind == TY_FUNC && f->body) {
+                if (*no == *co) {
+                    *co = *co ? *co * 2 : 16;
+                    *out = realloc(*out, sizeof(Var *) * *co);
+                }
+                (*out)[(*no)++] = f;
+            }
+        }
+        Node *kids[] = {n->l, n->r, n->cond, n->then, n->els, n->init, n->inc, n->body};
+        for (int i = 0; i < 8; i++)
+            if (kids[i])
+                callees(kids[i], out, no, co);
+    }
+}
+static void scc(Var *v) {
+    v->sccidx = v->scclow = ++sccidx_;
+    sccstk[sccn++] = v;
+    v->onstk = 1;
+    Var **cs = NULL;
+    int nc = 0, cc_ = 0;
+    callees(v->body, &cs, &nc, &cc_);
+    for (int i = 0; i < nc; i++) {
+        Var *w = cs[i];
+        if (w == v)
+            v->rec = 1;
+        if (!w->sccidx) {
+            scc(w);
+            if (w->scclow < v->scclow)
+                v->scclow = w->scclow;
+        } else if (w->onstk && w->sccidx < v->scclow)
+            v->scclow = w->sccidx;
+    }
+    free(cs);
+    if (v->scclow == v->sccidx) {
+        int k = sccn;
+        while (sccstk[--k] != v)
+            ;
+        int size = sccn - k;
+        for (int j = k; j < sccn; j++) {
+            sccstk[j]->onstk = 0;
+            if (size > 1)
+                sccstk[j]->rec = 1;
+        }
+        sccn = k;
+    }
+}
+static void find_recursion(Var *prog) {
+    int n = 0;
+    for (Var *v = prog; v; v = v->next)
+        if (v->ty->kind == TY_FUNC) {
+            v->rec = v->sccidx = v->scclow = v->onstk = 0;
+            n++;
+        }
+    sccstk = realloc(sccstk, sizeof(Var *) * (n + 1));
+    sccn = sccidx_ = 0;
+    (void)nscc;
+    for (Var *v = prog; v; v = v->next)
+        if (v->ty->kind == TY_FUNC && v->body && !v->sccidx)
+            scc(v);
+}
 static int calls_setjmp(Node *n);
 static int can_inline(Node *n) {
     if (!(n->l->kind == N_ADDR && n->l->l->kind == N_VAR))
         return 0;
     Var *f = n->l->l->var;
-    if (!f->isdef || !f->body || f == fn || ninl >= 6 || f->ty->variadic || f->nnodes == -2)
+    if (!f->isdef || !f->body || f == fn || ninl >= 6 || f->ty->variadic || f->nnodes == -2 || f->rec)
         return 0;
     for (Inl *x = inl; x; x = x->up)
         if (x->fn == f)
@@ -774,16 +874,9 @@ static int can_inline(Node *n) {
         na++;
     if (np != na)
         return 0;
-    int limit = f->isinline ? 300 : 160;
-    if (f->isstatic && f->ncalls == 1)
-        limit = 1500;
-    if (f->nnodes == -1 || f->nnodes == 0) {
-        if (calls_setjmp(f->body)) {
-            f->nnodes = -2;
-            return 0;
-        }
-        f->nnodes = count_nodes(f->body, 4000);
-    }
+    int limit = inl_limit(f);
+    if (inl_size(f) < 0)
+        return 0;
     if (f->nnodes > limit || inl_budget + f->nnodes > 12000)
         return 0;
     inl_budget += f->nnodes;
@@ -916,7 +1009,7 @@ static Val call(Node *n) {
         r = newtmp();
         buf_printf(&b, "%%t%d =%s ", r, abity(rt));
     }
-    buf_printf(&b, "call %s(", pv(callee));
+    buf_printf(&b, "call %s%s(", ft->msabi ? "msabi " : "", pv(callee));
     int fixed = 0;
     for (Param *p = ft->params; p; p = p->next)
         fixed++;
@@ -1154,8 +1247,156 @@ static void switch_tree(Val v, char k, int uns, Node **cs, int n, int dflt) {
     switch_tree(v, k, uns, cs + m, n - m, dflt);
 }
 
+/* ---------- inline assembly ----------
+ * The front end chooses for every operand what it is: a register of a kind (r, q, x), a fixed
+ * register (a b c d S D), memory (m: its address), a number (n) or the same place as an output
+ * (a digit). The line for vbe:
+ *   asm "template" o L k size %tN, b L k size %tN val, i L k size val, m addr, n num, t d ; clobbers
+ * o: an output in a register, b: an output that is read too (+), i: an input in a register,
+ * m: memory at addr, n: a number, t: the same place as output d. */
+static int asm_kind(AsmOp *o, int input, i64 *imm) {
+    const char *c = o->cons;
+    while (*c == '=' || *c == '+' || *c == '&' || *c == '%')
+        c++;
+    int fixed = 0, reg = 0, mem_ = 0, nimm = 0, anyimm = 0, tie = -1;
+    for (; *c; c++) {
+        if (strchr("abcdSD", *c) && !fixed)
+            fixed = *c;
+        else if (strchr("rqxR", *c) && !reg)
+            reg = *c == 'R' ? 'r' : *c;
+        else if (*c == 'm' || *c == 'o' || *c == 'V')
+            mem_ = 1;
+        else if (*c == 'N')
+            nimm = 1;
+        else if (strchr("inIJKMe", *c))
+            anyimm = 1;
+        else if (*c >= '0' && *c <= '9' && tie < 0)
+            tie = *c - '0';
+        else if (*c == 'g') {
+            reg = reg ? reg : 'r';
+            anyimm = 1;
+        }
+    }
+    if (input && (nimm || anyimm) && is_integer(o->e->ty) && is_const_expr(o->e)) {
+        i64 v = const_eval(o->e);
+        if (anyimm || v >= 0 && v <= 255) {
+            *imm = v;
+            return 'n';
+        }
+    }
+    if (input && tie >= 0)
+        return 't' + 256 * tie;
+    if (fixed)
+        return fixed;
+    if (reg)
+        return reg;
+    if (mem_)
+        return 'm';
+    fe_error(o->e->tok, TR("asm-Bedingung \"%s\" wird nicht unterstützt",
+                           "asm constraint \"%s\" is not supported"), o->cons);
+    return 0;
+}
+static void asm_esc(Buf *b, const char *s) {
+    buf_putc(b, '"');
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\')
+            buf_printf(b, "\\%c", c);
+        else if (c == '\n')
+            buf_puts(b, "\\n");
+        else if (c == '\t')
+            buf_puts(b, "\\t");
+        else if (c < 32 || c == 127)
+            buf_printf(b, "\\x%02x", c);
+        else
+            buf_putc(b, c);
+    }
+    buf_putc(b, '"');
+}
+static int asm_size(Type *t) {
+    if (t->kind == TY_ARRAY || t->kind == TY_FUNC || t->kind == TY_PTR)
+        return 8;
+    return t->size > 0 && t->size <= 8 ? t->size : 8;
+}
+static char asm_cls(Type *t) {
+    if (t->kind == TY_ARRAY || t->kind == TY_FUNC)
+        return 'l';
+    return cls(t);
+}
+static void gen_asm(Node *n) {
+    Asm *a = n->asmi;
+    int nop = a->nout + a->nin;
+    Val adr[ASM_MAXOP], inv[ASM_MAXOP];
+    int kind[ASM_MAXOP], res[ASM_MAXOP], tied[ASM_MAXOP];
+    i64 imm[ASM_MAXOP];
+    for (int i = 0; i < a->nout; i++) {
+        AsmOp *o = &a->op[i];
+        kind[i] = asm_kind(o, 0, &imm[i]);
+        adr[i] = addr(o->e);
+        tied[i] = 0;
+        res[i] = 0;
+        if (kind[i] != 'm') {
+            res[i] = newtmp();
+            if (o->cons[0] == '+') {
+                inv[i] = load(adr[i], o->e->ty);
+                tied[i] = 1;
+            }
+        }
+    }
+    for (int i = a->nout; i < nop; i++) {
+        AsmOp *o = &a->op[i];
+        kind[i] = asm_kind(o, 1, &imm[i]);
+        if (kind[i] == 'n')
+            continue;
+        if ((kind[i] & 255) == 't') {
+            int d = kind[i] >> 8;
+            if (d >= a->nout || kind[d] == 'm')
+                fe_error(o->e->tok, TR("asm: Operand %d gibt es nicht", "asm: there is no operand %d"), d);
+            inv[d] = gen(o->e);
+            tied[d] = 1;
+            continue;
+        }
+        if (kind[i] == 'm') {
+            adr[i] = addr(o->e);
+            continue;
+        }
+        inv[i] = gen(o->e);
+    }
+    Buf b = {0};
+    buf_puts(&b, "asm ");
+    asm_esc(&b, a->tmpl);
+    for (int i = 0; i < nop; i++) {
+        AsmOp *o = &a->op[i];
+        Type *t = o->e->ty;
+        buf_puts(&b, i ? ", " : " ");
+        int k = kind[i];
+        if (k == 'm')
+            buf_printf(&b, "m %s", pv(adr[i]));
+        else if (k == 'n')
+            buf_printf(&b, "n %lld", (long long)imm[i]);
+        else if ((k & 255) == 't')
+            buf_printf(&b, "t %d", k >> 8);
+        else if (i < a->nout && tied[i])
+            buf_printf(&b, "b %c %c %d %%t%d %s", k, asm_cls(t), asm_size(t), res[i], pv(inv[i]));
+        else if (i < a->nout)
+            buf_printf(&b, "o %c %c %d %%t%d", k, asm_cls(t), asm_size(t), res[i]);
+        else
+            buf_printf(&b, "i %c %c %d %s", k, asm_cls(t), asm_size(t), pv(inv[i]));
+    }
+    buf_printf(&b, " ; %s", a->clob);
+    buf_putc(&b, 0);
+    I("%s", b.s);
+    free(b.s);
+    for (int i = 0; i < a->nout; i++)
+        if (kind[i] != 'm')
+            store(vtmp(res[i]), adr[i], a->op[i].e->ty);
+}
+
 static void gen_stmt(Node *n) {
     switch (n->kind) {
+    case N_ASM:
+        gen_asm(n);
+        return;
     case N_NULL:
         return;
     case N_BLOCK:
@@ -1332,7 +1573,19 @@ static void gen_func(Var *f) {
     int export = !f->isstatic && !(f->isinline && !f->isextern);
     if (!strcmp(f->asmname, "main"))
         export = 1;
-    buf_printf(il, "%sfunction ", export ? "export " : "");
+    if (ft->msabi) {
+        /* a function the firmware calls (efi_main): vbe puts a small piece in front that takes
+         * the arguments of the Microsoft convention; up to 4 whole numbers or pointers */
+        int n = 0, ok = !ft->ret || ft->ret->kind == TY_VOID || is_integer(ft->ret) ||
+                        ft->ret->kind == TY_PTR;
+        for (Var *p = f->params; p; p = p->pnext, n++)
+            if (!(is_integer(p->ty) || p->ty->kind == TY_PTR))
+                ok = 0;
+        if (!ok || n > 4 || ft->variadic)
+            fe_error(f->tok, "ms_abi: only up to 4 whole numbers or pointers as parameters");
+    }
+    buf_printf(il, "%s%s%sfunction ", ft->msabi ? "msabi " : "", f->nosp ? "nosp " : "",
+               export ? "export " : "");
     if (ft->ret->kind != TY_VOID)
         buf_printf(il, "%s ", abity(ft->ret));
     buf_printf(il, "$%s(", f->asmname);
@@ -1406,6 +1659,13 @@ static void gen_data(Var *v) {
     if (v->ty->kind == TY_ARRAY && size >= 16 && al < 16)
         al = 16;
     char *name = v->asmname;
+    if (!v->data && v->section) {
+        buf_printf(dat, ".section %s,\"aw\"\n", v->section);
+        if (!v->isstatic)
+            buf_printf(dat, ".globl %s\n", name);
+        buf_printf(dat, ".balign %d\n%s:\n\t.zero %d\n", al, name, size ? size : 1);
+        return;
+    }
     if (!v->data) {
         if (!v->isstatic) {
             buf_printf(dat, ".comm %s, %d, %d\n", name, size ? size : 1, al);
@@ -1414,7 +1674,10 @@ static void gen_data(Var *v) {
         buf_printf(dat, ".bss\n.balign %d\n%s:\n\t.zero %d\n", al, name, size ? size : 1);
         return;
     }
-    buf_printf(dat, "%s\n", v->isstr ? ".section .rodata" : ".data");
+    if (v->section)
+        buf_printf(dat, ".section %s,\"aw\"\n", v->section);
+    else
+        buf_printf(dat, "%s\n", v->isstr ? ".section .rodata" : ".data");
     if (!v->isstatic)
         buf_printf(dat, ".globl %s\n", name);
     buf_printf(dat, ".balign %d\n%s:\n", al, name);
@@ -1470,6 +1733,7 @@ void fe_gen(Var *prog, Buf *ilout, Buf *data) {
     for (Var *v = prog; v; v = v->next)
         if (v->ty->kind == TY_FUNC && v->body)
             count_calls(v->body);
+    find_recursion(prog);
     for (Var *v = prog; v; v = v->next) {
         if (v->ty->kind == TY_FUNC) {
             if (!v->isdef || !v->body)
@@ -1485,6 +1749,11 @@ void fe_gen(Var *prog, Buf *ilout, Buf *data) {
         if (v->isstatic && !v->used && !v->isstr && 0)
             continue;
         gen_data(v);
+    }
+    if (fe_topasm.n) {
+        buf_put(dat, fe_topasm.s, fe_topasm.n);
+        buf_puts(dat, "\n.text\n");
+        fe_topasm.n = 0;
     }
     /* the types first */
     if (tys.n)

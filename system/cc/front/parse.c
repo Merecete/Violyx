@@ -14,6 +14,8 @@ Type *ty_void = &tv_void, *ty_bool = &tv_bool, *ty_char = &tv_char, *ty_schar = 
      *ty_uchar = &tv_uchar, *ty_short = &tv_short, *ty_ushort = &tv_ushort, *ty_int = &tv_int,
      *ty_uint = &tv_uint, *ty_long = &tv_long, *ty_ulong = &tv_ulong, *ty_float = &tv_float,
      *ty_double = &tv_double, *ty_ldouble = &tv_ldouble;
+/* __auto_type: the type of the initializer (a variable of gcc's kind, as C23 auto) */
+static Type tv_autotype = {TY_VOID, 1, 1};
 
 static Type *new_type(int kind, int size, int align) {
     Type *t = fe_alloc(sizeof(Type));
@@ -53,8 +55,28 @@ Type *qualified(Type *t, int cnst, int vol) {
     *q = *t;
     q->cnst = (char)(t->cnst | cnst);
     q->vol = (char)(t->vol | vol);
-    q->origin = t->origin ? t->origin : t;
+    Type *o = q->origin = t->origin ? t->origin : t;
+    q->quals = NULL;
+    if ((is_agg(o) || o->kind == TY_ENUM) && !o->complete) {
+        /* const struct S *p; before struct S { ... }: completed together with S */
+        q->quals = o->quals;
+        o->quals = q;
+    }
     return q;
+}
+/* A struct, union or enum is complete now: so are its qualified copies */
+static void complete_quals(Type *t) {
+    for (Type *q = t->quals, *nx; q; q = nx) {
+        nx = q->quals;
+        char c = q->cnst, v = q->vol;
+        Type *o = q->origin;
+        *q = *t;
+        q->cnst = c;
+        q->vol = v;
+        q->origin = o;
+        q->quals = NULL;
+    }
+    t->quals = NULL;
 }
 int is_integer(Type *t) {
     int k = t->kind;
@@ -296,7 +318,7 @@ void parse_init(void) {
         {"_Generic", K_GENERIC}, {"asm", K_ASM}, {"__asm__", K_ASM}, {"__asm", K_ASM},
         {"__attribute__", K_ATTRIBUTE}, {"__attribute", K_ATTRIBUTE},
         {"__extension__", K_EXTENSION}, {"_Complex", K_COMPLEX}, {"__int128", K_INT128},
-        {"__builtin_va_list", K_BUILTIN_VA_LIST},
+        {"__builtin_va_list", K_BUILTIN_VA_LIST}, {"__auto_type", K_AUTO_TYPE},
     };
     fe_permanent(1);
     for (unsigned i = 0; i < sizeof kws / sizeof kws[0]; i++)
@@ -380,7 +402,34 @@ typedef struct {
     int align;
     int noreturn;
     char *asmname;
+    char *section;
+    int used;
+    int msabi;
+    int nosp; /* no_stack_protector */
 } Attr;
+/* ms_abi on a declaration: on its function type, also behind pointers */
+static Type *apply_msabi(Type *ty, Attr *a) {
+    if (!a || !a->msabi)
+        return ty;
+    if (ty->kind == TY_FUNC) {
+        if (ty->msabi)
+            return ty;
+        Type *t = fe_alloc(sizeof(Type));
+        *t = *ty;
+        t->msabi = 1;
+        return t;
+    }
+    if (ty->kind == TY_PTR) {
+        Type *b = apply_msabi(ty->base, a);
+        if (b == ty->base)
+            return ty;
+        Type *t = fe_alloc(sizeof(Type));
+        *t = *ty;
+        t->base = b;
+        return t;
+    }
+    return ty;
+}
 
 static i64 const_expr(void);
 static Node *assign(void);
@@ -414,6 +463,27 @@ static void attribute(Attr *a) {
                     } else if (n == 8 && !strncmp(w, "noreturn", 8)) {
                         if (a)
                             a->noreturn = 1;
+                    } else if (n == 18 && !strncmp(w, "no_stack_protector", 18)) {
+                        if (a)
+                            a->nosp = 1;
+                    } else if (n == 4 && !strncmp(w, "used", 4)) {
+                        if (a)
+                            a->used = 1;
+                    } else if (n == 6 && !strncmp(w, "ms_abi", 6)) {
+                        if (a)
+                            a->msabi = 1;
+                    } else if (n == 7 && !strncmp(w, "section", 7)) {
+                        expect('(');
+                        Buf sb = {0};
+                        while (tok->kind == T_STR) {
+                            buf_put(&sb, tok->s + 1, tok->len - 2);
+                            next();
+                        }
+                        buf_putc(&sb, 0);
+                        expect(')');
+                        if (a)
+                            a->section = fe_strdup(sb.s);
+                        free(sb.s);
                     } else if (accept('(')) {
                         int d = 1;
                         while (d) {
@@ -479,7 +549,7 @@ static int is_typename(Tok *t) {
     case K_TYPEDEF: case K_STATIC: case K_EXTERN: case K_AUTO: case K_REGISTER: case K_INLINE:
     case K_CONST: case K_VOLATILE: case K_RESTRICT: case K_NORETURN: case K_ALIGNAS:
     case K_ATOMIC: case K_THREAD: case K_TYPEOF: case K_ATTRIBUTE: case K_EXTENSION:
-    case K_COMPLEX: case K_INT128: case K_BUILTIN_VA_LIST:
+    case K_COMPLEX: case K_INT128: case K_BUILTIN_VA_LIST: case K_AUTO_TYPE:
         return 1;
     case 0:
         return t->name->sym && t->name->sym->kind == S_TYPEDEF;
@@ -590,6 +660,14 @@ static Type *declspec(Spec *sp) {
             break;
         if (!k && counter)
             break;
+        if (k == K_AUTO_TYPE) {
+            if (counter)
+                break;
+            next();
+            ty = &tv_autotype;
+            counter += OTHER;
+            continue;
+        }
         if (k == K_STRUCT || k == K_UNION || k == K_ENUM || k == K_TYPEOF || !k ||
             k == K_BUILTIN_VA_LIST) {
             if (counter)
@@ -777,7 +855,7 @@ static Type *func_params(Type *ret) {
         Type *pt = declspec(&sp);
         Name *pn = NULL;
         Tok *ntok;
-        pt = declarator(pt, &pn, &ntok);
+        pt = apply_msabi(declarator(pt, &pn, &ntok), &sp.attr);
         attribute(NULL);
         /* arrays and functions as parameters are pointers */
         if (pt->kind == TY_ARRAY) {
@@ -984,7 +1062,7 @@ static Type *struct_decl(int kind) {
                 m->ty = base;
                 m->name = NULL;
             } else
-                m->ty = declarator(base, &m->name, NULL);
+                m->ty = apply_msabi(declarator(base, &m->name, NULL), &sp.attr);
             if (accept(':')) {
                 int w = (int)const_expr();
                 m->bitw = w ? w : -1;
@@ -1011,6 +1089,7 @@ static Type *struct_decl(int kind) {
     }
     t->complete = 1;
     t->packed = a.packed;
+    complete_quals(t);
     return t;
 }
 
@@ -1066,6 +1145,7 @@ static Type *enum_decl(void) {
         t->uns = 1;
     }
     t->complete = 1;
+    complete_quals(t);
     return t;
 }
 
@@ -2733,16 +2813,20 @@ static Node *primary(void) {
             Var *v = string_var(fn, (int)strlen(fn), array_of(ty_char, (int)strlen(fn) + 1), t);
             return new_var(v, t);
         }
+        int lib = 0; /* __builtin_setjmp and __builtin_longjmp: those of the C library */
         if (!strncmp(n->s, "__builtin_", 10) && is('(')) {
             /* __builtin_foo: foo */
             Name *plain = intern(n->s + 10, n->len - 10);
             if (plain->sym && plain->sym->kind == S_VAR)
                 return new_var(plain->sym->var, t);
             n = plain;
+            lib = !strcmp(n->s, "setjmp") || !strcmp(n->s, "longjmp");
         }
         if (is('(')) {
             /* not declared: int name() (C89) */
-            if (strcmp(n->s, "alloca"))
+            if (lib)
+                ;
+            else if (strcmp(n->s, "alloca"))
                 fe_warn(t, TR("Funktion %s nicht deklariert", "implicit declaration of function %s"),
                         n->s);
             else {
@@ -2792,6 +2876,10 @@ static Var *declare_func(Name *name, Type *ty, Spec *sp, Tok *t) {
         v->isinline = sp && sp->isInline;
         name->global = v;
     }
+    if (sp && sp->attr.nosp)
+        v->nosp = 1;
+    if (sp && sp->attr.used)
+        v->used = 1;
     Sym *s = name->sym;
     if (!s || !in_this_scope(s) || s->kind != S_VAR || s->var != v)
         declare(name, S_VAR)->var = v;
@@ -2817,6 +2905,10 @@ static Var *declare_gvar(Name *name, Type *ty, Spec *sp, Tok *t) {
     }
     if (sp->align > v->align)
         v->align = sp->align;
+    if (sp->attr.section)
+        v->section = sp->attr.section;
+    if (sp->attr.used)
+        v->used = 1;
     if (!sp->isExtern) {
         v->istentative = 1;
         v->isextern = 0;
@@ -2874,6 +2966,7 @@ static Node *local_declaration(void) {
         Tok *nt;
         Type *ty = declarator(base, &name, &nt);
         attribute(&sp.attr);
+        ty = apply_msabi(ty, &sp.attr);
         if (!name)
             fe_error(nt, TR("Name erwartet", "identifier expected"));
         if (sp.isTypedef) {
@@ -2931,6 +3024,17 @@ static Node *local_declaration(void) {
             cur = cur->next = s;
             if (is('='))
                 fe_error(tok, TR("variables Feld mit Startwert", "variable-length array with an initializer"));
+            continue;
+        }
+        if (unqual(ty) == &tv_autotype) {
+            /* __auto_type x = e; */
+            expect('=');
+            Node *e = rval(assign());
+            Type *at = qualified(unqual(e->ty), ty->cnst, ty->vol);
+            Var *v = new_lvar(name, at, nt);
+            Node *s = new_node(N_EXPR, nt);
+            s->l = new_assign(new_var(v, nt), e, nt);
+            cur = cur->next = s;
             continue;
         }
         if (ty->kind == TY_VOID)
@@ -3004,31 +3108,105 @@ static Node *expr_stmt(void) {
     return n;
 }
 
-static Node *asm_stmt(Tok *t) {
-    while (acceptkw(K_VOLATILE) || acceptkw(K_INLINE) || acceptkw(K_GOTO))
-        ;
-    expect('(');
-    int empty = 1;
+/* the bytes of string literals in a row (an asm template, a constraint) */
+static char *asm_string(void) {
+    Buf b = {0};
+    if (tok->kind != T_STR)
+        fe_error(tok, TR("Zeichenkette erwartet", "string expected"));
     while (tok->kind == T_STR) {
-        if (tok->len > 2)
-            empty = 0;
+        char *q = tok->s;
+        while (*q != '"')
+            q++;
+        q++;
+        char *e = tok->s + tok->len - 1;
+        while (q < e)
+            buf_putc(&b, (int)fe_escape(&q, 0, tok));
         next();
     }
-    int d = 0;
-    while (!(d == 0 && is(')'))) {
-        if (tok->kind == T_EOF)
-            fe_error(t, TR("')' fehlt", "missing ')'"));
-        if (is('('))
-            d++;
-        else if (is(')'))
-            d--;
-        next();
+    buf_putc(&b, 0);
+    char *r = fe_strdup(b.s);
+    free(b.s);
+    return r;
+}
+/* the assembly written outside functions (asm("...") at file level), for the data */
+Buf fe_topasm;
+/* asm [volatile] ("template" [: outputs [: inputs [: clobbers]]]); the form of gcc, without
+ * goto and named operands. top: at file level, only the template. */
+static Node *asm_stmt(Tok *t, int top) {
+    while (acceptkw(K_VOLATILE) || acceptkw(K_INLINE))
+        ;
+    if (iskw(K_GOTO))
+        fe_error(t, TR("asm goto wird nicht unterstützt", "asm goto is not supported"));
+    expect('(');
+    Asm *a = fe_alloc(sizeof(Asm));
+    a->tmpl = asm_string();
+    Node *n = new_node(N_ASM, t);
+    n->asmi = a;
+    n->ty = ty_void;
+    Node head = {0}, *cur = &head;
+    for (int part = 0; part < 3 && accept(':'); part++) {
+        if (part == 2) {
+            /* the clobbers */
+            int len = 0;
+            while (tok->kind == T_STR) {
+                char *c = asm_string();
+                int l = (int)strlen(c);
+                if (len + l + 2 < (int)sizeof a->clob) {
+                    if (len)
+                        a->clob[len++] = ',';
+                    memcpy(a->clob + len, c, l);
+                    len += l;
+                    a->clob[len] = 0;
+                }
+                if (!accept(','))
+                    break;
+            }
+            continue;
+        }
+        while (tok->kind == T_STR || is('[')) {
+            if (is('['))
+                fe_error(tok, TR("benannte asm-Operanden werden nicht unterstützt",
+                                 "named asm operands are not supported"));
+            if (a->nout + a->nin >= ASM_MAXOP)
+                fe_error(tok, TR("zu viele asm-Operanden", "too many asm operands"));
+            AsmOp *o = &a->op[a->nout + a->nin];
+            Tok *ct = tok;
+            char *c = asm_string();
+            if (strlen(c) >= sizeof o->cons)
+                fe_error(ct, TR("asm-Bedingung zu lang", "asm constraint too long"));
+            strcpy(o->cons, c);
+            expect('(');
+            Node *e = expr();
+            expect(')');
+            if (part == 0) {
+                if (c[0] != '=' && c[0] != '+')
+                    fe_error(ct, TR("eine asm-Ausgabe braucht = oder +", "an asm output needs = or +"));
+                need_lvalue(e);
+                a->nout++;
+            } else {
+                if (strchr(c, '=') || strchr(c, '+'))
+                    fe_error(ct, TR("= oder + bei einer asm-Eingabe", "= or + in an asm input"));
+                if (!strchr(c, 'm'))
+                    e = rval(e);
+                a->nin++;
+            }
+            o->e = e;
+            cur = cur->next = e; /* so that the walkers of the tree see it */
+            if (!accept(','))
+                break;
+        }
     }
     expect(')');
     expect(';');
-    if (!empty)
-        fe_error(t, TR("Inline-Assembler wird nicht unterstützt", "inline assembly is not supported"));
-    return null_stmt(t);
+    n->body = head.next;
+    if (top) {
+        if (a->nout || a->nin)
+            fe_error(t, TR("asm außerhalb von Funktionen ohne Operanden",
+                           "asm outside functions takes no operands"));
+        buf_puts(&fe_topasm, a->tmpl);
+        buf_putc(&fe_topasm, '\n');
+    }
+    return n;
 }
 
 static Node *stmt(void) {
@@ -3210,7 +3388,7 @@ static Node *stmt(void) {
     }
     case K_ASM:
         next();
-        return asm_stmt(t);
+        return asm_stmt(t, 0);
     }
     return expr_stmt();
 }
@@ -3315,7 +3493,7 @@ Var *fe_parse(Tok *t) {
         if (iskw(K_ASM)) {
             Tok *s = tok;
             next();
-            asm_stmt(s);
+            asm_stmt(s, 1);
             continue;
         }
         Tok *t0 = tok;
@@ -3328,6 +3506,7 @@ Var *fe_parse(Tok *t) {
             Tok *nt;
             Type *ty = declarator(base, &name, &nt);
             attribute(&sp.attr);
+            ty = apply_msabi(ty, &sp.attr);
             if (!name)
                 fe_error(nt, TR("Name erwartet", "identifier expected"));
             if (sp.isTypedef) {

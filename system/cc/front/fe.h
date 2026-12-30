@@ -109,6 +109,7 @@ void pp_set_include_dir(int i, char *dir);
 int pp_ninclude(void);
 Tok *pp_file(char *path); /* the tokens of the file, preprocessed; NULL: not found */
 extern char *fe_base_file;
+extern char *fe_file_prefix; /* taken away from the front of __FILE__ (build.c: the source folder) */
 
 /* ---------- keywords ---------- */
 enum {
@@ -117,7 +118,7 @@ enum {
     K_INLINE, K_CONST, K_VOLATILE, K_RESTRICT, K_NORETURN, K_ALIGNAS, K_ALIGNOF, K_ATOMIC,
     K_THREAD, K_SIZEOF, K_TYPEOF, K_IF, K_ELSE, K_WHILE, K_DO, K_FOR, K_SWITCH, K_CASE,
     K_DEFAULT, K_BREAK, K_CONTINUE, K_GOTO, K_RETURN, K_STATIC_ASSERT, K_GENERIC, K_ASM,
-    K_ATTRIBUTE, K_EXTENSION, K_COMPLEX, K_INT128, K_BUILTIN_VA_LIST
+    K_ATTRIBUTE, K_EXTENSION, K_COMPLEX, K_INT128, K_BUILTIN_VA_LIST, K_AUTO_TYPE
 };
 
 /* ---------- types ---------- */
@@ -166,7 +167,10 @@ struct Type {
     Param *params;
     int variadic;
     int oldstyle; /* f() without a prototype */
+    int msabi;    /* a function of the Microsoft x64 convention (__attribute__((ms_abi)), UEFI) */
     Type *origin; /* a qualified copy: the type it came from */
+    Type *quals;  /* the qualified copies of a struct, union or enum made while it was incomplete
+                   * (on a copy: the next one); they are completed with it */
     int aggid;    /* the number of the aggregate type in the IL (+1) */
 };
 
@@ -195,8 +199,21 @@ enum {
     N_LABELADDR,
     /* statements */
     N_BLOCK, N_EXPR, N_IF, N_WHILE, N_DO, N_FOR, N_SWITCH, N_CASE, N_BREAK, N_CONTINUE, N_GOTO,
-    N_LABEL, N_RETURN, N_NULL, N_DECL, N_GOTOEXPR
+    N_LABEL, N_RETURN, N_NULL, N_DECL, N_GOTOEXPR, N_ASM
 };
+
+/* inline assembly: asm volatile("tmpl" : outputs : inputs : clobbers) */
+#define ASM_MAXOP 30
+typedef struct AsmOp {
+    char cons[16];     /* the constraint as written, e.g. "=r", "+a", "Nd" */
+    struct Node *e;    /* the lvalue (outputs) or the value (inputs) */
+} AsmOp;
+typedef struct Asm {
+    char *tmpl;        /* the template, escapes resolved */
+    int nout, nin;     /* the operands: the outputs first */
+    AsmOp op[ASM_MAXOP];
+    char clob[256];    /* the clobbers, separated by commas */
+} Asm;
 
 typedef struct Node {
     int kind;
@@ -220,6 +237,7 @@ typedef struct Node {
     int brk, cont; /* the labels of break and continue */
     Type *fty;     /* N_CALL: the type of the function */
     struct Var *tmp; /* a hidden variable (a struct returned, a compound literal) */
+    Asm *asmi;     /* N_ASM; its operand expressions are also chained in body */
 } Node;
 
 /* variables and functions */
@@ -227,6 +245,8 @@ typedef struct Var {
     struct Var *next;
     Name *name;
     char *asmname;
+    char *section; /* __attribute__((section("name"))) */
+    int nosp;      /* a function without the stack guard (no_stack_protector) */
     Type *ty;
     Tok *tok;
     int local;
@@ -248,6 +268,8 @@ typedef struct Var {
     int nlabels;
     int ncalls;  /* gen: how often it is called (+1000 if its address is taken) */
     int nnodes;  /* gen: the size of its body, -1 not counted yet; -2 cannot be put inline */
+    int rec;     /* gen: part of a cycle of calls (recursive): not put inline */
+    int sccidx, scclow, onstk; /* gen: for finding the cycles */
     /* a global with an initializer: the bytes and where addresses go */
     char *data;
     struct Reloc *rel;
@@ -267,11 +289,14 @@ typedef struct Reloc {
 /* ---------- parse.c ---------- */
 Var *fe_parse(Tok *t); /* the list of all globals and functions */
 i64 const_eval(Node *n);
+int is_const_expr(Node *n);
 void parse_init(void);  /* the keywords, once */
 void parse_reset(void); /* the names of a file away */
 
 /* ---------- gen.c ---------- */
 void fe_gen(Var *prog, Buf *il, Buf *data);
+extern int vbe_noxmm, vbe_stackprot; /* vbe: no xmm registers; stack guard */
+extern Buf fe_topasm; /* asm("...") outside functions, given out with the data */
 int fe_aggid(Type *t);
 
 /* ---------- the whole thing, for driver.c ---------- */

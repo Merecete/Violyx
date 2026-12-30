@@ -1,0 +1,5 @@
+stdint.h, limits.h and inttypes.h: the headers that gcc brings along for code without a C
+library. They serve the programs (cc carries them in /cc/include like those of include/ and
+include-cc/) and the code that cc builds without the C library of the programs: the kernel,
+Boot-Cat and the system programs, with -Isystem/cc/include-cc -Isystem/cc/include-free. Kept apart
+from include/ so that its stdio.h or stdlib.h cannot hide the kernel's own headers.

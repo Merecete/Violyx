@@ -15,6 +15,12 @@ typedef struct Macro {
 } Macro;
 
 enum { B_NONE, B_FILE, B_LINE, B_COUNTER, B_DATE, B_TIME, B_BASEFILE, B_TIMESTAMP };
+/* __FILE__ without fe_file_prefix (the builder: relative to the source folder, as make has it) */
+char *fe_file_prefix;
+static char *file_rel(char *n) {
+    size_t l = fe_file_prefix ? strlen(fe_file_prefix) : 0;
+    return l && !strncmp(n, fe_file_prefix, l) ? n + l : n;
+}
 
 char *fe_base_file;
 static char *incdirs[64];
@@ -581,10 +587,10 @@ static Tok *expand(Tok *t) {
     if (m->builtin) {
         Tok *r;
         switch (m->builtin) {
-        case B_FILE: r = tok_str(t->file ? t->file->name : "", t); break;
+        case B_FILE: r = tok_str(t->file ? file_rel(t->file->name) : "", t); break;
         case B_LINE: r = tok_num(t->line, t); break;
         case B_COUNTER: r = tok_num(counter++, t); break;
-        case B_BASEFILE: r = tok_str(fe_base_file ? fe_base_file : "", t); break;
+        case B_BASEFILE: r = tok_str(fe_base_file ? file_rel(fe_base_file) : "", t); break;
         case B_DATE: r = tok_str("Jan  1 2027", t); break;
         case B_TIME: r = tok_str("00:00:00", t); break;
         default: r = tok_str("Fri Jan  1 00:00:00 2027", t); break;

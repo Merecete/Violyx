@@ -15,6 +15,15 @@ typedef struct {
     uint64_t base;     /* address of the first segment (Violyx: 0x640000400000) */
     const char *entry; /* symbol the program starts at, e.g. "_start" */
     int listing;       /* test mode: undefined symbols are 0, a list of bytes per line is made */
+    int kernel;        /* the kernel: .vxboot, .text, .rodata and .data in segments of their own,
+                        * as kernel/link.ld (base 0xffffffff80000000) */
+    /* .incbin: the bytes of a file (0 when read); freefile, if set, gives them back */
+    int (*readfile)(const char *name, unsigned char **data, size_t *len, void *ctx);
+    void (*freefile)(unsigned char *data, void *ctx);
+    void *ctx;
+    int gc;            /* leave out functions and data that nothing reaches from the entry point */
+    int pe;            /* a UEFI program (PE32+, as BOOTX64.EFI) instead of ELF: base is the image
+                        * base, the firmware may move it (base relocations for every address) */
 } vas_opts;
 
 typedef struct {
@@ -24,6 +33,7 @@ typedef struct {
     char *list;    /* listing mode: "file:line: bytes" lines (malloc) */
     size_t list_len;
     uint64_t text_size, data_size, bss_size;
+    int gc_kept, gc_dropped; /* pieces kept and left out (with gc) */
 } vas_result;
 
 int vas_build(const vas_file *files, int n, const vas_opts *o, vas_result *r);

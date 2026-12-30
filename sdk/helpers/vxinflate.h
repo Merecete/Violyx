@@ -54,6 +54,12 @@ static unsigned vxz_get(vxz_in *s, int n) {
     return v;
 }
 
+/* more bits used than the input had: the bit buffer loads up to 8 bytes ahead (zeros past the
+ * end), and only bits taken from those zeros mean a broken stream */
+static int vxz_past(const vxz_in *s) {
+    return s->over * 8 > s->nb;
+}
+
 static unsigned vxz_rev(unsigned v, int n) {
     unsigned r = 0;
     for (int i = 0; i < n; i++, v >>= 1)
@@ -154,7 +160,7 @@ static int vxz_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap, si
     for (;;) {
         int last = (int)vxz_get(&s, 1);
         int type = (int)vxz_get(&s, 2);
-        if (s.over > 4)
+        if (vxz_past(&s))
             break;
         if (type == 0) {
             /* stored: to a byte boundary, LEN, NLEN */
@@ -242,7 +248,7 @@ static int vxz_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap, si
                         while (rep--)
                             lens[i++] = (uint8_t)v;
                     }
-                    if (s.over > 4)
+                    if (vxz_past(&s))
                         goto done;
                 }
                 if (!vxz_build(&lit, lens, hlit) || !vxz_build(&dist, lens + hlit, hdist))
@@ -251,7 +257,7 @@ static int vxz_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap, si
             /* the data */
             for (;;) {
                 int c = vxz_decode(&s, &lit);
-                if (c < 0 || s.over > 4)
+                if (c < 0 || vxz_past(&s))
                     goto done;
                 if (c < 256) {
                     if (o >= cap)

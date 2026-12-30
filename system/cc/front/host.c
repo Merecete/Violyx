@@ -28,6 +28,10 @@ int main(int argc, char **argv) {
             incs[ni++] = a[2] ? a + 2 : argv[++i];
         else if (!strncmp(a, "-D", 2) && nd < 64)
             defs[nd++] = a[2] ? a + 2 : argv[++i];
+        else if (!strcmp(a, "-mgeneral-regs-only"))
+            vbe_noxmm = 1;
+        else if (!strncmp(a, "-fstack-protector", 17))
+            vbe_stackprot = 1;
         else if (a[0] == '-')
             ; /* -S and the like */
         else

@@ -2101,6 +2101,130 @@ static void rep_line(const char *l, void *x) {
     r->b[r->n++] = '\n';
     r->b[r->n] = 0;
 }
+#include "vxboot.h"
+extern const vxb_info *boot; /* main.c: what Boot-Cat handed over (the screen) */
+/* "info" in the Console: the system on one page. The names stand in capitals, the values
+ * after them; the last line (only \x01) is the row of the 16 colours, which the Console draws */
+static void sys_info_lines(rep_t *r) {
+    char l[16][80], v[64];
+    const char *k[16];
+    int n = 0;
+    /* the processor: its name from CPUID, the threads from leaf 0xB (or leaf 1) */
+    {
+        u32 a = 0x80000000, b, c, d;
+        __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+        char nm[49];
+        nm[0] = 0;
+        if (a >= 0x80000004) {
+            u32 *q = (u32 *)nm;
+            for (u32 f = 0; f < 3; f++) {
+                u32 e = 0x80000002 + f, z = 0;
+                __asm__ volatile("cpuid" : "+a"(e), "=b"(b), "+c"(z), "=d"(d));
+                q[f * 4] = e;
+                q[f * 4 + 1] = b;
+                q[f * 4 + 2] = z;
+                q[f * 4 + 3] = d;
+            }
+            nm[48] = 0;
+        }
+        char *p = nm;
+        while (*p == ' ')
+            p++;
+        int L = strlen(p);
+        while (L > 0 && p[L - 1] == ' ')
+            p[--L] = 0;
+        u32 mx = 0, th = 0;
+        __asm__ volatile("cpuid" : "+a"(mx), "=b"(b), "=c"(c), "=d"(d));
+        if (mx >= 0xB) {
+            u32 e = 0xB, z = 1;
+            __asm__ volatile("cpuid" : "+a"(e), "=b"(b), "+c"(z), "=d"(d));
+            th = b & 0xFFFF;
+        }
+        if (!th && mx >= 1) {
+            u32 e = 1;
+            __asm__ volatile("cpuid" : "+a"(e), "=b"(b), "=c"(c), "=d"(d));
+            th = (b >> 16) & 255;
+        }
+        if (!*p)
+            p = (char *)"x86-64";
+        if (th > 1)
+            ksnprintf(v, 64, TR("%s (%u Threads)", "%s (%u threads)"), p, th);
+        else
+            ksnprintf(v, 64, "%s", p);
+        k[n] = "CPU";
+        strlcpy_(l[n++], v, 80);
+    }
+    {
+        u64 fr = heap_free() >> 20, tot = mem_total_kb / 1024;
+        if (fr >= 1024)
+            ksnprintf(v, 64, TR("%ld MB, %ld,%ld GB frei", "%ld MB, %ld.%ld GB free"), tot, fr / 1024,
+                      fr % 1024 * 10 / 1024);
+        else
+            ksnprintf(v, 64, TR("%ld MB, %ld MB frei", "%ld MB, %ld MB free"), tot, fr);
+        k[n] = "RAM";
+        strlcpy_(l[n++], v, 80);
+    }
+    {
+        const char *st = fs_status(), *pa = strchr(st, '(');
+        if (fs_ok()) {
+            u64 t_, f_;
+            vfs_usage(&t_, &f_, 0);
+            ksnprintf(v, 64, TR("%ld MB frei von %ld MB%s%s", "%ld MB free of %ld MB%s%s"), f_ >> 20,
+                      t_ >> 20, pa ? " " : "", pa ? pa : "");
+        } else
+            ksnprintf(v, 64, "%s", st);
+        k[n] = TR("PLATTE", "DISK");
+        strlcpy_(l[n++], v, 80);
+    }
+    ksnprintf(v, 64, TR("%dx%d, Farbschema %s", "%dx%d, colour scheme %s"), (int)boot->fb_width,
+              (int)boot->fb_height, scheme_name(cfg_scheme));
+    k[n] = TR("BILDSCHIRM", "SCREEN");
+    strlcpy_(l[n++], v, 80);
+    k[n] = TR("SCHRIFT", "FONT");
+    strlcpy_(l[n++], "VX-16 (8x16)", 80);
+    {
+        u64 s_ = ticks / 100;
+        ksnprintf(v, 64, "%d:%02d:%02d", (u32)(s_ / 3600), (u32)((s_ / 60) % 60), (u32)(s_ % 60));
+        k[n] = TR("LAUFZEIT", "UPTIME");
+        strlcpy_(l[n++], v, 80);
+    }
+    k[n] = TR("NETZ", "NET");
+    strlcpy_(l[n++], net_status(), 80);
+    snd_summary(v, 64);
+    k[n] = TR("TON", "SOUND");
+    strlcpy_(l[n++], v, 80);
+    {
+        int bi, in;
+        app_counts(&bi, &in);
+        ksnprintf(v, 64, TR("%d von Violyx, %d installiert", "%d of Violyx, %d installed"), bi, in);
+        k[n] = TR("PROGRAMME", "PROGRAMS");
+        strlcpy_(l[n++], v, 80);
+    }
+    /* the heading, a line as long as the longest one, the values in a column */
+    char t[80];
+    int wmax = 0;
+    for (int i = 0; i < n; i++) {
+        int w = 14 + (int)strlen(l[i]);
+        if (w > wmax)
+            wmax = w;
+    }
+    if (wmax > 76)
+        wmax = 76;
+    rep_line("VIOLYX " VERSION " x86_64", r);
+    for (int i = 0; i < wmax && i < 79; i++)
+        t[i] = '-';
+    t[wmax < 79 ? wmax : 79] = 0;
+    rep_line(t, r);
+    rep_line("", r);
+    for (int i = 0; i < n; i++) {
+        char lab[16];
+        ksnprintf(lab, 16, "%s:", k[i]);
+        ksnprintf(t, 80, "%14s%s", lab, l[i]);
+        rep_line(t, r);
+    }
+    rep_line("", r);
+    rep_line("\x01", r);
+}
 static void pci_report(int all, void (*cb)(const char *, void *), void *a) {
     static pci_t d[256];
     int n = pci_scan(d, 256), shown = 0;
@@ -2247,6 +2371,9 @@ static long sys_service(proc_t *p, u64 op, u64 b, u64 c) {
                                   f >> 20, tt >> 20, nn);
                         rep_line(t, &r);
                     }
+                    break;
+                case 7:
+                    sys_info_lines(&r);
                     break;
                 default:
                     v = VE_INVAL;

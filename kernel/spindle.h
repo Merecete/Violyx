@@ -614,6 +614,7 @@ static int key_peek(void) {
     return sp_have;
 }
 static int sp_get(key_t *k) {
+    ui_input = ticks; /* a key: the screen saver waits again */
     if (sp_have) {
         *k = sp_k;
         sp_have = 0;
@@ -684,6 +685,12 @@ void spindle_run(void) {
             redraw = 0;
         }
         if (!sp_wait(1000)) {
+            if (saver_due()) { /* the screen saver, then the spindle as it was */
+                saver_run(cfg_saver);
+                ui_input = ticks;
+                redraw = 1;
+                continue;
+            }
             if (ticks / 100 >= sec) { /* the clock in the bar */
                 sec = ticks / 100 + 1;
                 sp_bars(views);

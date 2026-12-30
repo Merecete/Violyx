@@ -412,7 +412,7 @@ static stmt *st;
 static int nst;
 static char err_msg[160];
 static int err_line;
-static void *jb[5];
+static void *jb[8]; /* __builtin_setjmp: gcc needs 5 words, cc saves 8 (its jmp_buf) */
 static int run_line; /* line of the statement that runs, for messages */
 static int EN;
 #define TR(de, en) (EN ? (en) : (de))

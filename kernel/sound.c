@@ -554,6 +554,10 @@ static void eld_name(int c, int n) {
             return;
         e[i] = (u8)v;
     }
+    /* the ELD Violyx gives Intel graphics itself has no maker: it does not say the display really
+     * has speakers, so it does not count for the automatic choice (headphones stay heard) */
+    if (!e[16] && !e[17])
+        return;
     int mnl = e[4] & 31, o = 0;
     for (int i = 0; i < mnl && 20 + i < k && o < 19; i++)
         if (e[20 + i] >= 32 && e[20 + i] < 127)
@@ -570,8 +574,22 @@ static u32 rt_coef_rd(int c, int idx) {
     hcmd(c, 0x20, 0x50000 | (u32)idx);
     return hcmd(c, 0x20, 0xC0000) & 0xFFFF;
 }
+/* Intel display codecs from Haswell on (HDMI and DisplayPort of the graphics) show only one pin
+ * and one converter until all of them are switched on with a vendor verb on node 8, as Linux does
+ * (intel_haswell_enable_all_pins) */
+static int intel_disp(u32 vid) {
+    return (vid >> 16) == 0x8086 && (vid & 0xFFFF) >= 0x2807 && (vid & 0xFFFF) <= 0x281F;
+}
 static void codec(int c) {
     u32 vid = PARM(c, 0, 0);
+    int idisp = intel_disp(vid);
+    if (idisp) {
+        u32 v = hcmd(c, 8, 0xF8100);
+        if (v != 0xFFFFFFFFu && !(v & 1)) {
+            hcmd(c, 8, 0x78100 | ((v | 1) & 0xFF));
+            udelay(2000);
+        }
+    }
     /* Realtek ALC283 (Intel NUC and many notebooks): its headphone amplifier (capless, direct
      * drive) is off until it is set to high power while the pin is switched on, as Linux does
      * (alc283_init); the 3k pull-down of the combo jack goes off too */
@@ -591,6 +609,8 @@ static void codec(int c) {
         int a = (s >> 16) & 255, b = s & 255;
         for (int n = a; n < a + b; n++) {
             u32 wc = PARM(c, n, 9);
+            if (idisp && (wc & (1 << 10)))
+                hcmd(c, n, 0x70500); /* every pin and converter on (power state D0) */
             if (((wc >> 20) & 15) != 4)
                 continue;
             u32 pc = PARM(c, n, 0x0C), cfg = hcmd(c, n, 0xF1C00);
@@ -802,7 +822,110 @@ static void ac97_init(const pci_t *p) {
     D->did = p->did;
     nd++;
 }
+/* The Intel graphics of Haswell and Broadwell: Violyx switches its sound to the display on, and the
+ * sound report shows what it passes on */
+static pci_t igpu;
+static volatile u32 *igpu_mm; /* its registers from 0x40000 on, mapped at the start */
+static u32 igpu_khz[3];       /* the pixel clock per output that Violyx gave sound, in kHz */
+static u8 igpu_why[3];        /* else why not: 1 not HDMI, 2 port, 3 clock source, 4 PLL */
+static u32 igpu_seen[3];      /* the pixel clock found, also when it fits no HDMI clock */
+static int igpu_pw = -1;      /* the display power well: -1 not looked at, 0 off, 1 on */
+#define GR(o) igpu_mm[((o) - 0x40000) / 4]
+/* Haswell and Broadwell: the firmware lights the screen but leaves sound to the display off; on
+ * Windows and Linux the graphics driver passes it on. As Linux does (hsw_audio_codec_enable): sound
+ * on for the output, the speaker data (ELD) for the sound chip, the pixel clock for the sound clock.
+ * The ELD says what every HDMI display with speakers takes: stereo PCM at 32, 44.1 and 48 kHz,
+ * since Violyx has no EDID of the display. Only for outputs in HDMI mode, timing stays untouched. */
+static int igpu_hswbdw(u16 did) {
+    int h = did >> 8;
+    return h == 0x16 || h == 0x04 || h == 0x0A || h == 0x0D || h == 0x0C;
+}
+static const u32 hdmi_khz[14] = {25175, 25200, 27000,  27027,  54000,  54054,  74176,
+                                 74250, 148352, 148500, 296703, 297000, 593407, 594000};
+static void igpu_audio_on(void) {
+    /* the display power well must be on: its state is in the registers of the BIOS (CTL1) and of
+     * the driver (CTL2); the firmware switches it on with its own */
+    igpu_pw = ((GR(0x45400) | GR(0x45404)) >> 30) & 1;
+    if (!igpu_pw)
+        return;
+    static const u8 eld[28] = {0x10, 0, 6, 0,                   /* ELD version 2, 6 dwords */
+                               0x64, 0x10, 0, 0x01,             /* CEA 3, name 4, 1 SAD, HDMI, FL/FR */
+                               0, 0, 0, 0, 0, 0, 0, 0,          /* port id */
+                               0, 0, 0, 0,                      /* maker, product */
+                               'H', 'D', 'M', 'I',              /* name */
+                               0x09, 0x07, 0x07, 0};            /* LPCM 2 ch; 32/44.1/48 kHz; 16/20/24 bit */
+    static const u32 tr[3] = {0x60400, 0x61400, 0x62400};
+    for (int t = 0; t < 3; t++) {
+        u32 fc = GR(tr[t]);
+        if (!(fc >> 31))
+            continue;
+        if (((fc >> 24) & 7) != 0) { /* in HDMI mode */
+            igpu_why[t] = 1;
+            continue;
+        }
+        int port = (fc >> 28) & 7;
+        if (port > 4) {
+            igpu_why[t] = 2;
+            continue;
+        }
+        u32 sel = GR(0x46100 + port * 4) >> 29, w;
+        if (sel == 4)
+            w = GR(0x46040);
+        else if (sel == 5)
+            w = GR(0x46060);
+        else {
+            igpu_why[t] = 3;
+            continue;
+        }
+        u32 ref = ((w >> 28) & 3) == 3 ? 2700000 : 135000, r = w & 0xFF, p = (w >> 8) & 0x3F,
+            n = (w >> 16) & 0xFF;
+        if (!r || !p || !n) {
+            igpu_why[t] = 4;
+            continue;
+        }
+        u32 khz = (u32)((u64)ref * n / 10 / (p * r) * 2);
+        igpu_seen[t] = khz;
+        int best = -1;
+        u32 bd = khz / 200; /* within half a per cent */
+        for (int i = 0; i < 14; i++) {
+            u32 d = khz > hdmi_khz[i] ? khz - hdmi_khz[i] : hdmi_khz[i] - khz;
+            if (d <= bd) {
+                bd = d;
+                best = i;
+            }
+        }
+        /* as Linux does (audio_config_hdmi_pixel_clock): before display version 12 every clock above
+         * 148.5 MHz, and every one not in the table, takes the default setting (25.2 MHz); the
+         * hardware measures the sound clock itself (2560x1440 at 60 Hz is 241.5 MHz) */
+        if (best < 0 || khz > 148500 + 742)
+            best = 1;
+        u32 v = GR(0x650C0);
+        v |= 1u << (t * 4 + 2);  /* audio output enable */
+        v &= ~(1u << (t * 4));  /* ELD invalid while it is written */
+        GR(0x650C0) = v;
+        GR(0x650B4 + t * 0x100) = GR(0x650B4 + t * 0x100) & ~(0x1Fu << 5);
+        for (int i = 0; i < 7; i++)
+            GR(0x65050 + t * 0x100) = (u32)eld[i * 4] | (u32)eld[i * 4 + 1] << 8 |
+                                      (u32)eld[i * 4 + 2] << 16 | (u32)eld[i * 4 + 3] << 24;
+        GR(0x650C0) = GR(0x650C0) | 1u << (t * 4); /* ELD valid */
+        u32 cf = GR(0x65000 + t * 0x100);
+        cf &= ~((1u << 29) | (1u << 28) | (0xFu << 16));
+        GR(0x65000 + t * 0x100) = cf | (u32)best << 16;
+        igpu_khz[t] = khz;
+        udelay(2000);
+    }
+}
 void snd_probe(const pci_t *p) {
+    if (p->cls == 3 && p->ven == 0x8086 && !p->bus && p->dev == 2 && !igpu_mm &&
+        igpu_hswbdw(p->did)) {
+        u64 bar = pci_bar(p, 0);
+        if (bar && (pci_rd(p, 4) & 2)) {
+            igpu = *p;
+            mmio_map(bar + 0x40000, 0x30000);
+            igpu_mm = (volatile u32 *)(bar + 0x40000);
+            igpu_audio_on(); /* before the sound chip, so its pins see the display */
+        }
+    }
     if (p->cls != 4)
         return;
     if (p->sub == 3)
@@ -889,6 +1012,49 @@ int snd_has_hdmi(void) {
             return 1;
     return 0;
 }
+/* Intel graphics of Haswell and Broadwell: which outputs run in which mode, and whether sound and
+ * the speaker data (ELD) are passed on; registers as in Linux (i915) */
+static void igpu_report(void (*cb)(const char *, void *), void *a) {
+    if (!igpu_mm)
+        return;
+    char l[80];
+    u32 vld = GR(0x650C0);
+    ksnprintf(l, 80, TR("Intel-Grafik %04x: Ton an Bildschirm %08x", "Intel graphics %04x: sound to display %08x"),
+              igpu.did, vld);
+    cb(l, a);
+    static const char *const md[] = {"HDMI", "DVI", "DP", "DP-MST", "FDI", "?", "?", "?"};
+    static const u32 tr[] = {0x60400, 0x61400, 0x62400, 0x6F400};
+    for (int t = 0; t < 4; t++) {
+        u32 fc = GR(tr[t]);
+        if (!(fc >> 31))
+            continue;
+        if (t == 3) {
+            ksnprintf(l, 80, TR("  Ausgang eDP: an (eingebauter Bildschirm)", "  Output eDP: on (built-in screen)"));
+        } else {
+            ksnprintf(l, 80,
+                      TR("  Ausgang %c: Port %c, %s, Ton %s, ELD %s, Konfig %08x",
+                         "  Output %c: port %c, %s, sound %s, ELD %s, config %08x"),
+                      'A' + t, 'A' + (int)((fc >> 28) & 7), md[(fc >> 24) & 7],
+                      vld >> (t * 4 + 2) & 1 ? TR("an", "on") : TR("aus", "off"),
+                      vld >> (t * 4) & 1 ? TR("ja", "yes") : TR("nein", "no"), GR(0x65000 + t * 0x100));
+        }
+        cb(l, a);
+        if (t < 3 && !igpu_khz[t]) {
+            ksnprintf(l, 80, TR("    nicht eingeschaltet: Grund %d, Strom %d, Takt %u kHz",
+                                "    not switched on: reason %d, power %d, clock %u kHz"),
+                      igpu_why[t], igpu_pw, igpu_seen[t]);
+            cb(l, a);
+        }
+        if (t < 3 && igpu_khz[t]) {
+            u32 ht = (GR(0x60000 + t * 0x1000) >> 16 & 0x1FFF) + 1,
+                vt = (GR(0x6000C + t * 0x1000) >> 16 & 0x1FFF) + 1;
+            ksnprintf(l, 80, TR("    von Violyx eingeschaltet: Pixeltakt %u kHz, %ux%u, %u Hz",
+                                "    switched on by Violyx: pixel clock %u kHz, %ux%u, %u Hz"),
+                      igpu_khz[t], ht, vt, ht && vt ? igpu_khz[t] * 1000 / (ht * vt) : 0);
+            cb(l, a);
+        }
+    }
+}
 static void snd_measure(void (*cb)(const char *, void *), void *a) {
     char l[80];
     ksnprintf(l, 80, TR("Messung seit dem letzten Bericht:", "Measured since the last report:"));
@@ -915,6 +1081,24 @@ static void snd_measure(void (*cb)(const char *, void *), void *a) {
     m_under = m_under_fr = m_late = m_maxgap = m_written = 0;
     m_ticks = m_maxpause = 0;
     m_t0 = t;
+}
+/* the sound card that plays, in a few words (for "info" in the Console) */
+void snd_summary(char *o, int n) {
+    if (ad < 0 || ad >= nd || !dv[ad].kind) {
+        ksnprintf(o, n, "%s", TR("keine Soundkarte", "no sound card"));
+        return;
+    }
+    sdev *d = &dv[ad];
+    if (d->kind == S_USB) {
+        ksnprintf(o, n, "USB Audio %s", d->uname);
+        return;
+    }
+    const char *mk = d->ven == 0x10DE   ? "NVIDIA "
+                     : d->ven == 0x1002 ? "AMD "
+                     : d->ven == 0x8086 ? "Intel "
+                     : d->ven == 0x10EC ? "Realtek "
+                                        : "";
+    ksnprintf(o, n, "%s%s", mk, d->kind == S_HDA ? "HD Audio" : "AC'97");
 }
 void snd_report(void (*cb)(const char *, void *), void *a) {
     snd_measure(cb, a);
@@ -972,17 +1156,19 @@ void snd_report(void (*cb)(const char *, void *), void *a) {
             }
             for (int k = 0; k < d->np; k++) {
                 u32 se = hcmd(d->cad[k], d->pin[k], 0xF0900),
-                    ctl = hcmd(d->cad[k], d->pin[k], 0xF0700);
+                    ctl = hcmd(d->cad[k], d->pin[k], 0xF0700),
+                    cv = hcmd(d->cad[k], d->pin[k], 0xF0100);
                 ksnprintf(l, 80,
-                          TR("        HDMI-Pin %d.%02x: Bildschirm %s, ELD %s, an %02x",
-                             "        HDMI pin %d.%02x: display %s, ELD %s, on %02x"),
+                          TR("        HDMI-Pin %d.%02x: Bildschirm %s, ELD %s, an %02x, Wahl %u",
+                             "        HDMI pin %d.%02x: display %s, ELD %s, on %02x, sel %u"),
                           d->cad[k], d->pin[k], se >> 31 ? TR("ja", "yes") : TR("nein", "no"),
-                          (se >> 30) & 1 ? TR("ja", "yes") : TR("nein", "no"), ctl & 255);
+                          (se >> 30) & 1 ? TR("ja", "yes") : TR("nein", "no"), ctl & 255, cv & 255);
                 cb(l, a);
             }
         }
     }
     usb_audio_info(cb, a, 1);
+    igpu_report(cb, a);
     cb(TR("Ausgang waehlen: Einstellungen, Ausgabe", "Choose the output: Settings, Output"), a);
     rec_report(cb, a);
 }

@@ -5,7 +5,7 @@
 /* ---------- Console ---------- */
 #define SL 400 /* lines kept in the output */
 #define SW 78
-#define SH 32 /* earlier inputs, reached with the Up arrow */
+#define SH 32 /* earlier inputs, reached with Shift+Up */
 typedef struct {
     char l[SL][SW + 1];
     int n;
@@ -58,6 +58,153 @@ static int sh_path(sh_t *s, const char *a, char *o) {
     }
     return 0;
 }
+/* unzip: a ZIP archive into a folder. Stored and deflated files, no ZIP64 and no encryption;
+ * names with .. or a leading / are refused, so nothing lands outside the folder. */
+long prog_inflate(const u8 *in, u64 n, u8 *out, u64 cap);
+static u32 zcrc(const u8 *d, u64 n) {
+    static u32 tab[256];
+    if (!tab[1])
+        for (u32 i = 0; i < 256; i++) {
+            u32 c = i;
+            for (int k = 0; k < 8; k++)
+                c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            tab[i] = c;
+        }
+    u32 c = 0xFFFFFFFFu;
+    for (u64 i = 0; i < n; i++)
+        c = tab[(c ^ d[i]) & 255] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+static u32 z16(const u8 *p) {
+    return (u32)p[0] | (u32)p[1] << 8;
+}
+static u32 z32(const u8 *p) {
+    return z16(p) | z16(p + 2) << 16;
+}
+/* every folder on the way to a file */
+static void zdirs(const char *path) {
+    char b[VFS_PATH];
+    strlcpy_(b, path, VFS_PATH);
+    for (char *q = b + 1; *q; q++)
+        if (*q == '/') {
+            *q = 0;
+            vfs_ent e;
+            if (fsx_stat(b, &e))
+                fsx_mkdir(b, fs_now());
+            *q = '/';
+        }
+}
+static void sh_unzip(sh_t *s, const char *zip, const char *dir) {
+    vfs_ent e;
+    char m[VFS_PATH + 64];
+    if (fsx_stat(zip, &e) || e.dir) {
+        sh_err(s, VE_NOENT);
+        return;
+    }
+    if (e.size < 22 || e.size > (512ull << 20)) {
+        sh_err(s, VE_FORMAT);
+        return;
+    }
+    u8 *z = kmalloc(e.size + 64);
+    if (!z) {
+        sh_err(s, VE_NOSPC);
+        return;
+    }
+    u64 n = e.size;
+    int64_t got = fsx_read(zip, z, n);
+    memset(z + n, 0, 64);
+    /* the end of the central directory, at most 64 KB of comment behind it */
+    long eo = -1;
+    for (long i = (long)n - 22; got == (int64_t)n && i >= 0 && i >= (long)n - 65557; i--)
+        if (z32(z + i) == 0x06054b50) {
+            eo = i;
+            break;
+        }
+    if (eo < 0) {
+        sh_put(s, TR("Kein ZIP-Archiv", "Not a ZIP archive"));
+        kfree(z);
+        return;
+    }
+    u32 cnt = z16(z + eo + 10), cdo = z32(z + eo + 16);
+    if (fsx_stat(dir, &e))
+        fsx_mkdir(dir, fs_now());
+    u32 files = 0, bad = 0;
+    u64 bytes = 0;
+    u64 at = cdo;
+    for (u32 i = 0; i < cnt; i++) {
+        if (at + 46 > n || z32(z + at) != 0x02014b50) {
+            bad++;
+            break;
+        }
+        const u8 *c = z + at;
+        if (at + 46 + z16(c + 28) + z16(c + 30) + z16(c + 32) > n) { /* the entry within the file */
+            bad++;
+            break;
+        }
+        u32 flags = z16(c + 8), meth = z16(c + 10), crc = z32(c + 16), csz = z32(c + 20),
+            usz = z32(c + 24), nl = z16(c + 28), xl = z16(c + 30), cl = z16(c + 32), lo = z32(c + 42);
+        char name[VFS_PATH];
+        u32 k = nl < VFS_PATH - 1 ? nl : VFS_PATH - 1;
+        memcpy(name, c + 46, k);
+        name[k] = 0;
+        at += 46 + nl + xl + cl;
+        int dirent = k && name[k - 1] == '/';
+        if (dirent)
+            name[--k] = 0;
+        int safe = k && name[0] != '/' && !strstr(name, "..") && !strchr(name, '\\') && nl < VFS_PATH - 1;
+        char path[VFS_PATH];
+        if (!safe || ksnprintf(path, VFS_PATH, "%s/%s", dir, name) >= VFS_PATH) {
+            ksnprintf(m, sizeof m, TR("Übersprungen: %s", "Skipped: %s"), name);
+            sh_put(s, m);
+            bad++;
+            continue;
+        }
+        if (dirent) {
+            zdirs(path);
+            if (fsx_stat(path, &e))
+                fsx_mkdir(path, fs_now());
+            continue;
+        }
+        if ((flags & 1) || (meth != 0 && meth != 8) || csz == 0xFFFFFFFFu || usz == 0xFFFFFFFFu ||
+            (u64)lo + 30 > n || z32(z + lo) != 0x04034b50) {
+            ksnprintf(m, sizeof m, TR("Nicht lesbar: %s", "Cannot read: %s"), name);
+            sh_put(s, m);
+            bad++;
+            continue;
+        }
+        u64 d = (u64)lo + 30 + z16(z + lo + 26) + z16(z + lo + 28);
+        if (d + csz > n) {
+            bad++;
+            continue;
+        }
+        u8 *o = meth ? kmalloc(usz ? usz : 1) : z + d;
+        long ol = !o ? -1 : meth ? prog_inflate(z + d, csz, o, usz) : (long)csz;
+        if (ol != (long)usz || zcrc(o, usz) != crc) {
+            ksnprintf(m, sizeof m, TR("Beschädigt: %s", "Damaged: %s"), name);
+            sh_put(s, m);
+            bad++;
+        } else {
+            zdirs(path);
+            int r = fsx_write(path, o, usz, fs_now());
+            if (r) {
+                ksnprintf(m, sizeof m, "%s: %s", name, vfs_errstr(r, cfg_lang));
+                sh_put(s, m);
+                bad++;
+            } else {
+                files++;
+                bytes += usz;
+            }
+        }
+        if (meth && o)
+            kfree(o);
+    }
+    kfree(z);
+    ksnprintf(m, sizeof m, TR("%u Dateien (%ld KB) nach %s%s", "%u files (%ld KB) into %s%s"), files,
+              (long)((bytes + 1023) / 1024), dir,
+              bad ? TR(", mit Fehlern", ", with errors") : "");
+    sh_put(s, m);
+}
+
 /* A report of the system, line by line */
 static void sh_report(sh_t *s, int kind) {
     char *b = kmalloc(65536);
@@ -107,6 +254,12 @@ static const struct {
     {"cc", "DATEI.c [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c [-o X.vpk] [-s 60x18] [-t Title]",
      "Übersetzt ein C-Programm zu einem Paket. Ohne Optionen nimmt cc Titel, Größe und Icon aus den #pragma vpk-Zeilen der Quelle (cc ohne Datei: alles).",
      "Compiles a C program into a package. Without options cc takes title, size and icon from the #pragma vpk lines of the source (cc without a file: everything)."},
+    {"build", "[ORDNER] [-k SCHLÜSSEL] [-n NOTIZEN]", "[FOLDER] [-k KEY] [-n NOTES]",
+     "Baut Violyx aus seinem Quellcode (ohne Ordner: der aktuelle) nach ORDNER/build: violyx.img, .iso und .vdi. Mit dem Update-Schlüssel signiert, dazu das Update.",
+     "Builds Violyx from its source code (without a folder: the current one) into FOLDER/build: violyx.img, .iso and .vdi. With the update key signed, and the update."},
+    {"unzip", "DATEI.zip [ORDNER]", "FILE.zip [FOLDER]",
+     "Entpackt ein ZIP-Archiv, ohne Ordner in einen neuen Ordner neben der Datei mit ihrem Namen (z. B. den Quellcode von Violyx, danach: build ORDNER).",
+     "Unpacks a ZIP archive, without a folder into a new folder next to it with its name (for example the source code of Violyx, then: build FOLDER)."},
     {"basic", "DATEI.bas", "FILE.bas", "Startet ein BASIC-Programm (ohne Datei: alle Befehle). Beispiele: /home/Examples.",
      "Starts a BASIC program (without a file: all commands). Examples: /home/Examples."},
     {"df", "", "", "Zeigt den freien Platz der Systemplatte.",
@@ -135,6 +288,8 @@ static const struct {
     {"hole fetch", "ADRESSE", "ADDRESS", "Lädt eine Seite und zeigt Status und Anfang.",
      "Loads a page and shows its status and beginning."},
     {"netdiag", "", "", "Ausführliche Netzwerkdiagnose.", "Detailed network diagnosis."},
+    {"info", "", "", "Zeigt das System auf einen Blick: Prozessor, Speicher, Platte, Bildschirm und mehr.",
+     "Shows the system at a glance: processor, memory, disk, screen and more."},
     {"ver", "", "", "Zeigt die Version.", "Shows the version."},
     {"zeit time", "", "", "Zeigt Datum und Uhrzeit.", "Shows date and time."},
     {"mem", "", "", "Zeigt den Arbeitsspeicher.", "Shows the memory."},
@@ -168,19 +323,21 @@ static void sh_help(sh_t *s, const char *a) {
                                    "Sticks:    eject format usb",
                                    "Programme: install run uninstall web uhr",
                                    "Netz:      netz ping hole netdiag",
-                                   "System:    ver zeit mem geraete sound neustart echo cls",
-                                   "hilfe BEFEHL erklärt einen Befehl. Pfeil hoch: frühere",
-                                   "Eingaben, Tab ergänzt Befehle und Namen. Namen mit",
-                                   "Leerzeichen in Anführungszeichen: cp \"Mein Lied.mp3\" /home"},
+                                   "System:    info ver zeit mem geraete sound neustart echo cls",
+                                   "hilfe BEFEHL erklärt einen Befehl. Pfeile und Bild: blättern,",
+                                   "Shift+Pfeil hoch: frühere Eingaben, Tab ergänzt Befehle und",
+                                   "Namen. Namen mit Leerzeichen in Anführungszeichen:",
+                                   "cp \"Mein Lied.mp3\" /home"},
                           *en[] = {"Files:     dir cd pwd mkdir del cp mv type edit view df",
                                    "Sticks:    eject format usb",
                                    "Programs:  install run uninstall web clock",
                                    "Network:   net ping fetch netdiag",
-                                   "System:    ver time mem devices sound restart echo cls",
-                                   "help COMMAND explains a command. Up arrow: earlier",
-                                   "inputs, Tab completes commands and names. Names with",
-                                   "spaces in quotes: cp \"My song.mp3\" /home"};
-        for (int i = 0; i < 8; i++)
+                                   "System:    info ver time mem devices sound restart echo cls",
+                                   "help COMMAND explains a command. Arrows and Page: scroll,",
+                                   "Shift+Up: earlier inputs, Tab completes commands and names.",
+                                   "Names with spaces in quotes:",
+                                   "cp \"My song.mp3\" /home"};
+        for (int i = 0; i < 9; i++)
             sh_put(s, TR(de[i], en[i]));
         return;
     }
@@ -371,6 +528,11 @@ static void sh_exec(sh_t *s) {
         web_app_open(*a ? a : 0);
     else if ((!strcmp(c, "neustart") || !strcmp(c, "restart") || !strcmp(c, "reboot"))) {
         reboot();
+    } else if (!strcmp(c, "hallo") && !*a) { /* not in the help: a small surprise */
+        sh_put(s, "hey!");
+    } else if (!strcmp(c, "info")) {
+        sh_report(s, REP_INFO);
+        snd_tone(1320, 45, 25, 0, 0); /* a short beep: here it is */
     } else if (!strcmp(c, "mem")) {
         sh_report(s, REP_MEM);
     } else if ((!strcmp(c, "zeit") || !strcmp(c, "time"))) {
@@ -570,8 +732,14 @@ static void sh_exec(sh_t *s) {
                 app_write(p);
         } else
             app_write(0);
-    } else if (!strcmp(c, "cc")) {
-        /* the files become whole paths from here, the rest goes to the compiler as it is */
+    } else if (!strcmp(c, "cc") || !strcmp(c, "build")) {
+        /* the files become whole paths from here, the rest goes to the compiler as it is; build
+         * is cc with the source folder of Violyx (cc builds the system when it gets a folder) */
+        static char ba[VFS_PATH];
+        if (c[0] == 'b' && (!*a || *a == '-')) { /* the folder first: cc gets its rights from it */
+            ksnprintf(ba, sizeof ba, *a ? ". %s" : ".", a);
+            a = ba;
+        }
         static char cl[VFS_PATH];
         int n = 0, err = 0, raw_next = 0;
         cl[0] = 0;
@@ -617,6 +785,30 @@ static void sh_exec(sh_t *s) {
                 int r = prog_open("cc", cl);
                 if (r < 0)
                     sh_err(s, r);
+            }
+        }
+    } else if (!strcmp(c, "unzip")) {
+        char w1[VFS_PATH], w2[VFS_PATH];
+        const char *r = a;
+        int k = 0;
+        while (*r && *r != ' ' && k < VFS_PATH - 1)
+            w1[k++] = *r++;
+        w1[k] = 0;
+        while (*r == ' ')
+            r++;
+        if (!w1[0])
+            sh_put(s, TR("unzip DATEI.zip [ORDNER]", "unzip FILE.zip [FOLDER]"));
+        else if (!sh_path(s, w1, p)) {
+            if (*r)
+                sh_path(s, r, w2) ? (void)0 : sh_unzip(s, p, w2);
+            else { /* next to it, named like it without .zip */
+                strlcpy_(w2, p, VFS_PATH);
+                size_t l = strlen(w2);
+                if (l > 4 && (!strcmp(w2 + l - 4, ".zip") || !strcmp(w2 + l - 4, ".ZIP")))
+                    w2[l - 4] = 0;
+                else if (l + 7 < VFS_PATH)
+                    memcpy(w2 + l, "-unzip", 7);
+                sh_unzip(s, p, w2);
             }
         }
     } else if (!strcmp(c, "view") || !strcmp(c, "bild")) {
@@ -837,7 +1029,13 @@ static void sh_draw(win_t *w) {
             while (m > 0 && b[m - 1] == ' ')
                 m--;
             b[m] = 0;
-            ctext(w, 0, y, CO_T, b);
+            if (b[0] == 1 && !b[1]) /* from "info": the 16 colours of the scheme */
+                for (int c = 0; c < 16; c++) {
+                    cput(w, c * 3, y, ' ', AT(c, c));
+                    cput(w, c * 3 + 1, y, ' ', AT(c, c));
+                }
+            else
+                ctext(w, 0, y, CO_T, b);
         }
     }
     char pr[40];
@@ -877,7 +1075,13 @@ static void sh_key(win_t *w, key_t k) {
         s->ic = 0;
     else if (k.key == K_END)
         s->ic = s->il;
-    else if (k.key == K_UP || k.key == K_DOWN) { /* earlier inputs */
+    /* (Ctrl+arrows move the window) */
+    else if ((k.key == K_UP || k.key == K_DOWN) && !(k.mods & M_SHIFT)) { /* scroll by a line */
+        if (k.key == K_UP && s->top < s->n - 1)
+            s->top++;
+        else if (k.key == K_DOWN && s->top > 0)
+            s->top--;
+    } else if (k.key == K_UP || k.key == K_DOWN) { /* Shift: earlier inputs */
         if (k.key == K_UP && s->hp > 0)
             s->hp--;
         else if (k.key == K_DOWN && s->hp < s->hn)

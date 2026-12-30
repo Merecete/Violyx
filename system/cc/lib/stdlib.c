@@ -9,14 +9,22 @@
 
 int errno;
 
-/* ---------- memory: a list of free blocks in address order, neighbours are joined ---------- */
+/* ---------- memory ----------
+ * Small blocks (up to 1 KB) come in sizes of 16 bytes, each size with a list of its free blocks:
+ * malloc and free take no time, however many there are (the compiler and vas make hundreds of
+ * thousands). They are cut from pieces of 64 KB and stay small blocks. Bigger blocks are in a
+ * list of free blocks in address order, where neighbours are joined. */
 typedef struct blk {
     size_t size; /* bytes after the header */
     struct blk *next;
 } blk;
 #define HDR   16
 #define ALIGN 16
-static blk *freel;
+#define SMALL 1024
+static blk *freel;               /* big free blocks, in address order */
+static blk *bins[SMALL / ALIGN + 1]; /* small free blocks by size */
+static char *sp, *se;            /* the rest of the current piece for small blocks */
+static void big_free(blk *b);
 static void *grow(size_t n) {
     size_t want = n + HDR;
     if (want < 65536)
@@ -26,20 +34,15 @@ static void *grow(size_t n) {
     if (!b)
         return 0;
     b->size = want - HDR;
-    free((char *)b + HDR);
+    big_free(b);
     return b;
 }
-void *malloc(size_t n) {
-    if (n > ((size_t)1 << 40))
-        return 0;
-    n = (n + ALIGN - 1) & ~(size_t)(ALIGN - 1);
-    if (!n)
-        n = ALIGN;
+static void *big_malloc(size_t n) {
     for (int tries = 0; tries < 2; tries++) {
         blk **pp = &freel;
         for (blk *b = freel; b; pp = &b->next, b = b->next)
             if (b->size >= n) {
-                if (b->size >= n + HDR + 32) { /* split */
+                if (b->size >= n + HDR + SMALL + ALIGN) { /* split: the rest stays big */
                     blk *r = (blk *)((char *)b + HDR + n);
                     r->size = b->size - n - HDR;
                     r->next = b->next;
@@ -57,10 +60,35 @@ void *malloc(size_t n) {
     }
     return 0;
 }
-void free(void *p) {
-    if (!p)
-        return;
-    blk *b = (blk *)((char *)p - HDR), *prev = 0, *cur = freel;
+void *malloc(size_t n) {
+    if (n > ((size_t)1 << 40))
+        return 0;
+    n = (n + ALIGN - 1) & ~(size_t)(ALIGN - 1);
+    if (!n)
+        n = ALIGN;
+    if (n > SMALL)
+        return big_malloc(n);
+    blk *b = bins[n / ALIGN];
+    if (b) {
+        bins[n / ALIGN] = b->next;
+        b->next = 0;
+        return (char *)b + HDR;
+    }
+    if ((size_t)(se - sp) < n + HDR) { /* a new piece; the rest of the old one is lost */
+        char *p = big_malloc(65536 - HDR);
+        if (!p)
+            return 0;
+        sp = p;
+        se = p + 65536 - HDR;
+    }
+    b = (blk *)sp;
+    sp += n + HDR;
+    b->size = n;
+    b->next = 0;
+    return (char *)b + HDR;
+}
+static void big_free(blk *b) {
+    blk *prev = 0, *cur = freel;
     while (cur && cur < b) {
         prev = cur;
         cur = cur->next;
@@ -78,6 +106,17 @@ void free(void *p) {
         prev->size += HDR + b->size;
         prev->next = b->next;
     }
+}
+void free(void *p) {
+    if (!p)
+        return;
+    blk *b = (blk *)((char *)p - HDR);
+    if (b->size <= SMALL) {
+        b->next = bins[b->size / ALIGN];
+        bins[b->size / ALIGN] = b;
+        return;
+    }
+    big_free(b);
 }
 void *calloc(size_t n, size_t s) {
     if (s && n > ((size_t)1 << 40) / s)

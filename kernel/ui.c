@@ -1048,11 +1048,28 @@ static void tick_all(void) {
             z[i]->app->tick(z[i]);
     prog_dirty = 1;
 }
+/* The last key: the screen saver starts after the chosen time without one, on the desktop as in
+ * menus, dialogs, the programs overview and the spindle */
+static u64 ui_input;
+static int saver_due(void) {
+    return cfg_saver && ticks - ui_input >= (u64)saver_min[cfg_swait] * 6000;
+}
 int ui_wait(key_t *k) {
     u64 t = ticks + 4;
     for (;;) {
-        if (key_poll(k))
+        if (key_poll(k)) {
+            ui_input = ticks;
             return 1;
+        }
+        /* not while a program waits for this dialog: it must not run a second one */
+        if (saver_due() && !prog_active()) {
+            int f = ui_keys_free;
+            ui_keys_free = 0;
+            saver_run(cfg_saver);
+            ui_keys_free = f;
+            ui_input = ticks;
+            return 0; /* the menu or dialog draws itself again */
+        }
         tick_all(); /* the clock keeps running while a menu is open */
         if (shot_save() || (shot_until && ticks >= shot_until)) {
             if (ticks >= shot_until)
@@ -2077,7 +2094,8 @@ static int win_key(key_t k) {
 }
 int ui_keys_free;
 void ui_run(void) {
-    u64 nf = 0, input = ticks;
+    u64 nf = 0;
+    ui_input = ticks;
     for (;;) {
         ui_render();
         present();
@@ -2090,14 +2108,14 @@ void ui_run(void) {
                 saver_try[0] = 0;
                 ui_keys_free = 0;
                 saver_run_file(t);
-                input = ticks;
+                ui_input = ticks;
                 continue;
             }
             /* screen saver after the chosen time without a key */
-            if (cfg_saver && ticks - input >= (u64)saver_min[cfg_swait] * 6000) {
+            if (saver_due()) {
                 ui_keys_free = 0;
                 saver_run(cfg_saver);
-                input = ticks;
+                ui_input = ticks;
                 continue;
             }
             win_t *tw = win_top();
@@ -2130,7 +2148,7 @@ void ui_run(void) {
         ui_keys_free = 1;
         prog_bg();
         ui_keys_free = 0; /* menus and dialogs of the system: no program sees the keys */
-        input = ticks;
+        ui_input = ticks;
         if (k.key == K_REBOOT) {
             a_reboot();
             continue;
