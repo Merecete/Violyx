@@ -8,8 +8,8 @@ underneath. It boots on UEFI with its own boot loader Boot-Cat, goes online, pla
 internet radio, shows pictures and runs games, all without a mouse. You write a program, press
 F8, and it runs.
 
-This project was created with the help of AI. It is written in C and x86-64 assembly, Python is
-used for the build tools.
+This project was created with the help of AI. It is written in C and x86-64 assembly. Violyx
+builds itself from its source code; on Linux, Python is used for the build tools.
 
 ![Violyx boot logo](docs/logo.png)
 
@@ -39,8 +39,8 @@ feeling to the PC you already own.
   and only when a program you allowed asks to.
 - **Carry it or install it:** a USB stick with Violyx is a complete system, not a live system:
   what you save stays on it. Or install it on the PC's own drive, next to Windows or on its own.
-- **Small, but complete:** 256 colours on a grid of 8x16-pixel characters, enlarged to fit the
-  screen (640x400 or more). No GPU needed, always fast.
+- **Small, but complete:** 256 colours on a grid of 8x16-pixel characters in its own font VX-16,
+  enlarged to fit the screen (640x400 or more). No GPU needed, always fast.
 
 ## What's inside
 
@@ -64,7 +64,7 @@ feeling to the PC you already own.
 - Installer for the entire disk or next to Windows or another system
 - Partitions: see every disk, delete, make, format (VioFS, FAT32, exFAT), reduce and expand
   partitions, Windows (NTFS) included, so Violyx can be installed next to it without starting
-  Windows first
+  Windows first; writes images such as `violyx.img` onto USB sticks and SD cards and checks them
 - Updates over the internet or from a `.vup` file, signed and checked, the previous version stays
   and can be started again
 
@@ -93,8 +93,11 @@ feeling to the PC you already own.
 
 - Built-in C compiler and Violyx BASIC (commands in English and German): write a program in
   Write and start it with F8, or build it in the Console with `cc`, right on Violyx
-- The compiler optimizes with QBE, so programs built in Violyx run about as fast as those built
-  with gcc and the SDK
+- The compiler is all Violyx's own: front end, optimizing backend and assembler. Programs built
+  in Violyx run about as fast as those built with gcc and the SDK
+- **Violyx builds itself:** `build` in the Console turns the source code of Violyx into
+  `violyx.img`, `.iso` and `.vdi`, kernel, boot loader and all programs included, byte for byte
+  the same as the build on Linux. `unzip` unpacks the source package
 - Examples for BASIC and C in `/home/Examples`
 - [SDK](sdk/README.md) in C with one header, `violyx.h`: text grid with 256 colours, pictures,
   keyboard, files, dialogs, network and HTTPS, sound, recording and screen savers
@@ -106,7 +109,7 @@ feeling to the PC you already own.
 
 ## Try it
 
-Download `Violyx_v0.5.3.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
+Download `Violyx_v0.6.0.iso` from the [Releases](../../releases) page. Violyx needs UEFI.
 
 **VirtualBox:** create a VM with type *Other/Unknown (64-bit)* and 512 MB memory, turn on
 *Enable EFI* under System, and start it from the ISO. For internet, choose the network adapter
@@ -115,21 +118,21 @@ Download `Violyx_v0.5.3.iso` from the [Releases](../../releases) page. Violyx ne
 **QEMU:**
 
 ```sh
-qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.5.3.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-output
+qemu-system-x86_64 -bios OVMF.fd -cdrom Violyx_v0.6.0.iso -m 512 -nic user,model=e1000 -device intel-hda -device hda-output
 ```
 
 On a Mac with Homebrew, use `-bios "$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd"`.
 
-**Real PC:** write `Violyx_v0.5.3.img` to a USB stick (for example with Rufus in DD mode, this
-erases the stick), turn off Secure Boot and start from the stick. To install Violyx on the
-internal drive, choose System > Install.
+**Real PC:** write `Violyx_v0.6.0.img` to a USB stick (for example with Rufus in DD mode, or in
+Violyx with System > Partitions; this erases the stick), turn off Secure Boot and start from the
+stick. To install Violyx on the internal drive, choose System > Install.
 
 Once it runs, **F1** shows the help and **F2** all programs. All keys are in the
 [guide](docs/guide.md).
 
 ## Build it yourself
 
-On Linux, you need git, gcc, make, nasm, binutils, clang, lld and python3:
+On Linux, you need git, gcc, make, binutils, clang, lld and python3:
 
 ```sh
 git clone https://github.com/Merecete/Violyx.git
@@ -139,13 +142,23 @@ make
 
 The finished images are in the `build` folder.
 
+In Violyx, nothing else is needed: put the source package (`Violyx_v0.6.0_Quellcode.zip`) into
+`/home` and type in the Console:
+
+```
+unzip Violyx_v0.6.0_Quellcode.zip
+build Violyx_v0.6.0_Quellcode
+```
+
+The images are then in `Violyx_v0.6.0_Quellcode/build`.
+
 ## Limitations
 
 - UEFI only, no start on old BIOS computers
 - The browser has no JavaScript and no style sheets, many modern sites will not work
 - Network cards: Intel E1000, I217/I218/I219 and Realtek RTL8125B/RTL8126 only, no Wi-Fi
 - Internet radio plays MP3 and Ogg Vorbis, not AAC or Opus
-- One monitor, no sound over HDMI
+- One monitor; sound over HDMI only with Intel graphics of the Haswell and Broadwell generations
 - Installing next to another system needs a GPT disk
 - Windows (NTFS) is only reduced to the end of its last data, nothing is moved
 
