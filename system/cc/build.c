@@ -225,6 +225,16 @@ static void write_if_changed(const char *p, const void *d, u64 n) {
         write_file(p, d, n);
 }
 
+/* text as Python reads it: Windows line ends (\r\n) become \n, as when the source comes from
+ * Git on Windows or from a ZIP made there */
+static void crlf(char *t) {
+    char *o = t;
+    for (char *p = t; *p; p++)
+        if (!(p[0] == '\r' && p[1] == '\n'))
+            *o++ = *p;
+    *o = 0;
+}
+
 /* the C files of a folder, sorted by name */
 static int cmpstr(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
@@ -560,6 +570,7 @@ static void write_vpk(const char *path, const u8 *elf, size_t elen, const vpkinf
 static void gen_font(void) {
     char *p = src("fonts/vx-16-cp437.bdf");
     char *t = (char *)must_read(p, 0);
+    crlf(t);
     static int g[256][16], have[256];
     memset(have, 0, sizeof have);
     memset(g, 0, sizeof g);
@@ -605,6 +616,7 @@ static void gen_font(void) {
 static void gen_icons(void) {
     char *p = src("tools/mkicons.py");
     char *t = (char *)must_read(p, 0);
+    crlf(t);
     int col[256];
     for (int i = 0; i < 256; i++)
         col[i] = -1;
@@ -815,6 +827,7 @@ static void gen_licences(void) {
 static u8 *cp437_file(const char *rel, size_t *n) {
     char *p = src(rel);
     char *t = (char *)must_read(p, 0);
+    crlf(t);
     buf_t b = {0};
     if (to_cp437(t, &b))
         die(TR("%s: Zeichen ohne CP437", "%s: a character without CP437"), p);
