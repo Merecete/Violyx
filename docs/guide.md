@@ -85,10 +85,14 @@ Enter makes the window as big as the screen. H (or B) uses the picture as backgr
 The Programs menu lists the overview and all open windows, so you can jump to any of them.
 
 In the Console: `dir`, `cd`, `pwd`, `mkdir`, `del`, `mv`, `cp`, `type`, `edit`, `view`, `clock`,
-`df`, `grow`, `eject`, `format`, `usb`, `sound`, `devices`, `netdiag`, `install`, `run`, `uninstall`, `cc` and
-more. `help` lists them by topic and `help cp` explains one. Up and Down recall earlier inputs, Left/Right, Home/End
-and Del edit the line, and Tab completes commands, folders and file names. Names with spaces go
-in quotes: `cp "My song.mp3" /drives/usb1`.
+`df`, `grow`, `eject`, `format`, `usb`, `sound`, `devices`, `netdiag`, `info`, `install`, `run`,
+`uninstall`, `cc`, `unzip`, `build` and more. `help` lists them by topic and `help cp` explains
+one. `info` shows the system at a glance: processor, memory, disk, screen, sound and the colours
+of the scheme. `unzip FILE.zip` unpacks a ZIP archive into a new folder next to it with its name
+(`unzip FILE.zip FOLDER` into another one). Up and Down scroll the output line by line,
+Shift+Up and Shift+Down recall earlier inputs, Left/Right, Home/End and Del edit the line, and
+Tab completes commands, folders and file names. Names with spaces go in quotes:
+`cp "My song.mp3" /drives/usb1`.
 
 Written to a USB stick, the image has only 32 MB for your files. At the first start Violyx offers
 to grow this data area to the whole stick; your files are kept. Later the command `grow` does the
@@ -140,7 +144,9 @@ sound** switches it off and on, Enter on that row plays it. It is quiet when the
 Every program plays on a sound channel of its own, and Violyx mixes them together: music in
 XZN, the sounds of a game and the startup sound can all be heard at the same time.
 
-Volume and output (Automatic, Speakers or HDMI) are in **System → Settings**. The
+Volume and output (Automatic, Speakers or HDMI) are in **System → Settings**. Sound over HDMI
+works with Intel graphics of the Haswell and Broadwell generations (for example an Intel NUC of
+the 5th generation), also through a KVM switch and above Full HD. The
 `sound` command lists all sound chips and recording devices with their state and plays a short
 test. Above that it shows what it measured since the last time: how much music was delivered,
 whether a program's music ran out, and whether the mixer came too late.
@@ -252,8 +258,9 @@ updated.
 ## Screen savers
 
 Under **System → Settings → Screen saver** choose one of five screen savers and under **Wait**
-how long Violyx waits without a key press (1 to 30 minutes). Enter on the screen saver row shows
-a preview. Any key ends the screen saver; the key itself is not passed on. Music in XZN keeps
+how long Violyx waits without a key press (1 to 30 minutes). It also starts while the programs
+overview, a menu, a dialog or the spindle is open. Enter on the screen saver row shows a
+preview. Any key ends the screen saver; the key itself is not passed on. Music in XZN keeps
 playing. A new Violyx starts with the Violyx logo as screen saver.
 
 More screen savers are in the Violyx App Store under Screen savers. They are installed like
@@ -526,9 +533,35 @@ The compiler is Violyx's own, from the front end to the assembler, and writes th
 directly. It optimizes: local variables stay in registers, constants and repeated expressions are
 worked out once, calculations are moved out of loops, and small functions are built into the
 places that call them. Programs built in Violyx run about as fast as those built with gcc and the
-SDK. Variable-length arrays and `alloca` work; inline assembly and labels as values do not, and
-`long double` is the same as `double`. It runs like a normal program: it can read and write
-the folder of the source, `/home`, `/downloads` and `/drives`, but not `/system`.
+SDK. What a program does not use of the C library is left out, so small programs stay small.
+Variable-length arrays, `alloca` and inline assembly in the form of gcc (`__asm__` with
+operands) work; labels as values do not, and `long double` is the same as `double`. It runs like
+a normal program: it can read and write the folder of the source, `/home`, `/downloads` and
+`/drives`, but not `/system`.
+
+## Building Violyx in Violyx
+
+Violyx builds itself from its source code, with nothing but its own compiler: the kernel, the
+boot loader Boot-Cat, all programs and the images. Put the source package
+(`Violyx_vX_Quellcode.zip`) into `/home`, a stick or a card, and type in the Console:
+
+    unzip Violyx_v0.6.0_Quellcode.zip
+    build Violyx_v0.6.0_Quellcode
+
+`build` without a folder takes the current one. The C compiler opens and shows every file as it
+is compiled, then the images are made. They are in the folder `build` inside the source:
+`violyx.img` (for a USB stick or SD card), `violyx.iso` (for a CD or a virtual machine) and
+`violyx.vdi` (VirtualBox). They are byte for byte the same as those built on Linux. The build
+needs about 250 MB of free space and, depending on the PC, a few minutes up to about 20
+minutes.
+
+With the secret update key, `build FOLDER -k KEYFILE` signs the kernel as a release does, and
+`build/update` gets the update (`Violyx_vX.vup` and `update.txt`); `-n NOTES` adds the "What's
+new" part of a release notes file. Whoever has the key can make updates that every Violyx
+accepts, so keep it on a stick of its own and plug it in only for the build. Without the key the
+images are unsigned, like a Violyx built on Linux without it.
+
+An image goes onto a stick or card with **System → Partitions** (see Partitions).
 
 ## Language and keyboard layout
 
@@ -583,9 +616,14 @@ what can be done with the chosen partition or free area:
 - **Delete:** type `DELETE`.
 - **New partition** in a free area, and a **new partition table** (GPT) for a whole disk, which
   deletes all partitions on it (type `DELETE`).
+- **Write an image onto the whole disk:** choose a disk image such as `violyx.img`, type `WRITE`.
+  Everything on the disk is overwritten; afterwards every sector is read back and checked. The
+  copy of the partition table moves to the end of the disk, so the rest of a big stick can be
+  used for partitions. Not possible onto the disk Violyx runs from, a CD, a disk too small for the
+  image, or the stick the image lies on.
 
-In German the words are `FORMATIEREN`, `VERKLEINERN`, `VERGRÖSSERN` and `LÖSCHEN` (`OE`
-works for `Ö`). Nothing is written before the word is typed. The partitions Violyx is running
+In German the words are `FORMATIEREN`, `VERKLEINERN`, `VERGRÖSSERN`, `LÖSCHEN` and
+`SCHREIBEN` (`OE` works for `Ö`). Nothing is written before the word is typed. The partitions Violyx is running
 from are protected; its own data partition can only be expanded.
 
 A new VioFS, FAT32 or exFAT partition is ready in `/drives` as soon as Partitions is closed (see
