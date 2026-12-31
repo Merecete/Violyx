@@ -1884,6 +1884,16 @@ static Ref addr(Ref r) {
             Ref x = ireg(m.base, KL);
             return newmem(x, 0, 0, m.disp, -1, -1);
         }
+        if (RK(m.base) == RCON && !m.index) {
+            /* a constant or symbol as the base (a part of a global struct): fold it in */
+            Ref a = addr(m.base);
+            if (fits32(mem[RV(a)].disp + m.disp) && !mem[RV(a)].base) {
+                mem[RV(a)].disp += m.disp;
+                return a;
+            }
+            Ref x = ireg(m.base, KL);
+            return newmem(x, 0, 0, m.disp, -1, -1);
+        }
         return newmem(m.base, m.index, m.scale, m.disp, m.con, m.slot);
     }
     if (RK(r) == RCON) {
