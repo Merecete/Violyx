@@ -12,7 +12,7 @@
  * Written for Violyx. The tables at the start are data of the standard ISO/IEC 11172-3
  * (synthesis window, Huffman codes); everything is computed in float.
  * Header only; needs <math.h>.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VXMP3_H
 #define VXMP3_H
 #include <math.h>

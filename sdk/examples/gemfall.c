@@ -1,6 +1,6 @@
 /* Gemfall - a falling gem puzzle for Violyx.
    SPDX-License-Identifier: BSD-3-Clause
-   Copyright (c) 2026, Merecete
+   Copyright (c) 2026-2027, Merecete
    Three gems fall as a column. Left/Right move it, Up or Space rolls the gems, Down drops faster.
    Three or more of a colour in a row, a column or a diagonal vanish, and the gems above fall:
    that can set off a chain. Now and then a magic column comes: where it lands, every gem of the
@@ -319,7 +319,7 @@ static void gem_px(uint8_t *im, int iw, int x0, int y0, int g, int c, int lit) {
 }
 static const char *const bsd[] = {
     "Gemfall",
-    "Copyright (c) 2026, Merecete",
+    "Copyright (c) 2026-2027, Merecete",
     "",
     "Redistribution and use in source and binary forms, with or without",
     "modification, are permitted provided that the following conditions",
@@ -359,7 +359,7 @@ static void draw_info(void) {
         for (int i = 0; i < bw; i++)
             vx_put(x + i, y + j, ' ', bg);
     if (info == 1) {
-        const char *l[] = {"Gemfall", "Version 1.0", "(c) 2026 Merecete",
+        const char *l[] = {"Gemfall", "Version 1.0", "(c) 2026-2027 Merecete",
                            en ? "Licence: BSD-3-Clause" : "Lizenz: BSD-3-Clause"};
         int ly[] = {1, 3, 5, 6};
         for (int i = 0; i < 4; i++)

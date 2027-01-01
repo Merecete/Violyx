@@ -5,6 +5,7 @@
  *
  *   cc /home/spiel.c [-o /home/spiel.vpk] [-t Title] [-s 60x18] [-i icon.png] [-D NAME[=VALUE]]
  *      [-I folder] [-S]
+ *   cc /home/spiel.bas [-o ...]                a BASIC program as machine code (basic.c)
  *   cc /home/violyx [-k KEYFILE] [-n NOTES]   builds Violyx itself from its source (build.c)
  *
  * The program icon: -i gives a PNG (24x24, other sizes are scaled). Without -i, cc looks for
@@ -15,10 +16,13 @@
  * The headers and the C library are built into the compiler, so it needs nothing else. */
 #include "front/fe.h"
 #include <libgen.h>
+#include <strings.h>
 #include <stdbool.h>
 #include "vas.h"
 #include "violyx.h"
 #include "ccdata.h" /* made by tools/mkccdata.py: headers and the library as assembly */
+#include "basic.h"  /* Violyx-BASIC: its programs as machine code (basic.c) */
+extern const char bas_rt_text[], bas_net_text[]; /* its runtime and network part (ccbasic.s) */
 
 static char *base_file; /* the first file: errors in it go to Write with their line */
 
@@ -63,7 +67,9 @@ static void usage(void) {
               "in icons/ oder ../icons/. Die Quelle kann selbst nennen, wie das Programm\n"
               "wird: #pragma vpk title \"Spiel\", size 60x18, version, author, icon,\n"
               "text, saver und source \"lib/teil.c\" für weitere C-Dateien. Header aus\n"
-              "Bibliotheken anderer liegen im Ordner lib/ neben der Quelle.\n",
+              "Bibliotheken anderer liegen im Ordner lib/ neben der Quelle.\n"
+              "BASIC: cc spiel.bas macht Maschinencode daraus; Titel, Größe und Icon\n"
+              "kommen aus TITEL, FENSTER und SYMBOL am Anfang des Programms.\n",
               "Usage: cc FILE.c [MORE.c ...] [-o PROGRAM.vpk] [-t Title] [-s 60x18]\n"
               "       [-i icon.png] [-v 1.0] [-a Author] [-saver] [-D NAME] [-I dir] [-S]\n"
               "In the Console: cc game.c   then: run game.vpk or install game.vpk\n"
@@ -71,7 +77,9 @@ static void usage(void) {
               "in icons/ or ../icons/. The source can say itself what the program becomes:\n"
               "#pragma vpk title \"Game\", size 60x18, version, author, icon, text, saver\n"
               "and source \"lib/part.c\" for more C files. Headers of libraries of others\n"
-              "go in the folder lib/ next to the source.\n"));
+              "go in the folder lib/ next to the source.\n"
+              "BASIC: cc game.bas makes machine code of it; title, size and icon come\n"
+              "from TITLE, SCREEN and ICON at the start of the program.\n"));
     exit(1);
 }
 /* the 256-byte header of a .vpk, see sdk/mkvpk.py */
@@ -312,9 +320,56 @@ int main(int argc, char **argv) {
             sprintf(icon, "%s/%s", d, pv_icon);
     }
     size_t il = strlen(in);
-    if (il < 3 || strcmp(in + il - 2, ".c")) {
-        printf(TR("%s: eine C-Datei (.c) angeben\n", "%s: give a C file (.c)\n"), in);
+    int bas = il > 4 && !strcasecmp(in + il - 4, ".bas");
+    if (!bas && (il < 3 || strcmp(in + il - 2, ".c"))) {
+        printf(TR("%s: eine C-Datei (.c) oder ein BASIC-Programm (.bas) angeben\n",
+                  "%s: give a C file (.c) or a BASIC program (.bas)\n"), in);
         exit(1);
+    }
+    /* BASIC: read now, so that SCREEN, TITLE and ICON at its start give the package its size, title
+       and icon (as when Violyx installs a BASIC program) */
+    char *bas_asm = 0;
+    int bas_net = 0;
+    if (bas) {
+        long sz = __os_fsize(in);
+        FILE *bf = sz >= 0 && sz < (2 << 20) ? fopen(in, "rb") : 0;
+        if (!bf) {
+            printf(TR("%s: Datei nicht gefunden\n", "%s: file not found\n"), in);
+            exit(1);
+        }
+        char *src = malloc((size_t)sz + 2);
+        long got = (long)fread(src, 1, (size_t)sz, bf);
+        fclose(bf);
+        printf(TR("Übersetze %s ...\n", "Compiling %s ...\n"), in);
+        bas_info bi;
+        const char *msg;
+        int e = bas_compile(src, got, EN, &bas_asm, &msg, &bi);
+        if (e) {
+            printf(TR("Fehler in Zeile %d: %s\n", "Error in line %d: %s\n"), e, msg);
+            char m[400];
+            snprintf(m, sizeof m, "ERR %d\t%s\n", e, msg);
+            cc_report(m);
+            exit(1);
+        }
+        bas_net = bi.net;
+        bas_info *bp = &bi;
+        if (!title && bp->title)
+            title = strdup(bp->title);
+        if (!version && bp->version) /* the Info window: version and (c) author */
+            version = strdup(bp->version);
+        if (!author && bp->author)
+            author = strdup(bp->author);
+        if (!sized) { /* the window at the start; SCREEN in the program makes it bigger */
+            cols = bp->cols ? bp->cols : 70, rows = bp->rows ? bp->rows : 20;
+            cols = cols < 20 ? 20 : cols > 76 ? 76 : cols;
+            rows = rows < 5 ? 5 : rows > 20 ? 20 : rows;
+        }
+        if (!icon && bp->icon) {
+            char *d = dirname(strdup(in));
+            icon = bp->icon[0] == '/' ? strdup(bp->icon) : malloc(strlen(d) + strlen(bp->icon) + 2);
+            if (bp->icon[0] != '/')
+                sprintf(icon, "%s/%s", d, bp->icon);
+        }
     }
     /* program name from the file name */
     char *bn = basename(strdup(in));
@@ -336,12 +391,14 @@ int main(int argc, char **argv) {
     if (!title)
         title = deftitle;
     if (!out) {
-        out = malloc(il + 3); /* "x.c" becomes "x.vpk": two more bytes */
-        memcpy(out, in, il - 2);
-        strcpy(out + il - 2, ".vpk");
+        size_t sl = il - (bas ? 4 : 2); /* "x.c" or "x.bas" becomes "x.vpk" */
+        out = malloc(sl + 5);
+        memcpy(out, in, sl);
+        strcpy(out + sl, ".vpk");
     }
 
-    printf(TR("Übersetze %s ...\n", "Compiling %s ...\n"), in);
+    if (!bas)
+        printf(TR("Übersetze %s ...\n", "Compiling %s ...\n"), in);
     long t0 = vx_ms();
     /* the compiler: for each file its own folder, the -I folders, lib/ next to the main source, then
      * the built-in headers; each file starts with nothing of the one before */
@@ -353,6 +410,11 @@ int main(int argc, char **argv) {
     char *as = 0;
     size_t asl = 0;
     for (int f = 0; f < nsrc; f++) {
+        if (bas) { /* already in machine language */
+            srcas[f] = bas_asm;
+            nsrc = 1;
+            break;
+        }
         if (f)
             printf("  %s\n", srcs[f]);
         fe_reset();
@@ -397,12 +459,25 @@ int main(int argc, char **argv) {
     }
 
     /* assembling: start, mathematics, the C library (one file per part) and the program in one go */
-    vas_file fs[24 + 96];
+    vas_file fs[256 + 96];
     int nf = 0;
     fs[nf++] = (vas_file){"crt.s", embedded_text("/cc/lib/crt.s")};
     for (int i = 0; i < cc_nfiles && nf < 23; i++)
         if (!strncmp(cc_files[i].path, "/cc/lib/", 8) && strcmp(cc_files[i].path, "/cc/lib/crt.s"))
             fs[nf++] = (vas_file){cc_files[i].path + 8, cc_files[i].data};
+    if (bas) { /* the runtime of BASIC, and HTTPS only for programs that go online */
+        fs[nf++] = (vas_file){"basic_rt.s", bas_rt_text};
+        if (bas_net) { /* its files, each one on its own for vas (their local labels) */
+            char *t = strdup(bas_net_text);
+            for (char *f = t; f && nf < 250;) {
+                char *e = strstr(f, "#@file\n");
+                if (e)
+                    *e = 0;
+                fs[nf++] = (vas_file){"basic_net.s", f};
+                f = e ? e + 7 : 0;
+            }
+        }
+    }
     for (int f = 0; f < nsrc; f++)
         fs[nf++] = (vas_file){srcs[f], srcas[f]};
     vas_opts op = {0x640000400000ull, "_start", 0};

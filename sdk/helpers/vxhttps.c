@@ -280,14 +280,19 @@ static int lower_eq(const char *a, const char *b, int n) {
 }
 long vxh_get(const char *host, const char *path, const char *headers, char *buf, long max,
              vxh_res *r) {
+    return vxh_request("GET", host, 443, path, headers, 0, 0, buf, max, r);
+}
+long vxh_request(const char *method, const char *host, int port, const char *path, const char *headers,
+                 const char *body, long blen, char *buf, long max, vxh_res *r) {
     r->status = 0;
     r->err[0] = 0;
+    r->location[0] = 0;
     if (max < 2)
         return -1;
     uint32_t ip;
     int e = vx_resolve(host, &ip);
     if (!e)
-        e = vx_connect(ip, 443);
+        e = vx_connect(ip, port);
     if (e) {
         if (e == VX_DENIED)
             msg(r, "Darf nicht ins Internet", "Not allowed to go online");
@@ -327,23 +332,44 @@ long vxh_get(const char *host, const char *path, const char *headers, char *buf,
         goto out;
     }
     /* the request */
-    static char q[1024];
+    static char q[3072];
     int k = 0;
-    const char *parts[] = {"GET ", path, " HTTP/1.1\r\nHost: ", host,
+    char cl[48] = "";
+    if (body) { /* Content-Length: n */
+        char d[24];
+        int nd = 0;
+        long v = blen;
+        do
+            d[nd++] = (char)('0' + v % 10);
+        while ((v /= 10));
+        const char *t = "Content-Length: ";
+        int c = 0;
+        while (*t)
+            cl[c++] = *t++;
+        while (nd)
+            cl[c++] = d[--nd];
+        cl[c++] = '\r', cl[c++] = '\n', cl[c] = 0;
+    }
+    const char *parts[] = {method, " ", path, " HTTP/1.1\r\nHost: ", host,
                            "\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
-                           headers ? headers : "", "\r\n"};
+                           body && !headers ? "Content-Type: application/x-www-form-urlencoded\r\n" : "",
+                           cl, headers ? headers : "", "\r\n"};
     for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++)
         for (const char *s = parts[i]; *s && k < (int)sizeof q - 1; s++)
             q[k++] = *s;
-    for (int o = 0; o < k;) {
-        int x = mbedtls_ssl_write(&ssl, (const unsigned char *)q + o, (size_t)(k - o));
-        if (x == MBEDTLS_ERR_SSL_WANT_READ || x == MBEDTLS_ERR_SSL_WANT_WRITE)
-            continue;
-        if (x < 0) {
-            msg(r, "Senden fehlgeschlagen", "Sending failed");
-            goto out;
+    for (int pass = 0; pass < 2; pass++) { /* the header, then the body */
+        const char *w = pass ? body : q;
+        long wl = pass ? (body ? blen : 0) : k;
+        for (long o = 0; o < wl;) {
+            int x = mbedtls_ssl_write(&ssl, (const unsigned char *)w + o, (size_t)(wl - o));
+            if (x == MBEDTLS_ERR_SSL_WANT_READ || x == MBEDTLS_ERR_SSL_WANT_WRITE)
+                continue;
+            if (x < 0) {
+                msg(r, "Senden fehlgeschlagen", "Sending failed");
+                goto out;
+            }
+            o += x;
         }
-        o += x;
     }
     /* the answer, up to max - 1 bytes */
     long got = 0;
@@ -372,12 +398,24 @@ long vxh_get(const char *host, const char *path, const char *headers, char *buf,
     }
     r->status = (buf[9] - '0') * 100 + (buf[10] - '0') * 10 + (buf[11] - '0');
     int chunked = 0;
-    for (long i = 0; i < h; i++)
-        if ((i == 0 || buf[i - 1] == '\n') && lower_eq(buf + i, "transfer-encoding:", 18)) {
+    for (long i = 0; i < h; i++) {
+        if (i && buf[i - 1] != '\n')
+            continue;
+        if (lower_eq(buf + i, "transfer-encoding:", 18)) {
             for (long j = i + 18; j + 7 <= h && buf[j] != '\n'; j++)
                 if (lower_eq(buf + j, "chunked", 7))
                     chunked = 1;
         }
+        if (lower_eq(buf + i, "location:", 9)) {
+            long j = i + 9;
+            while (j < h && buf[j] == ' ')
+                j++;
+            int c = 0;
+            while (j < h && buf[j] != '\r' && buf[j] != '\n' && c < (int)sizeof r->location - 1)
+                r->location[c++] = buf[j++];
+            r->location[c] = 0;
+        }
+    }
     long o = 0;
     if (!chunked) {
         memmove(buf, buf + h, (size_t)(got - h));

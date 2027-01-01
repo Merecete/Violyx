@@ -1,5 +1,5 @@
 /* lex.c: memory, names, files and tokens.
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 
 /* ---------- memory ---------- */

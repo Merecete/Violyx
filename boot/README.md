@@ -44,4 +44,4 @@ convention through `__attribute__((ms_abi))`.
 Files: `bootcat.c` (the loader), `efi.h` (the parts of UEFI it uses). The font is VX-16, the
 system font of Violyx (fonts/vx-16-cp437.bdf).
 
-Copyright (c) 2026, Merecete. BSD-3-Clause.
+Copyright (c) 2026-2027, Merecete. BSD-3-Clause.

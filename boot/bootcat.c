@@ -8,7 +8,7 @@
  * from, modules, EFI system table and EFI memory map. A kernel of 0.5.1 or older (the previous
  * version after an update) gets the same in the older form it expects (old_answer).
  *
- * Copyright (c) 2026, Merecete
+ * Copyright (c) 2026-2027, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #include "efi.h"
 #include "../kernel/vxboot.h"

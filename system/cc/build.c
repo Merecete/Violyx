@@ -12,7 +12,7 @@
  * Boot-Cat checks signatures and OUT/update gets the update (.vup and update.txt), as
  * make KEY=... and make update do. The steps are those of the Makefile; keep both in step.
  *
- * Copyright (c) 2026, Merecete
+ * Copyright (c) 2026-2027, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #include <stdarg.h>
 #include <stdint.h>
@@ -34,6 +34,7 @@
 #endif
 
 int cc_icon(const char *path, unsigned char out[576]);
+#include "../../sdk/examples/basic_net.h" /* the root of the network part of BASIC */
 
 typedef unsigned char u8; /* u64 comes from fe.h */
 
@@ -642,7 +643,7 @@ static void gen_icons(void) {
         die("tools/mkicons.py: BUILTIN");
     buf_t b = {0};
     bstr(&b, "/* Program icons, 24x24 pixels in 256 colours, 0 is transparent. Made by tools/mkicons.py\n"
-             " * from the drawings there, (c) 2026 Merecete (BSD-3-Clause) */\n");
+             " * from the drawings there, (c) 2026-2027 Merecete (BSD-3-Clause) */\n");
     for (char *q = bl + 12; q < be; q++) {
         if (*q != '"')
             continue;
@@ -897,6 +898,14 @@ static void gen_basex(void) {
         {"BASIC/clock.bas", "en", "sdk/examples/basic/clock.bas"},
         {"BASIC/farben.bas", "de", "sdk/examples/basic/farben.bas"},
         {"BASIC/colours.bas", "en", "sdk/examples/basic/colours.bas"},
+        {"BASIC/grafik.bas", "de", "sdk/examples/basic/grafik.bas"},
+        {"BASIC/graphics.bas", "en", "sdk/examples/basic/graphics.bas"},
+        {"BASIC/musik.bas", "de", "sdk/examples/basic/musik.bas"},
+        {"BASIC/music.bas", "en", "sdk/examples/basic/music.bas"},
+        {"BASIC/daten.bas", "de", "sdk/examples/basic/daten.bas"},
+        {"BASIC/data.bas", "en", "sdk/examples/basic/data.bas"},
+        {"BASIC/wetter.bas", "de", "sdk/examples/basic/wetter.bas"},
+        {"BASIC/weather.bas", "en", "sdk/examples/basic/weather.bas"},
         {"C/hello.c", "", "sdk/examples/home/hello.c"},
         {"C/hello.png", "", "sdk/icons/hello.png"},
         {"C/worm.c", "", "sdk/examples/home/worm.c"},
@@ -2078,6 +2087,39 @@ static void build_libc(void) {
         cf[n].d = strip_loc(libc.f[i].text, &cf[n].n);
         n++;
     }
+    /* Violyx-BASIC for cc spiel.bas: its runtime, and its network part: vxhttps with as much of
+       Mbed TLS as vxh_request needs, cut out by the gc of vas (the same as in the Makefile) */
+    flags fb = f;
+    fadd_inc(&fb, "sdk/helpers");
+    flags fr = fb;
+    fadd_def(&fr, "BAS_HTTPS");
+    char *basrt = compile("sdk/examples/basic_rt.h", &fr);
+    flags fnet = fb;
+    fadd_inc(&fnet, "third_party/mbedtls/include");
+    fadd_inc(&fnet, "kernel/mbed_port");
+    fadd_inc(&fnet, "build");
+    fadd_def(&fnet, "MBEDTLS_CONFIG_FILE=\"violyx_tls_config.h\"");
+    asmset na = {0};
+    aadd(&na, "root.s", xstrdup(BAS_NETROOT));
+    acompile(&na, "sdk/helpers/vxhttps.c", &fnet);
+    acompile(&na, "sdk/helpers/vxogg.c", &fnet); /* its memory */
+    list ml = {0};
+    cfiles(&ml, root, "third_party/mbedtls/library");
+    acompile_all(&na, &ml, &fnet);
+    vas_result vr;
+    memset(&vr, 0, sizeof vr);
+    char *basnet = vas_gc_bundle(na.f, na.n, 1, "bas_netroot", &vr);
+    if (!basnet)
+        die("BASIC: %s", vr.err ? vr.err : "network part");
+    afree(&na, 0);
+    free(na.f);
+    for (int k = 0; k < 2; k++) { /* for ccbasic.s, which takes them with .incbin */
+        size_t ln;
+        char *t = (char *)strip_loc(k ? basnet : basrt, &ln), *p = outp(k ? "cc/basic_net.txt" : "cc/basic_rt.txt");
+        write_file(p, t, ln);
+        free(t), free(p);
+    }
+    free(basrt), free(basnet);
     char *o = outp("cc/ccdata.h");
     gen_ccdata(o, "cc", cf, n);
     free(o);
@@ -2102,20 +2144,22 @@ static void build_cc(void) {
     fadd_def(&f, "VIOLYX");
     static const char *cs[] = {"system/cc/front/lex.c", "system/cc/front/pp.c", "system/cc/front/parse.c",
                                "system/cc/front/gen.c", "system/cc/front/fe.c", "system/cc/driver.c",
-                               "system/cc/icon.c", "system/cc/vas.c", "system/cc/vbe.c", "system/cc/build.c"};
+                               "system/cc/icon.c", "system/cc/vas.c", "system/cc/vbe.c", "system/cc/basic.c",
+                               "system/cc/build.c"};
     asmset a = {0};
     flags fb = f;
     fadd_inc(&fb, "boot");
     fadd_inc(&fb, "third_party/mbedtls/include");
     fadd_def(&fb, "MBEDTLS_CONFIG_FILE=\"bc_mbed_config.h\"");
-    for (int i = 0; i < 10; i++)
-        acompile(&a, cs[i], i == 9 ? &fb : &f);
+    for (int i = 0; i < 11; i++)
+        acompile(&a, cs[i], i == 10 ? &fb : &f);
     static const char *bm[] = {"sha256", "bignum", "bignum_core", "ecp", "ecp_curves", "ecdsa", "platform",
                                "platform_util", "constant_time", "asn1parse", "asn1write"};
     for (int i = 0; i < 11; i++) {
         char *p = fmt("third_party/mbedtls/library/%s.c", bm[i]);
         acompile(&a, p, &fb);
     }
+    afile(&a, "system/cc/ccbasic.s"); /* the runtime of BASIC for its programs */
     int own = a.n;
     add_libc(&a);
     size_t n;
@@ -2143,7 +2187,7 @@ static void build_apps(void) {
         const char *name, *title, *version, *icon;
         int cols, rows, big;
     } A[] = {
-        {"basic", "BASIC", 0, "┌────┐|│ 10 │|└────┘", 70, 20, 0},
+        {"basic", "BASIC", 0, "┌────┐|│ 10 │|└────┘", 70, 20, 2},
         {"snake", "Snake", "1.1", " ~~~~ |  ~~@ |      ", 60, 19, 0},
         {"bricks", "Bricks", "1.1", "##  ##|  ##  |  O   ", 60, 19, 0},
         {"novastrike", "Laser-Defence", 0, "  V   |  :   | /A\\ ", 60, 19, 0},
@@ -2156,7 +2200,20 @@ static void build_apps(void) {
         char *s = fmt("sdk/examples/%s.c", A[i].name);
         if (!A[i].big)
             acompile(&a, s, &f);
-        else {
+        else if (A[i].big == 2) {
+            /* BASIC: HTTPS for HOLE$ and SENDE$, with Mbed TLS and the root certificates */
+            flags fx = f;
+            fadd_inc(&fx, "third_party/mbedtls/include");
+            fadd_inc(&fx, "kernel/mbed_port");
+            fadd_inc(&fx, "build");
+            fadd_def(&fx, "MBEDTLS_CONFIG_FILE=\"violyx_tls_config.h\"");
+            acompile(&a, s, &fx);
+            acompile(&a, "sdk/helpers/vxhttps.c", &fx);
+            acompile(&a, "sdk/helpers/vxogg.c", &fx); /* the memory of vxhttps */
+            list ml = {0};
+            cfiles(&ml, root, "third_party/mbedtls/library");
+            acompile_all(&a, &ml, &fx);
+        } else {
             /* XZN: Ogg Vorbis, HTTPS with Mbed TLS and the root certificates */
             flags fx = f;
             fadd_inc(&fx, "third_party/vorbis/include");

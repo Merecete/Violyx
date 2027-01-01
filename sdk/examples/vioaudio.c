@@ -1,5 +1,5 @@
 /* Vio-Audio for Violyx - a sound editor for the keyboard, in the spirit of Audacity.
-   Copyright (c) 2026, Merecete
+   Copyright (c) 2026-2027, Merecete
    SPDX-License-Identifier: BSD-3-Clause
 
    Opens WAV, MP3, OGG and FLAC, records from the microphone, cuts, copies and pastes, has
@@ -2055,7 +2055,7 @@ static const char *ed_key(int i) {
 static const char *const lic[] = {
     "BSD 3-Clause License",
     "",
-    "Copyright (c) 2026, Merecete",
+    "Copyright (c) 2026-2027, Merecete",
     "",
     "Redistribution and use in source and binary forms, with or without",
     "modification, are permitted provided that the following conditions",
@@ -2208,7 +2208,7 @@ static void draw_overlay(int cols, int rows) {
     clipped_text(x + 2, y + 5, T("Oeffnet WAV, MP3, OGG und FLAC, nimmt vom Mikrofon auf,", "Opens WAV, MP3, OGG and FLAC, records from the microphone,"), w - 4, bg);
     clipped_text(x + 2, y + 6, T("schneidet, hat Effekte und speichert WAV, FLAC und OGG.", "edits, has effects and saves WAV, FLAC and OGG."), w - 4, bg);
     clipped_text(x + 2, y + 8, "Version 1.0", w - 4, dim);
-    clipped_text(x + 2, y + 9, "(c) 2026 Merecete", w - 4, dim);
+    clipped_text(x + 2, y + 9, "(c) 2026-2027 Merecete", w - 4, dim);
     clipped_text(x + 2, y + 10, T("Veroeffentlicht unter der BSD 3-Clause License.", "Released under the BSD 3-Clause License."), w - 4, dim);
     clipped_text(x + 2, y + 11, T("Vorbis-Codec: libvorbis (Xiph.org)", "Vorbis codec: libvorbis (Xiph.org)"), w - 4, dim);
     vx_text(x + 2, y + 13, T(" L Lizenz ", " L Licence "), btn);

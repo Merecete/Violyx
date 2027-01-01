@@ -1,6 +1,7 @@
 /* Host test for Violyx-BASIC (sdk/examples/basic.c): runs a .bas program without Violyx.
  *   basictest PROGRAM.bas [KEYS]
- * KEYS are typed one after the other: \n is Enter, ~L ~R ~U ~D the arrows, ~W waits 1 s.
+ * KEYS are typed one after the other: \n is Enter, ~L ~R ~U ~D the arrows, ~W waits 1 s, ~M1 to
+ * ~M9 an item of the program's menu.
  * When the program waits for a key and none is left, the test ends. The screen is printed at
  * the end, then the result line Write would get. Time runs virtually. */
 #include <stdio.h>
@@ -52,6 +53,11 @@ static int next_key(void) {
     if (*keys == '\n') {
         keys++;
         return VK_ENTER;
+    }
+    if (keys[0] == '~' && keys[1] == 'M' && keys[2] >= '1' && keys[2] <= '9') { /* ~M1: menu item 1 */
+        int n = keys[2] - '1';
+        keys += 3;
+        return VK_MENU + n;
     }
     if (keys[0] == '~' && keys[1]) {
         char c = keys[1];
@@ -169,10 +175,22 @@ uint8_t vx_rgb(int r, int g, int b) { return (uint8_t)(16 + 36 * (r * 5 / 255) +
 void vx_show(void) {}
 void vx_title(const char *s) { (void)s; }
 void *vx_alloc(size_t n) { return calloc(1, n); }
+void vx_pixcell(int x, int y, int ix, int iy) {
+    if (x >= 0 && y >= 0 && x < GW && y < GH)
+        grid[y][x] = 0xDB; /* a block: the picture is there */
+    (void)ix, (void)iy;
+}
+int vx_resolve(const char *name, uint32_t *ip) { (void)name, (void)ip; return -1; }
+int vx_connect(uint32_t ip, int port) { (void)ip, (void)port; return -1; }
 int vx_random(int n) { return rand() % n; }
+#ifdef BASC /* a program compiled by tools/basc_host.c: the runtime alone */
+#include "../sdk/examples/basic_rt.h"
+int basic_main(void);
+#else
 #define main basic_main
 #include "../sdk/examples/basic.c"
 #undef main
+#endif
 int main(int argc, char **argv) {
     if (argc < 2)
         return 2;

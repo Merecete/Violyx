@@ -857,7 +857,7 @@ static void about_prog(win_t *w, const char *name) {
             text(x + 20 - (int)strlen(c) / 2, y + 5, A_DLG, c);
         }
         if (own) {
-            text(x + 11, y + 5, A_DLG, "(c) 2026 Merecete");
+            text(x + 9, y + 5, A_DLG, "(c) 2026-2027 Merecete");
             text(x + 6, y + 6, A_DLG, TR("Lizenz: BSD-3-Clause", "Licence: BSD-3-Clause"));
             text(x + 4, y + 8, A_SEL, TR(" [ L ] Lizenzen ", " [ L ] Licences "));
             text(x + 23, y + 8, A_SEL, " [ Enter ] ");
@@ -1891,7 +1891,7 @@ void dlg_about(void) {
                               "Keyboard-optimised 64-bit operating system."),
                            TR("Aufgebaut auf einem 256-Farben-Raster.", "Built on a 256-colour grid."),
                            "",
-                           "(c) 2026 Merecete",
+                           "(c) 2026-2027 Merecete",
                            TR("Lizenz: BSD-3-Clause", "Licence: BSD-3-Clause")};
         for (int i = 0; i < 8; i++) /* every line centred inside the frame */
             text(x + (w - ulen(l[i])) / 2, y + 2 + i, i ? A_DLG : AT(C_RAISE, C_NEON), l[i]);

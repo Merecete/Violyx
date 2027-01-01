@@ -2,7 +2,7 @@
 """Builds the small FAT12 image that a UEFI firmware starts from a CD (El Torito): it holds only
 /EFI/BOOT/BOOTX64.EFI. Used for Boot-Cat, the boot loader of Violyx.
 
-Copyright (c) 2026, Merecete
+Copyright (c) 2026-2027, Merecete
 SPDX-License-Identifier: BSD-3-Clause
 
 mkefiimg.py BOOTX64.EFI OUT.img [EFI/BOOT/BOOTX64.EFI]   (the third: another place, for tests)

@@ -9,7 +9,7 @@
  *   void vxv_close(v)
  *
  * Header only; needs malloc and free. The file must stay in memory while it is open.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VXVORBIS_H
 #define VXVORBIS_H
 #include <stdint.h>

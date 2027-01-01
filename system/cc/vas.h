@@ -37,3 +37,7 @@ typedef struct {
 } vas_result;
 
 int vas_build(const vas_file *files, int n, const vas_opts *o, vas_result *r);
+/* the unused pieces of the files blanked out, as the gc of vas_build does (see vas.c) */
+char **vas_gc_text(const vas_file *files, int nf, const char *entry, vas_result *r);
+/* the kept lines of files[from..] as one text without blank lines (bundles carried by cc) */
+char *vas_gc_bundle(const vas_file *files, int nf, int from, const char *entry, vas_result *r);

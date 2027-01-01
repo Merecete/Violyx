@@ -1,7 +1,7 @@
 /* builtins.c: what the code of cc calls for some builtins (__builtin_clz, ctz, popcount and the
  * overflow checks). Without the C library, so that freestanding code (the kernel, the system
  * programs, Boot-Cat) can take it along as it is.
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 /* the bit builtins of the compiler (__builtin_clz, ctz, popcount) */
 int __vx_clz(unsigned long x) {
     int n = 0;

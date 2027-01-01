@@ -14,7 +14,10 @@ BASIC-Programm" oder "Neues C-Programm". Dort zeigt
 ALS PROGRAMM INSTALLIEREN
 Im Menü von Schreiben: "Als Programm installieren". Dann steht das
 Programm in der Programmübersicht (F2). Ein C-Programm vorher
-einmal mit F8 übersetzen.
+einmal mit F8 übersetzen. Ein BASIC-Programm kann vorher
+Maschinencode werden: "BASIC als .vpk übersetzen" im selben Menü
+macht spiel.vpk, das viel schneller läuft und BASIC nicht braucht;
+"Als Programm installieren" nimmt dann dieses.
 
 EIN EIGENES SYMBOL
 Ein PNG-Bild mit dem Namen des Programms daneben wird sein Symbol

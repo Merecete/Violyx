@@ -1,5 +1,5 @@
 /* fe.c: the front end as a whole, for driver.c.
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 
 void fe_init(void) {

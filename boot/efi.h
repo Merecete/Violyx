@@ -1,6 +1,6 @@
 /* The parts of UEFI that Boot-Cat uses, written down from the UEFI specification.
  *
- * Copyright (c) 2026, Merecete
+ * Copyright (c) 2026-2027, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #pragma once
 #include <stdint.h>

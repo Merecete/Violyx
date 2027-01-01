@@ -3,7 +3,7 @@
  * The page layout follows RFC 3533. Pages are cut the way the reference library cuts them
  * (a page closes after about 4 KB once it holds four packets, or at 255 segments; the first page
  * holds only the first packet), so an encoder writes the same bytes as before.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #include <ogg/ogg.h>
 #include <stdlib.h>
 #include <string.h>

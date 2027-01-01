@@ -251,9 +251,9 @@ static const struct {
     {"edit", "[DATEI]", "[FILE]", "Öffnet die Datei in Schreiben.", "Opens the file in Write."},
     {"view bild", "DATEI", "FILE", "Öffnet ein Bild im Bildbetrachter.",
      "Opens a picture in the image viewer."},
-    {"cc", "DATEI.c [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c [-o X.vpk] [-s 60x18] [-t Title]",
-     "Übersetzt ein C-Programm zu einem Paket. Ohne Optionen nimmt cc Titel, Größe und Icon aus den #pragma vpk-Zeilen der Quelle (cc ohne Datei: alles).",
-     "Compiles a C program into a package. Without options cc takes title, size and icon from the #pragma vpk lines of the source (cc without a file: everything)."},
+    {"cc", "DATEI.c|.bas [-o X.vpk] [-s 60x18] [-t Titel]", "FILE.c|.bas [-o X.vpk] [-s 60x18] [-t Title]",
+     "Übersetzt ein C- oder BASIC-Programm zu einem Paket. Ohne Optionen nimmt cc Titel, Größe und Icon aus den #pragma vpk-Zeilen (C) oder TITEL, FENSTER und SYMBOL am Anfang (BASIC) (cc ohne Datei: alles).",
+     "Compiles a C or BASIC program into a package. Without options cc takes title, size and icon from the #pragma vpk lines (C) or TITLE, SCREEN and ICON at the start (BASIC) (cc without a file: everything)."},
     {"build", "[ORDNER] [-k SCHLÜSSEL] [-n NOTIZEN]", "[FOLDER] [-k KEY] [-n NOTES]",
      "Baut Violyx aus seinem Quellcode (ohne Ordner: der aktuelle) nach ORDNER/build: violyx.img, .iso und .vdi. Mit dem Update-Schlüssel signiert, dazu das Update.",
      "Builds Violyx from its source code (without a folder: the current one) into FOLDER/build: violyx.img, .iso and .vdi. With the update key signed, and the update."},
@@ -1120,7 +1120,7 @@ static void sh_open(const char *dir) {
             strlcpy_(s->cwd, "/drives", VFS_PATH);
     }
     sh_put(s, TR("Violyx " VERSION " - Konsole", "Violyx " VERSION " - Console"));
-    sh_put(s, "(c) 2026 Merecete");
+    sh_put(s, "(c) 2026-2027 Merecete");
     sh_put(s, TR("Tippe hilfe zum Auflisten der Befehle", "Type help for a list of commands"));
     sh_put(s, "");
     win_t *mw = win_open(TR("Konsole", "Console"), 8, 4, 64, 15, &sh_app, s);

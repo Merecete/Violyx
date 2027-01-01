@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The program icons of Violyx: 24x24 pixels in the 256 colours of the screen.
 
-Copyright (c) 2026, Merecete
+Copyright (c) 2026-2027, Merecete
 SPDX-License-Identifier: BSD-3-Clause
 
 Each icon is drawn below as 24 lines of 24 letters, the letters stand for colours (COL). A dot is
@@ -792,7 +792,7 @@ if __name__ == "__main__":
     hdr, folder = sys.argv[1], sys.argv[2]
     with open(hdr, "w") as f:
         f.write("/* Program icons, 24x24 pixels in 256 colours, 0 is transparent. Made by tools/mkicons.py\n"
-                " * from the drawings there, (c) 2026 Merecete (BSD-3-Clause) */\n")
+                " * from the drawings there, (c) 2026-2027 Merecete (BSD-3-Clause) */\n")
         for n in BUILTIN:
             p = pixels(n)
             f.write(f"static const unsigned char icon_{n}[576] = {{\n")

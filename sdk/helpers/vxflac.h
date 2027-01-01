@@ -10,7 +10,7 @@
  *
  * An ID3v2 tag in front is skipped. 16-bit output keeps the upper 16 bits of deeper samples.
  * Header only; needs malloc and free.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VXFLAC_H
 #define VXFLAC_H
 #include <stdint.h>

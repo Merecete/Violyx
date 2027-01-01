@@ -10,12 +10,18 @@
 typedef struct {
     int status;    /* HTTP status, 0 = no answer */
     char err[80];  /* what went wrong, in English or German like the system */
+    char location[400]; /* vxh_request: where a redirect (status 301 to 308) points, or "" */
 } vxh_res;
 /* GET https://host/path. headers: more header lines ("Name: value\r\n" each) or 0. The body
  * (without the HTTP header, chunks put together) goes into buf; returns its length, < 0 on
  * an error. buf gets a 0 at the end, so max must be one more than the longest body. */
 long vxh_get(const char *host, const char *path, const char *headers, char *buf, long max,
              vxh_res *r);
+/* Any request: method "GET" or "POST" (or another), the port (443 for the usual one), body with
+ * blen bytes (or 0), sent with Content-Length. Otherwise as vxh_get; r->location names the
+ * target of a redirect, which is not followed here. */
+long vxh_request(const char *method, const char *host, int port, const char *path, const char *headers,
+                 const char *body, long blen, char *buf, long max, vxh_res *r);
 /* SHA-1 of n bytes into o (20 bytes), for checksums like the MusicBrainz disc ID */
 void vxh_sha1(const void *b, size_t n, unsigned char *o);
 /* ---------- Streams (internet radio) ----------

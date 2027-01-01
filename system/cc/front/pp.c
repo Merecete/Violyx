@@ -1,7 +1,7 @@
 /* pp.c: the preprocessor. Tokens go through as a list; an #include puts the tokens of the file in
  * front of the rest, a macro its replacement. Each token carries the set of macros that made it
  * (the "hide set"): those are not expanded in it again (Prosser's algorithm).
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 
 typedef struct Macro {

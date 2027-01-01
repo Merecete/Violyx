@@ -2,7 +2,7 @@
  * expects: bit packing (oggpack_*), packets into pages (ogg_stream_packetin, _pageout, _flush),
  * pages back into packets (ogg_sync_*, ogg_stream_pagein, _packetout).
  * Written for Violyx; the code is in sdk/helpers/vxoggframe.c.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VX_OGG_H
 #define VX_OGG_H
 #include <stddef.h>

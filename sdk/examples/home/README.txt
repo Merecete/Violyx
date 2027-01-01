@@ -14,7 +14,9 @@ BASIC.
 INSTALL AS A PROGRAM
 In the menu of Write: "Install as program". Then the program is in
 the Programs overview (F2). Compile a C program with F8 once
-before.
+before. A BASIC program can become machine code first: "Compile
+BASIC to .vpk" in the same menu makes game.vpk, which runs much
+faster and needs no BASIC; "Install as program" then takes that.
 
 AN ICON OF ITS OWN
 A PNG picture with the name of the program next to it becomes its

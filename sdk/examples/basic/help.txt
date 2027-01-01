@@ -24,6 +24,8 @@ OUTPUT AND INPUT
   SCREEN 60, 20        (FENSTER) the size of the window in characters
   TITLE "Game"         (TITEL)   the title of the window
   ICON "game.png"      (SYMBOL)  its icon, when it is installed
+  VERSION "1.0"        (VERSION) version and author for the Info window,
+  AUTHOR "2027 Lea"    (AUTOR)   when it is compiled to a .vpk
   CURSOR ON / OFF      (CURSOR AN / AUS)
 
 DECISIONS
@@ -91,15 +93,74 @@ FILES (in the folder of the program, or /home/...)
   T$ = LOAD$("list.txt")     (LADE$)      EXISTS("list.txt")    (EXISTIERT)
   LINES(T$) (ZEILENZAHL)     LINE$(T$, 2) (ZEILE$)  the second line
 
+DATA IN THE PROGRAM
+  DATA 1, 2.5, "Text", word  (DATEN)   values in the program, anywhere
+  READ A, B, T$, W$          (LIES)    the next value, one after the other
+  RESTORE [label]            (ZURÜCKSETZEN)  from the start, or from a label
+
+GRAPHICS
+  GRAPHICS [ON | OFF] (GRAFIK)  the window becomes a picture: every cell
+       shows 4 x 8 pixels, 80 x 25 cells are 320 x 200. Top left is 0, 0.
+       Text written afterwards stands in its cells over the picture (until
+       CLS). The first drawing command turns GRAPHICS on by itself.
+  PSET x, y [, c]                      (PUNKT)     one pixel
+  LINE x1, y1, x2, y2 [, c]            (LINIE)     a line
+  RECT x1, y1, x2, y2 [, c, 1]         (RECHTECK)  filled with 1
+  CIRCLE x, y, r [, c, 1]              (KREIS)
+  ELLIPSE x, y, rx, ry [, c, 1]        (ELLIPSE)
+  TRIANGLE x1,y1, x2,y2, x3,y3 [, c, 1] (DREIECK)
+  PAINT x, y [, c]                     (MALE)      fills an area
+  POINT(x, y) (PUNKTFARBE)   WIDTH (BREITE)   HEIGHT (HÖHE): pixels
+  SHOW                       (ZEIGE) shows the picture now; afterwards only
+       at SHOW, WAIT and keys: so nothing flickers while drawing
+  Without a colour c the one of COLOR is used.
+
+PICTURES AND SPRITES
+  LOADIMAGE n, "pic.png"     (LADEBILD)    PNG, JPEG, GIF, BMP; picture 0-63
+  GETIMAGE n, x1,y1, x2,y2   (NIMMBILD)    a part of the picture becomes n
+                                           (colour 0 is transparent)
+  DRAWIMAGE n, x, y          (ZEICHNEBILD) draws a picture into the graphics
+  SPRITE n, x, y [, pic]     (FIGUR)       moves a sprite over the picture,
+                                           the picture under it stays
+  SPRITE n OFF               (FIGUR n AUS)
+  HIT(a, b) (TRIFFT)  1 when two sprites touch (pixel by pixel)
+  IMAGEWIDTH(n) (BILDBREITE)  IMAGEHEIGHT(n) (BILDHÖHE)
+
+MUSIC AND SOUND
+  PLAY "T120 O4 L4 C D E F G2" (SPIELE)  notes, up to 4 voices:
+       PLAY "C E G", "C2 G2". C D E F G A B (or H), # sharp, - flat,
+       a length after it (1 2 4 8 16 32, dots make it longer), R or P rest,
+       O octave, < > an octave down/up, L length, T tempo,
+       V volume 0-100, W wave (0 square, 1 triangle, 2 saw, 3 noise)
+  SOUND Hz, ms, volume, wave (TON)  PLAYING (SPIELT) 1 while it sounds
+  PLAYFILE "song.mp3"        (SPIELEDATEI) WAV or MP3 in the background
+  STOPSOUND                  (STILLE)      music and sounds off
+
+INTERNET
+  T$ = GET$("https://...")         (HOLE$)   the answer of a web page
+  T$ = POST$(address$, data$)      (SENDE$)  sends data, the answer
+  NETSTATUS (NETZSTATUS) 200 = fine, 0 = no connection
+  NETERROR$ (NETZFEHLER$) what went wrong
+  JSON$(T$, "main.temp")  a value out of JSON, also "list[2].name"
+
+PROGRAM MENU
+  MENU "Game|>New game|>Sound on/off|*Info"   (MENÜ)  the program's menu in the
+       menu bar (F10). Items with > belong to the item above, *Info shows
+       name, version and licence. A choice comes like a key: INKEY$ and
+       WAITKEY$ give "MENU1", "MENU2" ... (in their order)
+
 SCREEN
   COLS (SPALTEN)  ROWS (ZEILEN)  POSX  POSY  RGB(255, 128, 0)
   Colours 0 to 15 follow the colour scheme (9 violet, 10 neon, 12 pink,
   14 orchid, 15 bright), 16 to 255 are fixed colours.
 
-INSTALL AS A PROGRAM
+INSTALL OR COMPILE AS A PROGRAM
   In Write, in the menu (F10): "Install as program". Then it is in the
   Programs overview (F2). Violyx takes the window size and the title from
   SCREEN and TITLE at the start of the program. An icon of its own: a PNG
   picture with the name of the program next to it (game.bas and game.png)
   or ICON "picture.png" at the start, 24x24 pixels. Without a picture it
   gets the icon of BASIC.
+  "Compile BASIC to .vpk" (or cc game.bas in the Console) makes machine
+  code of it: game.vpk runs much faster and needs no BASIC. Afterwards
+  "Install as program" installs that version.

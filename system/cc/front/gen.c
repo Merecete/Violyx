@@ -1,7 +1,7 @@
 /* gen.c: the tree into the intermediate language of vbe (temporaries, blocks, one instruction a line,
  * in the form QBE made known), and the data of the program as assembly.
  * Every local variable gets a slot (alloc); the backend keeps in registers what it can.
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 
 static Buf *il, *dat, tys;

@@ -10,7 +10,7 @@
  *   regalloc  graph colouring with coalescing (George/Appel), spilling where needed
  *   emit      the frame and the assembly text
  *
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>

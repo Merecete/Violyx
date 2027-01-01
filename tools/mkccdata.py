@@ -4,6 +4,11 @@ PATH is where the compiler sees the file (/cc/include/stdio.h), FILE where it is
 Assembly loses its .loc and .file lines, which only serve debuggers."""
 import sys
 
+if sys.argv[1] == "--strip":  # mkccdata.py --strip IN.s OUT: the assembly without .loc and .file lines
+    data = open(sys.argv[2], "rb").read()
+    keep = [l for l in data.split(b"\n") if not (l.strip().startswith(b".loc ") or l.strip().startswith(b".file "))]
+    open(sys.argv[3], "wb").write(b"\n".join(keep))
+    sys.exit(0)
 out = sys.argv[1]
 args = sys.argv[2:]
 pre = "cc"  # --name=lic gives lic_file, lic_files, lic_nfiles (the licence texts of the kernel)

@@ -1,5 +1,5 @@
 /* Vio-Island - a small island in the synthwave look of Violyx, to walk around in.
-   Copyright (c) 2026, Merecete
+   Copyright (c) 2026-2027, Merecete
    SPDX-License-Identifier: BSD-3-Clause
    Arrows walk and turn, Shift runs, M switches the music on and off, F the full screen. The Arcade Bar in the
    south west can be entered through its door. Everything is drawn by the program itself:
@@ -2129,7 +2129,7 @@ static int overlay, lic_top; /* 1 Info, 2 licence */
 static const char *const lic[] = {
     "BSD 3-Clause License",
     "",
-    "Copyright (c) 2026, Merecete",
+    "Copyright (c) 2026-2027, Merecete",
     "",
     "Redistribution and use in source and binary forms, with or without",
     "modification, are permitted provided that the following conditions",
@@ -2201,7 +2201,7 @@ static void draw_info(int cols, int rows, int mode) {
     vx_text(x + 2, y + 5, en ? "Visit the Arcade Bar, the Diner and Violyx Computer." : "Besuche die Arcade Bar, das Diner und Violyx Computer.", bg);
     vx_text(x + 2, y + 6, en ? "The music is made by the program while it plays." : "Die Musik erzeugt das Programm, waehrend es spielt.", bg);
     vx_text(x + 2, y + 8, "Version 1.0", dim);
-    vx_text(x + 2, y + 9, "(c) 2026 Merecete", dim);
+    vx_text(x + 2, y + 9, "(c) 2026-2027 Merecete", dim);
     vx_text(x + 2, y + 10, en ? "Released under the BSD 3-Clause License." : "Veroeffentlicht unter der BSD 3-Clause License.", dim);
     vx_text(x + 2, y + 12, en ? " L Licence " : " L Lizenz ", btn);
     const char *c = en ? " Other key: close " : " Andere Taste: schliessen ";

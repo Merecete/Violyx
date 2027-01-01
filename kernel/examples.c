@@ -4,7 +4,7 @@
  * of Violyx: when it changes in the settings, the examples nobody has changed are swapped for
  * the ones in the other language, changed ones stay as they are.
  *
- * Copyright (c) 2026, Merecete
+ * Copyright (c) 2026-2027, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #include "os.h"
 #include "examples.h"

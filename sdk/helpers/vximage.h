@@ -12,7 +12,7 @@
  * Before including: VXI_MALLOC(n) and VXI_FREE(p) (default malloc and free), VXI_MAX_DIM (largest
  * width or height, default 30000). Memory is given back in the reverse order it was taken, so
  * a simple stack allocator gets everything back.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VXIMAGE_H
 #define VXIMAGE_H
 #include <stddef.h>

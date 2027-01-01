@@ -10,7 +10,7 @@
  * Only what the old Boot-Cat wrote is read; the numbers are those it looks for. This file can go
  * once no update from 0.5.1 or older is offered any more.
  *
- * Copyright (c) 2026, Merecete. BSD-3-Clause, see LICENSE. */
+ * Copyright (c) 2026-2027, Merecete. BSD-3-Clause, see LICENSE. */
 #include "os.h"
 #include "vxboot.h"
 

@@ -3,7 +3,7 @@
  * 24x24, transparent pixels (alpha below one half) stay transparent, all others take the
  * nearest of the 240 colours of the screen.
  *
- * Copyright (c) 2026, Merecete
+ * Copyright (c) 2026-2027, Merecete
  * SPDX-License-Identifier: BSD-3-Clause */
 #include <stdio.h>
 #include <stdlib.h>

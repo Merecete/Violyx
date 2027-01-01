@@ -129,7 +129,7 @@ CCFE    = lex pp parse gen fe
 CCU     = -O2 -ffreestanding -fno-stack-protector -fpie -fno-asynchronous-unwind-tables -nostdinc -Isystem/cc/include -Isystem/cc/include-free -isystem $(shell gcc -print-file-name=include) -m64 -march=x86-64 -fno-tree-loop-distribute-patterns -DVIOLYX -DVX_LIBC -Isdk -I$(CCDIR) -I$(CCDIR)/lib -Ibuild/cc -std=gnu11 -w
 # build.c: Violyx from its source code (cc FOLDER), with Mbed TLS for the signature (Boot-Cat's parts)
 CCMB    = sha256 bignum bignum_core ecp ecp_curves ecdsa platform platform_util constant_time asn1parse asn1write
-CCOBJ   = $(patsubst %,build/cc/f_%.o,$(CCFE)) build/cc/driver.o build/cc/build.o $(patsubst %,build/cc/mb_%.o,$(CCMB)) build/cc/icon.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/vbe.o
+CCOBJ   = $(patsubst %,build/cc/f_%.o,$(CCFE)) build/cc/driver.o build/cc/build.o $(patsubst %,build/cc/mb_%.o,$(CCMB)) build/cc/icon.o build/cc/basic.o build/cc/ccbasic.o build/cc/vas.o $(patsubst %,build/cc/l_%.o,$(CCLIB)) build/cc/sdk.o build/cc/crt.o build/cc/fpu.o build/cc/vbe.o
 CCHDR   = $(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h $(CCDIR)/include-free/*.h) sdk/violyx.h sdk/chip.h
 $(CCHOST): $(patsubst %,$(CCDIR)/front/%.c,$(CCFE) host) $(CCDIR)/front/fe.h $(CCDIR)/vbe.c
 	@mkdir -p build/host
@@ -146,12 +146,45 @@ build/cc/lib/violyx.s: sdk/violyx.c sdk/violyx.h $(CCHOST) $(CCHDR)
 build/cc/lib/%.s: $(CCDIR)/lib/%.c $(CCDIR)/lib/sys.h $(CCHOST) $(CCHDR)
 	@mkdir -p build/cc/lib
 	$(CCHOST) -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -I$(CCDIR)/include-free -Isdk -I$(CCDIR)/lib -S -o $@ $<
+# Violyx-BASIC for cc spiel.bas: its runtime, and its network part (vxhttps with as much of Mbed TLS
+# as vxh_request needs, cut out by the gc of vas; build.c makes the same in Violyx)
+CCBI    = -DVX_LIBC -I$(CCDIR)/include -I$(CCDIR)/include-cc -I$(CCDIR)/include-free -Isdk -I$(CCDIR)/lib -Isdk/helpers
+BASRTH  = sdk/examples/basic_rt.h $(wildcard sdk/helpers/*.h)
+build/cc/basic_rt.s: $(BASRTH) $(CCHOST) $(CCHDR)
+	@mkdir -p build/cc
+	$(CCHOST) $(CCBI) -DBAS_HTTPS -S -o $@ $<
+CCBN    = $(CCBI) -I$(MB)/include -Ikernel/mbed_port -Ibuild -DMBEDTLS_CONFIG_FILE='"violyx_tls_config.h"'
+BNETS   = $(patsubst $(MB)/library/%.c,build/cc/net/%.s,$(sort $(wildcard $(MB)/library/*.c)))
+build/cc/net/%.s: $(MB)/library/%.c kernel/mbed_port/violyx_tls_config.h $(CCHOST)
+	@mkdir -p build/cc/net
+	$(CCHOST) $(CCBN) -S -o $@ $<
+build/cc/net/vxhttps.s: sdk/helpers/vxhttps.c sdk/helpers/vxhttps.h build/ca_der.h $(CCHOST)
+	@mkdir -p build/cc/net
+	$(CCHOST) $(CCBN) -S -o $@ $<
+build/host/mkbasnet: tools/mkbasnet.c $(CCDIR)/vas.c $(CCDIR)/vas.h sdk/examples/basic_net.h
+	@mkdir -p build/host
+	gcc -O2 -std=gnu11 -w -I$(CCDIR) -o $@ tools/mkbasnet.c $(CCDIR)/vas.c
+build/cc/net/vxogg.s: sdk/helpers/vxogg.c sdk/helpers/vxogg.h $(CCHOST)
+	@mkdir -p build/cc/net
+	$(CCHOST) $(CCBN) -S -o $@ $<
+build/cc/basic_net.s: build/host/mkbasnet build/cc/net/vxhttps.s build/cc/net/vxogg.s $(BNETS)
+	build/host/mkbasnet $@ build/cc/net/vxhttps.s build/cc/net/vxogg.s $(BNETS)
 build/cc/ccdata.h: $(CCLS) $(CCDIR)/lib/crt_violyx.s $(CCDIR)/lib/fpu.s $(CCHDR) tools/mkccdata.py
 	python3 tools/mkccdata.py $@ $(foreach h,$(wildcard $(CCDIR)/include/*.h $(CCDIR)/include-cc/*.h $(CCDIR)/include-free/*.h) sdk/violyx.h sdk/chip.h,/cc/include/$(notdir $(h))=$(h)) /cc/lib/crt.s=$(CCDIR)/lib/crt_violyx.s /cc/lib/fpu.s=$(CCDIR)/lib/fpu.s $(foreach f,$(CCLS),/cc/lib/$(notdir $(f))=$(f))
 build/cc/f_%.o: $(CCDIR)/front/%.c $(CCDIR)/front/fe.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
-build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/front/fe.h $(CCDIR)/vas.h
+build/cc/driver.o: $(CCDIR)/driver.c build/cc/ccdata.h $(CCDIR)/front/fe.h $(CCDIR)/vas.h $(CCDIR)/basic.h
+	@mkdir -p build/cc
+	$(CC) $(CCU) -c $< -o $@
+build/cc/basic_rt.txt: build/cc/basic_rt.s tools/mkccdata.py
+	python3 tools/mkccdata.py --strip $< $@
+build/cc/basic_net.txt: build/cc/basic_net.s tools/mkccdata.py
+	python3 tools/mkccdata.py --strip $< $@
+build/cc/ccbasic.o: $(CCDIR)/ccbasic.s build/cc/basic_rt.txt build/cc/basic_net.txt
+	@mkdir -p build/cc
+	$(CC) -c $< -o $@
+build/cc/basic.o: $(CCDIR)/basic.c $(CCDIR)/basic.h sdk/examples/basic_front.h
 	@mkdir -p build/cc
 	$(CC) $(CCU) -c $< -o $@
 build/cc/build.o: $(CCDIR)/build.c $(CCDIR)/front/fe.h $(CCDIR)/vas.h kernel/cp437.h boot/bc_mbed_config.h

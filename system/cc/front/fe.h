@@ -6,7 +6,7 @@
  *   parse.c  types, declarations, statements, expressions, constants
  *   gen.c    the intermediate language and the data
  *
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #ifndef FE_H
 #define FE_H
 #include <stdarg.h>

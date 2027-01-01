@@ -45,7 +45,7 @@ VB = ../third_party/vorbis/lib
 VORBIS = helpers/vxogg.c helpers/vxoggframe.c $(addprefix $(VB)/,analysis.c bitrate.c block.c codebook.c envelope.c floor0.c floor1.c info.c lpc.c lsp.c mapping0.c mdct.c psy.c registry.c res0.c sharedbook.c smallft.c vorbisenc.c window.c synthesis.c)
 # Builds all examples into build/
 apps:
-	$(MAKE) APP=examples/basic NAME=basic TITLE=BASIC EXTRA='-Ihelpers/inc' VPKFLAGS='--cols 70 --rows 20 --author Merecete --icon "┌────┐|│ 10 │|└────┘" --icon-png icons/basic.png'
+	$(MAKE) APP=examples/basic NAME=basic TITLE=BASIC HTTPS=1 EXTRA='-Ihelpers/inc -Ihelpers' LIBSRC='helpers/vxogg.c' LIBFLAGS='-include helpers/vxogg.h' VPKFLAGS='--cols 70 --rows 20 --author Merecete --icon "┌────┐|│ 10 │|└────┘" --icon-png icons/basic.png'
 	$(MAKE) APP=examples/hello NAME=hello TITLE=Hello VPKFLAGS='--cols 60 --rows 12 --author Merecete --icon "      | Hi!  |      " --icon-png icons/hello.png'
 	$(MAKE) APP=examples/snake NAME=snake TITLE=Snake VPKFLAGS='--cols 60 --rows 19 --version 1.1 --author Merecete --icon " ~~~~ |  ~~@ |      " --icon-png icons/snake.png'
 	$(MAKE) APP=examples/bricks NAME=bricks TITLE=Bricks VPKFLAGS='--cols 60 --rows 19 --version 1.1 --author Merecete --icon "##  ##|  ##  |  O   " --icon-png icons/bricks.png'

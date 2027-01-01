@@ -3590,7 +3590,7 @@ static void draw_help(void) {
 static int banner_rows;
 static const char *const xzn_lic[] = {
     "BSD 3-Clause License",
-    "Copyright (c) 2026, Merecete",
+    "Copyright (c) 2026-2027, Merecete",
     "Redistribution and use in source and binary forms, with or without",
     "modification, are permitted provided that the following conditions",
     "are met:",
@@ -3653,7 +3653,7 @@ static void draw_about(void) {
     tx(x + 2, y + 8, "Classic media player vibes and cyberpunk aesthetics.", S->hi, S->panel,
        bw - 4);
     tx(x + 2, y + 12, "Violyx Version", S->dim, S->panel, bw - 4);
-    tx(x + 2, y + 13, "(c) 2026 Merecete", S->dim, S->panel, bw - 4);
+    tx(x + 2, y + 13, "(c) 2026-2027 Merecete", S->dim, S->panel, bw - 4);
     tx(x + 2, y + 14, "Released under the BSD 3-Clause License.", S->dim, S->panel, bw - 4);
     const char *l = vx_english() ? "L Licence" : "L Lizenz";
     button(x + 2, y + 15, l, 0);

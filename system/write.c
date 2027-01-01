@@ -5,6 +5,7 @@
  * selected lines. Selection with Shift, Ctrl+C/X/V, undo with Ctrl+Z, find and replace, go to
  * a line. Files with Windows line ends (CR LF) are saved the way they came. */
 #include "common.h"
+#include "cp437.h" /* Unicode and CP437: files in UTF-8 */
 
 #define ED_CAP (1024 * 1024)
 #define TABW   4
@@ -18,7 +19,7 @@ typedef struct {
 typedef struct {
     char *b;
     int len, cur, anc, sel; /* cursor, other end of the selection */
-    int top, col, dirty, crlf, lang, nums, want, help;
+    int top, col, dirty, crlf, utf8, lang, nums, want, help;
     char file[VFS_PATH];
     char find[80], msg[60];
     op_t u[NUNDO];
@@ -224,8 +225,15 @@ static const char *const ctype[] = {"void", "char", "short", "int", "long", "flo
 static const char *const hkey[] = {"if", "elif", "else", "fi", "for", "while", "do", "done", "then", "case", "esac", "in", "def", "class", "return", "import", "from", "as", "with", "try", "except", "finally", "raise", "pass", "break", "continue", "lambda", "and", "or", "not", "is", "None", "True", "False", "yield", "global", "export", "local", "function", "echo", "ifeq", "ifneq", "endif", "include", 0};
 /* BASIC: the commands and functions of Violyx-BASIC in English and German (as there,
    umlauts written as AE OE UE, upper or lower case) */
-static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "IF", "WENN", "THEN", "DANN", "ELSE", "SONST", "ELSEIF", "SONSTWENN", "END", "ENDE", "FOR", "FUER", "TO", "BIS", "STEP", "SCHRITT", "NEXT", "WEITER", "DO", "WIEDERHOLE", "LOOP", "SCHLEIFE", "WHILE", "SOLANGE", "UNTIL", "WEND", "EXIT", "VERLASSE", "SUB", "PROZEDUR", "FUNCTION", "FUNKTION", "RETURN", "ZURUECK", "CALL", "RUFE", "LOCAL", "LOKAL", "DIM", "FELD", "GOTO", "SPRINGE", "CLS", "LEERE", "COLOR", "FARBE", "LOCATE", "POSITION", "PLOT", "SETZE", "BOX", "RAHMEN", "FILL", "FUELLE", "SCREEN", "FENSTER", "TITLE", "TITEL", "ICON", "SYMBOL", "SOUND", "TON", "BEEP", "PIEP", "WAIT", "WARTE", "SAVE", "SPEICHERE", "APPEND", "ANHAENGE", "RANDOMIZE", "AND", "UND", "OR", "ODER", "NOT", "NICHT", "MOD", "REST", "XOR", "STOP", "HALT", "CURSOR", "ON", "AN", "OFF", "AUS", 0};
-static const char *const bfun[] = {"ABS", "INT", "GANZ", "SQR", "WURZEL", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SGN", "VORZEICHEN", "RND", "RANDOM", "ZUFALL", "ROUND", "RUNDE", "MIN", "MAX", "LEN", "LAENGE", "LEFT$", "LINKS$", "RIGHT$", "RECHTS$", "MID$", "TEIL$", "UCASE$", "GROSS$", "LCASE$", "KLEIN$", "STR$", "TEXT$", "VAL", "WERT", "CHR$", "ZEICHEN$", "ASC", "CODE", "INSTR", "FINDE", "TRIM$", "KUERZE$", "SPACE$", "LEER$", "STRING$", "REIHE$", "INKEY$", "TASTE$", "WAITKEY$", "WARTETASTE$", "KEYDOWN", "GEDRUECKT", "TIMER", "ZEIT", "TIME$", "UHRZEIT$", "DATE$", "DATUM$", "COLS", "SPALTEN", "ROWS", "ZEILEN", "LOAD$", "LADE$", "EXISTS", "EXISTIERT", "RGB", "PI", "POSX", "POSY", "LINES", "ZEILENZAHL", "LINE$", "ZEILE$", 0};
+static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "IF", "WENN", "THEN", "DANN", "ELSE", "SONST", "ELSEIF", "SONSTWENN", "END", "ENDE", "FOR", "FUER", "TO", "BIS", "STEP", "SCHRITT", "NEXT", "WEITER", "DO", "WIEDERHOLE", "LOOP", "SCHLEIFE", "WHILE", "SOLANGE", "UNTIL", "WEND", "EXIT", "VERLASSE", "SUB", "PROZEDUR", "FUNCTION", "FUNKTION", "RETURN", "ZURUECK", "CALL", "RUFE", "LOCAL", "LOKAL", "DIM", "FELD", "GOTO", "SPRINGE", "CLS", "LEERE", "COLOR", "FARBE", "LOCATE", "POSITION", "PLOT", "SETZE", "BOX", "RAHMEN", "FILL", "FUELLE", "SCREEN", "FENSTER", "TITLE", "TITEL", "ICON", "SYMBOL", "SOUND", "TON", "BEEP", "PIEP", "WAIT", "WARTE", "SAVE", "SPEICHERE", "APPEND", "ANHAENGE", "RANDOMIZE", "AND", "UND", "OR", "ODER", "NOT", "NICHT", "MOD", "REST", "XOR", "STOP", "HALT", "CURSOR", "ON", "AN", "OFF", "AUS",
+    "DATA", "DATEN", "READ", "LIES", "RESTORE", "ZURUECKSETZEN", "GRAPHICS", "GRAFIK", "PSET", "PUNKT", "LINE",
+    "LINIE", "RECT", "RECHTECK", "CIRCLE", "KREIS", "ELLIPSE", "TRIANGLE", "DREIECK", "PAINT", "MALE",
+    "LOADIMAGE", "LADEBILD", "GETIMAGE", "NIMMBILD", "DRAWIMAGE", "ZEICHNEBILD", "SPRITE", "FIGUR", "SHOW",
+    "ZEIGE", "PLAY", "SPIELE", "PLAYFILE", "SPIELEDATEI", "STOPSOUND", "STILLE", "MENU", "MENUE", "VERSION", "AUTHOR", "AUTOR", 0};
+static const char *const bfun[] = {"ABS", "INT", "GANZ", "SQR", "WURZEL", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SGN", "VORZEICHEN", "RND", "RANDOM", "ZUFALL", "ROUND", "RUNDE", "MIN", "MAX", "LEN", "LAENGE", "LEFT$", "LINKS$", "RIGHT$", "RECHTS$", "MID$", "TEIL$", "UCASE$", "GROSS$", "LCASE$", "KLEIN$", "STR$", "TEXT$", "VAL", "WERT", "CHR$", "ZEICHEN$", "ASC", "CODE", "INSTR", "FINDE", "TRIM$", "KUERZE$", "SPACE$", "LEER$", "STRING$", "REIHE$", "INKEY$", "TASTE$", "WAITKEY$", "WARTETASTE$", "KEYDOWN", "GEDRUECKT", "TIMER", "ZEIT", "TIME$", "UHRZEIT$", "DATE$", "DATUM$", "COLS", "SPALTEN", "ROWS", "ZEILEN", "LOAD$", "LADE$", "EXISTS", "EXISTIERT", "RGB", "PI", "POSX", "POSY", "LINES", "ZEILENZAHL", "LINE$", "ZEILE$",
+    "POINT", "PUNKTFARBE", "WIDTH", "BREITE", "HEIGHT", "HOEHE", "IMAGEWIDTH", "BILDBREITE", "IMAGEHEIGHT",
+    "BILDHOEHE", "HIT", "TRIFFT", "PLAYING", "SPIELT", "GET$", "HOLE$", "POST$", "SENDE$", "NETSTATUS",
+    "NETZSTATUS", "NETERROR$", "NETZFEHLER$", "JSON$", 0};
 static int bas_letter(int c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c >= 0x80 && c <= 0xA5) || c == 0xE1;
 }
@@ -424,14 +432,14 @@ static const char *const keys_de[] = {
     "Strg+F|Suchen", "Strg+G, F3|Weitersuchen", "Strg+R|Ersetzen", "Strg+L|Gehe zu Zeile",
     "Strg+S|Speichern", "Strg+O|Öffnen", "Strg+N|Neu", "F8|Programm starten (C, BASIC)",
     "F10|Menü: Speichern unter,", "|Zeilennummern an/aus,", "|neues C- oder BASIC-Programm,",
-    "|BASIC-Befehle, installieren", 0};
+    "|BASIC-Befehle, installieren,", "|BASIC als .vpk übersetzen", 0};
 static const char *const keys_en[] = {
     "Arrows|Move", "Home, End|Start, end of line", "Page Up/Down|One page", "Ctrl+Arrows|One word on",
     "Shift+Arrows|Select", "Ctrl+A|Select all", "Ctrl+C|Copy", "Ctrl+X|Cut", "Ctrl+V|Paste",
     "Ctrl+Z|Undo", "Ctrl+Y|Redo", "Tab|Indent lines", "Shift+Tab|Unindent lines", "Ctrl+F|Find",
     "Ctrl+G, F3|Find again", "Ctrl+R|Replace", "Ctrl+L|Go to line", "Ctrl+S|Save", "Ctrl+O|Open",
     "Ctrl+N|New", "F8|Start the program (C, BASIC)", "F10|Menu: Save as,", "|line numbers on/off,",
-    "|new C or BASIC program,", "|BASIC commands, install", 0};
+    "|new C or BASIC program,", "|BASIC commands, install,", "|compile BASIC to .vpk", 0};
 static int keys_n(void) {
     const char *const *t = TR(keys_de, keys_en);
     int n = 0;
@@ -570,35 +578,111 @@ static void ed_draw(win_t *w) {
     if (e->msg[0])
         ksnprintf(w->foot, 64, " %s ", e->msg);
     else if (cw(w) >= 56)
-        ksnprintf(w->foot, 64, TR(" Z %d/%d  S %d  %s   F1 Tasten ", " Ln %d/%d  Col %d  %s   F1 keys "), cl + 1, nlines(e), cc + 1, ln[e->lang]);
+        ksnprintf(w->foot, 64, TR(" Z %d/%d  S %d  %s%s   F1 Tasten ", " Ln %d/%d  Col %d  %s%s   F1 keys "), cl + 1,
+                  nlines(e), cc + 1, ln[e->lang], e->utf8 ? " UTF-8" : "");
     else
         ksnprintf(w->foot, 64, TR(" Z %d  S %d ", " Ln %d  Col %d "), cl + 1, cc + 1);
     ed_name(w, e);
 }
 
 /* ---------- files ---------- */
+/* Text from other computers often comes in UTF-8 (GitHub, Linux, Windows editors): Write shows it
+   in the characters of Violyx (CP437) and saves it as UTF-8 again, as it keeps CR LF. A file that
+   is plain ASCII or already CP437 stays as it is. */
+static int utf8_len(const u8 *b, int n, int i) { /* bytes of the UTF-8 character at i, or 0 */
+    u8 c = b[i];
+    int m = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+    if (!m || i + m > n)
+        return 0;
+    for (int k = 1; k < m; k++)
+        if ((b[i + k] & 0xC0) != 0x80)
+            return 0;
+    return m;
+}
+static int utf8_in(char *t, int n) { /* in place to CP437; the new length, or -1: not UTF-8 */
+    u8 *b = (u8 *)t;
+    int multi = 0;
+    for (int i = 0; i < n;) {
+        int m = utf8_len(b, n, i);
+        if (!m)
+            return -1;
+        multi |= m > 1;
+        i += m;
+    }
+    if (!multi)
+        return -1;
+    int o = 0;
+    for (int i = 0; i < n;) {
+        int m = utf8_len(b, n, i);
+        unsigned u = m == 1 ? b[i] : m == 2 ? b[i] & 0x1F : m == 3 ? b[i] & 0x0F : b[i] & 7;
+        for (int k = 1; k < m; k++)
+            u = u << 6 | (b[i + k] & 0x3F);
+        i += m;
+        if (u == 0xFEFF) /* the mark some editors put first */
+            continue;
+        u8 c = '?';
+        if (u < 128)
+            c = (u8)u;
+        else
+            for (unsigned k = 0; k < sizeof cp437_map / sizeof cp437_map[0]; k++)
+                if (cp437_map[k].u == u)
+                    c = cp437_map[k].c;
+        b[o++] = c;
+    }
+    return o;
+}
+static int utf8_out(const char *t, int n, char *o) { /* CP437 to UTF-8; o has room for 3 * n */
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        u8 c = (u8)t[i];
+        unsigned u = c;
+        if (c >= 128)
+            for (unsigned j = 0; j < sizeof cp437_map / sizeof cp437_map[0]; j++)
+                if (cp437_map[j].c == c)
+                    u = cp437_map[j].u;
+        if (u < 0x80)
+            o[k++] = (char)u;
+        else if (u < 0x800)
+            o[k++] = (char)(0xC0 | u >> 6), o[k++] = (char)(0x80 | (u & 63));
+        else
+            o[k++] = (char)(0xE0 | u >> 12), o[k++] = (char)(0x80 | (u >> 6 & 63)), o[k++] = (char)(0x80 | (u & 63));
+    }
+    return k;
+}
 static int ed_save_to(ed_t *e, const char *f) {
-    char *o = e->b;
+    char *o = e->b, *u = 0;
     int n = e->len;
+    if (e->utf8) { /* back to UTF-8 */
+        u = kmalloc(e->len * 3 + 1);
+        if (!u) {
+            dlg_msg(TR("Speichern", "Save"), TR("Nicht genug Speicher.", "Not enough memory."));
+            return 0;
+        }
+        n = utf8_out(e->b, e->len, u);
+        o = u;
+    }
     if (e->crlf) { /* back to CR LF */
-        int lf = 0;
-        for (int i = 0; i < e->len; i++)
-            lf += e->b[i] == '\n';
-        o = kmalloc(e->len + lf + 1);
+        const char *s = o;
+        int sl = n, lf = 0;
+        for (int i = 0; i < sl; i++)
+            lf += s[i] == '\n';
+        o = kmalloc(sl + lf + 1);
         if (!o) {
+            kfree(u);
             dlg_msg(TR("Speichern", "Save"), TR("Nicht genug Speicher.", "Not enough memory."));
             return 0;
         }
         n = 0;
-        for (int i = 0; i < e->len; i++) {
-            if (e->b[i] == '\n')
+        for (int i = 0; i < sl; i++) {
+            if (s[i] == '\n')
                 o[n++] = '\r';
-            o[n++] = e->b[i];
+            o[n++] = s[i];
         }
     }
     int r = fsx_write(f, o, n, fs_now());
-    if (o != e->b)
+    if (o != e->b && o != u)
         kfree(o);
+    kfree(u);
     if (r) {
         dlg_msg(TR("Speichern", "Save"), vfs_errstr(r, cfg_lang));
         return 0;
@@ -873,6 +957,39 @@ static void ed_new_prog(int bas) {
     }
     app_write(p);
 }
+/* a BASIC program as machine code: cc makes NAME.vpk next to it (errors come back to their line) */
+static void ed_compile_bas(ed_t *e) {
+    if (!e->file[0] || e->dirty) {
+        ed_save(e, 0);
+        if (!e->file[0] || e->dirty)
+            return;
+    }
+    if (e->lang != L_BAS) {
+        strlcpy_(e->msg, TR("Nur für BASIC-Programme (.bas)", "Only for BASIC programs (.bas)"), 60);
+        return;
+    }
+    fsx_remove(RUN_RESULT);
+    static char cl[VFS_PATH + 64];
+    ksnprintf(cl, sizeof cl, "\"%s\" -E " RUN_RESULT, e->file);
+    int r = prog_open("cc", cl);
+    if (r < 0) {
+        dlg_msg(TR("Übersetzen", "Compile"), vfs_errstr(r, cfg_lang));
+        return;
+    }
+    e->run = 600;
+    e->run_c = 1;
+    strlcpy_(e->msg, TR("Wird übersetzt ...", "Compiling ..."), 60);
+}
+/* the package of a program next to its source, if it is newer than the source (and its icon) */
+static int fresh_vpk(const char *file, int extlen, char *v) {
+    char png[VFS_PATH];
+    strlcpy_(v, file, VFS_PATH);
+    strlcpy_(v + strlen(v) - extlen, ".vpk", 5);
+    strlcpy_(png, file, VFS_PATH);
+    strlcpy_(png + strlen(png) - extlen, ".png", 5);
+    vfs_ent a, b, c;
+    return !(fsx_stat(v, &a) || fsx_stat(file, &b) || a.mtime < b.mtime || (!fsx_stat(png, &c) && a.mtime < c.mtime));
+}
 /* a BASIC program, or the package a C program became, into the Programs overview */
 static void ed_install(ed_t *e) {
     if (!e->file[0] || e->dirty) {
@@ -881,7 +998,10 @@ static void ed_install(ed_t *e) {
             return;
     }
     int r;
-    if (e->lang == L_BAS) {
+    char v[VFS_PATH];
+    if (e->lang == L_BAS && ends(e->file, ".bas") && fresh_vpk(e->file, 4, v))
+        r = prog_install(v); /* compiled to machine code (menu: Compile to .vpk): that one */
+    else if (e->lang == L_BAS) {
         static u8 ic[576];
         char which[VFS_PATH];
         int ir = bas_icon(e->file, ic, which, VFS_PATH);
@@ -896,14 +1016,7 @@ static void ed_install(ed_t *e) {
         r = prog_install_basic(e->file, ir ? 0 : ic);
     } else if (ends(e->file, ".c")) {
         /* the package that F8 made; its icon came from NAME.png when it was compiled */
-        char v[VFS_PATH], png[VFS_PATH];
-        strlcpy_(v, e->file, VFS_PATH);
-        strlcpy_(v + strlen(v) - 2, ".vpk", 5);
-        strlcpy_(png, e->file, VFS_PATH);
-        strlcpy_(png + strlen(png) - 2, ".png", 5);
-        vfs_ent a, b, c;
-        if (fsx_stat(v, &a) || fsx_stat(e->file, &b) || a.mtime < b.mtime ||
-            (!fsx_stat(png, &c) && a.mtime < c.mtime)) {
+        if (!fresh_vpk(e->file, 2, v)) {
             dlg_msg(TR("Installieren", "Install"),
                     TR("Erst mit F8 übersetzen, dann installieren.", "Compile it with F8 first, then install it."));
             return;
@@ -940,7 +1053,7 @@ static void ed_key(win_t *w, key_t k) {
             e->help = 1; /* scrolling up at the top keeps the window open */
         return;
     }
-    if (k.key >= K_MENU + 7 && k.key <= K_MENU + 11) { /* start, new programs, BASIC, install */
+    if (k.key >= K_MENU + 7 && k.key <= K_MENU + 12) { /* start, new programs, BASIC, install, compile */
         int i = k.key - K_MENU;
         if (i == 7)
             ed_run(w, e);
@@ -950,6 +1063,8 @@ static void ed_key(win_t *w, key_t k) {
                 dlg_msg("BASIC", vfs_errstr(r, cfg_lang));
         } else if (i == 11)
             ed_install(e);
+        else if (i == 12)
+            ed_compile_bas(e);
         else
             ed_new_prog(i == 9);
         return;
@@ -1220,20 +1335,24 @@ static void ed_open(const char *f) {
             b[o++] = b[i];
         }
         e->crlf = cr > 0; /* saved again with CR LF */
-        e->len = o;
+        int u = utf8_in(b, o);
+        e->utf8 = u >= 0; /* saved again as UTF-8 */
+        e->len = u >= 0 ? u : o;
         strlcpy_(e->file, f, VFS_PATH);
         e->lang = lang_of(f);
     }
     e->nums = e->lang == L_C || e->lang == L_HASH || e->lang == L_BAS;
     win_t *mw = win_open(TR("Unbenannt", "Untitled"), 4, 2, 72, 20, &ed_app, e);
     win_menu(mw, TR("Schreiben", "Write"),
-             /* in submenus; what can be chosen keeps its number: Open 0 ... Install 11, Info 12 */
+             /* in submenus; what can be chosen keeps its number: Open 0 ... Install 11, Compile 12,
+                Info 13 */
              TR("Datei|>Öffnen (Strg+O)|>Speichern (Strg+S)|>Speichern unter|Bearbeiten|>Suchen (Strg+F)|"
                 ">Ersetzen (Strg+R)|>Gehe zu Zeile (Strg+L)|>Zeilennummern an/aus|Programmieren|>Starten (F8)|"
-                ">Neues C-Programm|>Neues BASIC-Programm|>BASIC-Befehle|>Als Programm installieren|*Info",
+                ">Neues C-Programm|>Neues BASIC-Programm|>BASIC-Befehle|>Als Programm installieren|"
+                ">BASIC als .vpk übersetzen|*Info",
                 "File|>Open (Ctrl+O)|>Save (Ctrl+S)|>Save as|Edit|>Find (Ctrl+F)|>Replace (Ctrl+R)|"
                 ">Go to line (Ctrl+L)|>Line numbers on/off|Programming|>Start (F8)|>New C program|"
-                ">New BASIC program|>BASIC commands|>Install as program|*Info"));
+                ">New BASIC program|>BASIC commands|>Install as program|>Compile BASIC to .vpk|*Info"));
     if (!mw) {
         kfree(b);
         kfree(e);

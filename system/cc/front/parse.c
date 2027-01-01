@@ -1,6 +1,6 @@
 /* parse.c: C into a tree. Types, declarations, initializers, expressions, statements, and the
  * values of constant expressions.
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 
 /* ---------- types ---------- */

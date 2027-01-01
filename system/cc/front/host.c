@@ -1,6 +1,6 @@
 /* host.c: the compiler on the build computer (gcc builds it), for the C library of the programs:
  *   cc1 [-I folder] [-D NAME[=VALUE]] -S -o out.s in.c
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "fe.h"
 #include <unistd.h>
 

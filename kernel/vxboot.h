@@ -11,7 +11,7 @@
  * at hhdm, the screen write-combining and the kernel at its link address; a stack of 64 KB;
  * the firmware's boot services ended. Used by kernel/main.c, kernel/efi.c and boot/bootcat.c.
  *
- * Copyright (c) 2026, Merecete. BSD-3-Clause, see LICENSE. */
+ * Copyright (c) 2026-2027, Merecete. BSD-3-Clause, see LICENSE. */
 #ifndef VXBOOT_H
 #define VXBOOT_H
 

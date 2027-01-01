@@ -7,7 +7,7 @@
  *
  * They return 1 when the stream ended properly, 0 on an error or when the input or the room for
  * the output ran out; outlen then says how much came out until there.
- * SPDX-License-Identifier: BSD-3-Clause  (c) 2026 Merecete */
+ * SPDX-License-Identifier: BSD-3-Clause  (c) 2026-2027 Merecete */
 #ifndef VXINFLATE_H
 #define VXINFLATE_H
 #include <stddef.h>

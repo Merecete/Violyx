@@ -1,6 +1,6 @@
 /* build_host.c: the builder of Violyx (build.c) on Linux, for tests:
  *   build/host/vxbuild [-k KEYFILE] [-n NOTES] [-o OUT] [-q] SOURCE
- * BSD-3-Clause, (c) 2026 Merecete */
+ * BSD-3-Clause, (c) 2026-2027 Merecete */
 #include "front/fe.h"
 #include <unistd.h>
 

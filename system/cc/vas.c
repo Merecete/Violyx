@@ -2381,6 +2381,52 @@ static char **gc_files(const vas_file *files, int nf, const char *entry, vas_res
     }
     return out;
 }
+/* the gc on its own: each file's text with the unused pieces blanked out (spaces), or 0. For
+   bundles that are made once and carried by cc, e.g. the network part of BASIC */
+char **vas_gc_text(const vas_file *files, int nf, const char *entry, vas_result *r) {
+    return gc_files(files, nf, entry, r);
+}
+/* a bundle: the lines of files[from..] that the gc keeps, blank ones left out, as one text; a line
+   "#@file" starts each further file (vas_bundle_files splits it again) */
+char *vas_gc_bundle(const vas_file *files, int nf, int from, const char *entry, vas_result *r) {
+    char **t = gc_files(files, nf, entry, r);
+    if (!t)
+        return 0;
+    size_t tot = 1;
+    for (int i = from; i < nf; i++)
+        tot += strlen(t[i]) + 8;
+    char *o = malloc(tot), *q = o;
+    for (int i = 0; i < nf; i++) {
+        size_t start = (size_t)(q - o);
+        if (o && i > from) { /* a file of its own for vas (its local labels): "#@file" between */
+            memcpy(q, "#@file\n", 7);
+            q += 7;
+        }
+        int any = 0;
+        for (char *l = t[i]; o && i >= from && *l;) {
+            char *e = strchr(l, '\n');
+            if (!e)
+                e = l + strlen(l);
+            int blank = 1;
+            for (char *c = l; c < e && blank; c++)
+                blank = *c == ' ' || *c == '\t' || *c == '\r';
+            if (!blank) {
+                memcpy(q, l, (size_t)(e - l));
+                q += e - l;
+                *q++ = '\n';
+                any = 1;
+            }
+            l = *e ? e + 1 : e;
+        }
+        if (o && !any) /* nothing of it stays: no mark either */
+            q = o + start;
+        free(t[i]);
+    }
+    free(t);
+    if (o)
+        *q = 0;
+    return o;
+}
 
 /* ---------- ELF ---------- */
 static void w16(u8 *p, u64 v) {

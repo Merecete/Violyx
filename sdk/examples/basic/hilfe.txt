@@ -25,6 +25,8 @@ AUSGABE UND EINGABE
   FENSTER 60, 20       (SCREEN)  die Größe des Fensters in Zeichen
   TITEL "Spiel"        (TITLE)   der Titel des Fensters
   SYMBOL "spiel.png"   (ICON)    sein Symbol, wenn es installiert wird
+  VERSION "1.0"        (VERSION) Version und Autor für das Info-Fenster,
+  AUTOR "2027 Lea"     (AUTHOR)  wenn es zu einer .vpk übersetzt wird
   CURSOR AN / AUS      (CURSOR ON / OFF)
 
 ENTSCHEIDUNGEN
@@ -92,15 +94,74 @@ DATEIEN (im Ordner des Programms, oder /home/...)
   T$ = LADE$("liste.txt")    (LOAD$)    EXISTIERT("liste.txt")  (EXISTS)
   ZEILENZAHL(T$) (LINES)     ZEILE$(T$, 2) (LINE$)  die zweite Zeile
 
+DATEN IM PROGRAMM
+  DATEN 1, 2.5, "Text", Wort (DATA)   Werte im Programm, überall möglich
+  LIES A, B, T$, W$          (READ)     der nächste Wert, der Reihe nach
+  ZURÜCKSETZEN [Marke]       (RESTORE)  wieder von vorn, oder ab der Marke
+
+GRAFIK
+  GRAFIK [AN | AUS]  (GRAPHICS)  das Fenster wird ein Bild: jede Zelle zeigt
+       4 x 8 Bildpunkte, 80 x 25 Zellen sind 320 x 200. Links oben ist 0, 0.
+       Text, der danach geschrieben wird, steht in seinen Zellen über dem
+       Bild (bis LEERE). Der erste Zeichenbefehl schaltet GRAFIK selbst an.
+  PUNKT x, y [, f]                     (PSET)      ein Bildpunkt
+  LINIE x1, y1, x2, y2 [, f]           (LINE)      eine Linie
+  RECHTECK x1, y1, x2, y2 [, f, 1]     (RECT)      mit 1 gefüllt
+  KREIS x, y, r [, f, 1]               (CIRCLE)
+  ELLIPSE x, y, rx, ry [, f, 1]        (ELLIPSE)
+  DREIECK x1,y1, x2,y2, x3,y3 [, f, 1] (TRIANGLE)
+  MALE x, y [, f]                      (PAINT)     eine Fläche ausmalen
+  PUNKTFARBE(x, y) (POINT)   BREITE (WIDTH)   HÖHE (HEIGHT): Bildpunkte
+  ZEIGE                      (SHOW)  das Bild jetzt zeigen; danach nur noch
+       bei ZEIGE, WARTE und Tasten: so flackert nichts beim Zeichnen
+  Ohne Farbe f gilt die von FARBE.
+
+BILDER UND FIGUREN
+  LADEBILD n, "bild.png"     (LOADIMAGE)  PNG, JPEG, GIF, BMP; Bild 0 bis 63
+  NIMMBILD n, x1,y1, x2,y2   (GETIMAGE)   ein Teil der Grafik wird Bild n
+                                          (Farbe 0 ist durchsichtig)
+  ZEICHNEBILD n, x, y        (DRAWIMAGE)  ein Bild in die Grafik malen
+  FIGUR n, x, y [, Bild]     (SPRITE)     eine Figur über dem Bild bewegen,
+                                          das Bild darunter bleibt
+  FIGUR n AUS                (SPRITE n OFF)
+  TRIFFT(a, b) (HIT)  1, wenn zwei Figuren sich berühren (pixelgenau)
+  BILDBREITE(n) (IMAGEWIDTH)  BILDHÖHE(n) (IMAGEHEIGHT)
+
+MUSIK UND KLÄNGE
+  SPIELE "T120 O4 L4 C D E F G2" (PLAY)  Noten, bis zu 4 Stimmen:
+       SPIELE "C E G", "C2 G2". C D E F G A H (oder B), # sharp, - flat,
+       Länge dahinter (1 2 4 8 16 32, Punkte verlängern), P oder R Pause,
+       O Oktave, < > eine Oktave tiefer/höher, L Länge, T Tempo,
+       V Lautstärke 0-100, W Welle (0 Rechteck, 1 Dreieck, 2 Säge, 3 Rauschen)
+  TON Hz, ms, Lautstärke, Welle (SOUND)  SPIELT (PLAYING) 1, solange es klingt
+  SPIELEDATEI "lied.mp3"     (PLAYFILE)   WAV oder MP3 im Hintergrund
+  STILLE                     (STOPSOUND)  Musik und Klänge aus
+
+INTERNET
+  T$ = HOLE$("https://...")        (GET$)    die Antwort einer Webseite
+  T$ = SENDE$(Adresse$, Daten$)    (POST$)   Daten senden, die Antwort
+  NETZSTATUS (NETSTATUS) 200 = gut, 0 = keine Verbindung
+  NETZFEHLER$ (NETERROR$) was schiefging
+  JSON$(T$, "main.temp")  ein Wert aus JSON, auch "liste[2].name"
+
+PROGRAMM-MENÜ
+  MENÜ "Spiel|>Neues Spiel|>Ton an/aus|*Info"   (MENU)  das Menü des Programms
+       in der Menüleiste (F10). Einträge mit > gehören zum Eintrag darüber,
+       *Info zeigt Name, Version und Lizenz. Die Wahl kommt wie eine Taste:
+       TASTE$ und WARTETASTE$ geben "MENU1", "MENU2" ... (der Reihe nach)
+
 BILDSCHIRM
   SPALTEN (COLS)  ZEILEN (ROWS)  POSX  POSY  RGB(255, 128, 0)
   Farben 0 bis 15 folgen dem Farbschema (9 violett, 10 neon, 12 pink,
   14 orchidee, 15 hell), 16 bis 255 sind feste Farben.
 
-ALS PROGRAMM INSTALLIEREN
+ALS PROGRAMM INSTALLIEREN ODER ÜBERSETZEN
   In Schreiben im Menü (F10): "Als Programm installieren". Dann steht es in
   der Programmübersicht (F2). Die Fenstergröße und den Titel nimmt Violyx
   aus FENSTER und TITEL am Anfang des Programms. Ein eigenes Symbol: ein
   PNG-Bild mit dem Namen des Programms daneben (spiel.bas und spiel.png)
   oder SYMBOL "bild.png" am Anfang, 24x24 Bildpunkte. Ohne Bild bekommt es
   das Symbol von BASIC.
+  "BASIC als .vpk übersetzen" (oder cc spiel.bas in der Konsole) macht
+  Maschinencode daraus: spiel.vpk läuft viel schneller und braucht BASIC
+  nicht. Danach installiert "Als Programm installieren" diese Fassung.
