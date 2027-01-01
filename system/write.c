@@ -233,7 +233,7 @@ static const char *const bkey[] = {"PRINT", "DRUCKE", "INPUT", "FRAGE", "LET", "
 static const char *const bfun[] = {"ABS", "INT", "GANZ", "SQR", "WURZEL", "SIN", "COS", "TAN", "ATN", "LOG", "EXP", "SGN", "VORZEICHEN", "RND", "RANDOM", "ZUFALL", "ROUND", "RUNDE", "MIN", "MAX", "LEN", "LAENGE", "LEFT$", "LINKS$", "RIGHT$", "RECHTS$", "MID$", "TEIL$", "UCASE$", "GROSS$", "LCASE$", "KLEIN$", "STR$", "TEXT$", "VAL", "WERT", "CHR$", "ZEICHEN$", "ASC", "CODE", "INSTR", "FINDE", "TRIM$", "KUERZE$", "SPACE$", "LEER$", "STRING$", "REIHE$", "INKEY$", "TASTE$", "WAITKEY$", "WARTETASTE$", "KEYDOWN", "GEDRUECKT", "TIMER", "ZEIT", "TIME$", "UHRZEIT$", "DATE$", "DATUM$", "COLS", "SPALTEN", "ROWS", "ZEILEN", "LOAD$", "LADE$", "EXISTS", "EXISTIERT", "RGB", "PI", "POSX", "POSY", "LINES", "ZEILENZAHL", "LINE$", "ZEILE$",
     "POINT", "PUNKTFARBE", "WIDTH", "BREITE", "HEIGHT", "HOEHE", "IMAGEWIDTH", "BILDBREITE", "IMAGEHEIGHT",
     "BILDHOEHE", "HIT", "TRIFFT", "PLAYING", "SPIELT", "GET$", "HOLE$", "POST$", "SENDE$", "NETSTATUS",
-    "NETZSTATUS", "NETERROR$", "NETZFEHLER$", "JSON$", 0};
+    "NETZSTATUS", "NETERROR$", "NETZFEHLER$", "JSON$", "LANGUAGE$", "SPRACHE$", 0};
 static int bas_letter(int c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (c >= 0x80 && c <= 0xA5) || c == 0xE1;
 }

@@ -86,6 +86,8 @@ TASTEN
 ZEIT UND TÖNE
   WARTE 500 (WAIT)        500 Millisekunden warten, das Bild erscheint
   ZEIT (TIMER) Sekunden   UHRZEIT$ (TIME$)   DATUM$ (DATE$)
+  SPRACHE$ (LANGUAGE$)  "DE" oder "EN": die Sprache von Violyx, für
+       Programme in beiden Sprachen: WENN SPRACHE$ = "EN" DANN ...
   TON 440, 200, 50 (SOUND)  Hz, Millisekunden, Lautstärke 1 bis 100;
   Töne spielen nacheinander, das Programm läuft weiter. PIEP (BEEP)
 

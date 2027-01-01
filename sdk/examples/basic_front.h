@@ -88,7 +88,8 @@
     X("POST$", "SENDE$", bas_f_post, 's', "ss", 2, 0, 0) \
     X("NETSTATUS", "NETZSTATUS", bas_f_netstatus, 'n', "", 0, 0, 0) \
     X("NETERROR$", "NETZFEHLER$", bas_f_neterror, 's', "", 0, 0, 0) \
-    X("JSON$", "JSON$", bas_f_json, 's', "ss", 2, 0, 0)
+    X("JSON$", "JSON$", bas_f_json, 's', "ss", 2, 0, 0) \
+    X("LANGUAGE$", "SPRACHE$", bas_f_language, 's', "", 0, 0, 0)
 
 /* the keywords: English and German */
 enum {

@@ -1230,6 +1230,10 @@ double bas_f_rgb(double r, double g, double b) {
 double bas_f_pi(void) {
     return 3.14159265358979323846;
 }
+/* SPRACHE$: the language of Violyx, "DE" or "EN", for programs in both languages */
+char *bas_f_language(void) {
+    return bas_dup(bas_en ? "EN" : "DE");
+}
 double bas_f_posx(void) {
     return r_cx + 1;
 }

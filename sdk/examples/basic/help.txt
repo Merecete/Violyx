@@ -85,6 +85,8 @@ KEYS
 TIME AND SOUND
   WAIT 500 (WARTE)        waits 500 milliseconds, the picture appears
   TIMER (ZEIT) seconds    TIME$ (UHRZEIT$)   DATE$ (DATUM$)
+  LANGUAGE$ (SPRACHE$)  "DE" or "EN": the language of Violyx, for
+       programs in both languages: IF LANGUAGE$ = "EN" THEN ...
   SOUND 440, 200, 50 (TON)  Hz, milliseconds, volume 1 to 100;
   tones play one after the other, the program goes on. BEEP (PIEP)
 
