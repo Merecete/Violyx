@@ -417,6 +417,8 @@ static void r_outs(const char *s) {
 }
 static void g_show(void);
 static void r_feed(void);
+/* the sound file part, set by SPIELEDATEI: only programs that play files carry the MP3 decoder */
+static void (*r_sffeed)(void);
 static void r_show(void) {
     r_check_size();
     if (r_gon)
@@ -1901,6 +1903,7 @@ static void sf_feed(void) {
     }
 }
 void bas_playfile(const char *f) {
+    r_sffeed = sf_feed;
     if (!sf)
         sf = bas_alloc(sizeof *sf);
     sf_stop();
@@ -1969,8 +1972,8 @@ static void r_feed(void) {
         }
         m_n = k;
     }
-    if (sf && sf->on)
-        sf_feed();
+    if (sf && sf->on && r_sffeed)
+        r_sffeed();
 }
 double bas_f_playing(void) {
     r_feed();
